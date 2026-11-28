@@ -52,6 +52,7 @@ const FONDS_G2: { CDF: Comptage; USD: Comptage } = {
   CDF: { 20000: 150, 10000: 120, 5000: 100, 1000: 60, 500: 7 },          // 4 763 500 CDF
 };
 
+const RESERVE_EXEMPLE = 2000000000;   // 20 000 000 CDF, fictif (registre T272)
 export function graine(): Etat {
   const cdf = (m: number) => m;
   const usd = (m: number) => Math.round(m * COURS_EXEMPLE);
@@ -66,6 +67,9 @@ export function graine(): Etat {
     { compte: "1030", contrat: "parts:1", sens: "C", devise: "CDF", montant: 2 * VALEUR_PART_EXEMPLE, montantCdf: 2 * VALEUR_PART_EXEMPLE },
     { compte: "1030", contrat: "parts:2", sens: "C", devise: "CDF", montant: VALEUR_PART_EXEMPLE, montantCdf: VALEUR_PART_EXEMPLE },
     { compte: "1030", contrat: "parts:3", sens: "C", devise: "CDF", montant: VALEUR_PART_EXEMPLE, montantCdf: VALEUR_PART_EXEMPLE },
+    // Réserve légale placée en titres à court terme (PCCI, comptes 1110 et 520), fictive, comme le serveur (registre T272)
+    { compte: "520", sens: "D", devise: "CDF", montant: RESERVE_EXEMPLE, montantCdf: RESERVE_EXEMPLE },
+    { compte: "1110", sens: "C", devise: "CDF", montant: RESERVE_EXEMPLE, montantCdf: RESERVE_EXEMPLE },
   ];
   const personne = { sexe: "F" as const, naissance: "", pieceExpire: "2030-12-31", adresse: "Matete, quartier Kinsaku", telephone: "", personneExposee: false,
     dateDemande: "2026-01-15", numeroManuel: "", matricule: "", typeClient: "Client", zone: "", produitCode: "EAV-CDF", premierDepot: 0, resident: true, preleverAgios: true, calculerInteret: false,

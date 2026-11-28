@@ -174,14 +174,15 @@ function Agences() {
   );
 }
 
-/** Registre CR-2 : fonds propres prudentiels du dernier arrêté mensuel, saisis par la direction ; ils servent aux plafonds du crédit (Instr. BCC 002, art. 7 à 11, 25 à 29) */
+/** Registre CR-2 : fonds propres prudentiels du dernier arrêté mensuel ; la direction choisit la date, le montant se calcule sur la balance (registre T272) ;
+ *  ils servent aux plafonds du crédit (Instr. BCC 002, art. 7 à 11, 25 à 29 ; Instr. BCC 008, art. 12) */
 export function FondsPropres() {
   const [relu, setRelu] = useState(0);
   const { donnees: fp } = useDonnees(() => api.dossiers.fondsPropres(), [relu]);
-  const [f, setF] = useState({ date: "", montant: "" });
+  const [f, setF] = useState({ date: "" });
   const [boite, setBoite] = useState<Boite | null>(null);
   const enregistrer = () => setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
-    try { await api.dossiers.enregistrerFondsPropres({ dateArrete: f.date, montant: (f.montant.trim() ? lireMontant(f.montant) : null) ?? NaN }); setF({ date: "", montant: "" }); setRelu((v) => v + 1);
+    try { await api.dossiers.enregistrerFondsPropres({ dateArrete: f.date }); setF({ date: "" }); setRelu((v) => v + 1);
       setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
     catch (x) { setBoite({ type: "erreur", message: message(x) }); }
   } });
@@ -189,14 +190,13 @@ export function FondsPropres() {
     <section className="bloc pile" aria-label="Fonds propres prudentiels">
       <fieldset className="cadre-champs pile">
         <legend>Fonds propres prudentiels</legend>
-        <p>Dernier arrêté : <strong className="chiffres">{fp ? `${montant(fp.montant, "CDF")} au ${fr(fp.dateArrete)}` : "non saisi"}</strong></p>
+        <p>Dernier arrêté : <strong className="chiffres">{fp ? `${montant(fp.montant, "CDF")} au ${fr(fp.dateArrete)}` : "non arrêté"}</strong></p>
         <Formulaire className="ligne-champ" envoyer={enregistrer}>
           <ChampDate libelle="Date de l'arrêté *" valeur={f.date} onChange={(v) => setF({ ...f, date: v })} />
-          <Champ libelle="Montant (CDF) *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" value={f.montant} onChange={(e) => setF({ ...f, montant: e.target.value })} />}</Champ>
-          <button className="bouton secondaire" type="submit" disabled={!f.date || !f.montant.trim()}>Enregistrer</button>
+          <button className="bouton secondaire" type="submit" disabled={!f.date}>Enregistrer</button>
         </Formulaire>
       </fieldset>
-      <Textes sources={["Registre CR-2 (décision du porteur, 19/11/2026) : montant du dernier arrêté mensuel ; Instr. BCC 002, art. 7 à 11 (composition), 25 à 29 (plafonds du crédit)"]} />
+      <Textes sources={["Registre CR-2 (décision du porteur, 19/11/2026) : dernier arrêté mensuel ; Instr. BCC 002, art. 7 à 11 (composition), 25 à 29 (plafonds du crédit) ; Instr. BCC 008, art. 12 : montant calculé sur la balance, piste d'audit (registre T272)"]} />
       <Dialogue boite={boite} fermer={() => setBoite(null)} />
     </section>
   );

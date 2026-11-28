@@ -17,6 +17,7 @@ NOMS_PROFILS = {"caissier": "CAISSIER", "chef_agence": "CHEF D'AGENCE", "comptab
                 "raf": "RESPONSABLE ADMINISTRATIF ET FINANCIER", "responsable_operations": "RESPONSABLE DES OPÉRATIONS", "agent_recouvrement": "AGENT DE RECOUVREMENT", "auditeur": "AUDITEUR",
                 "controle_permanent": "CONTRÔLE PERMANENT", "conformite": "CONFORMITÉ", "gestion_risques": "GESTION DES RISQUES"}   # Instr. BCC 008, art. 22 (registre T271)   # Instr. BCC 008, art. 16 : gestion des accès hors de l'exploitation (registre T29)
 COURS = 2850                 # CDF pour 1 USD, fictif
+RESERVE = 2000000000          # 20 000 000 CDF, fictif (registre T272)
 VALEUR_PART = 400000         # 4 000 CDF : exemple du manuel Microfina++ ; la vraie valeur vient des statuts (loi 002/2002, art. 20)
 COUPURES = {"USD": [100, 50, 20, 10, 5, 1], "CDF": [20000, 10000, 5000, 1000, 500, 200, 100, 50]}
 FONDS_G2 = {"USD": {100: 140, 50: 12, 20: 8, 10: 3, 5: 2, 1: 6}, "CDF": {20000: 150, 10000: 120, 5000: 100, 1000: 60, 500: 7}}
@@ -430,7 +431,10 @@ class Command(BaseCommand):
                   ("330", f"depot:{comptes['0412-000320-02']}", "C", "CDF", 8500000, 8500000),
                   ("1030", f"parts:{tiers['0412-000318']}", "C", "CDF", 2 * VALEUR_PART, 2 * VALEUR_PART),
                   ("1030", f"parts:{tiers['0412-000319']}", "C", "CDF", VALEUR_PART, VALEUR_PART),
-                  ("1030", f"parts:{tiers['0412-000320']}", "C", "CDF", VALEUR_PART, VALEUR_PART)]
+                  ("1030", f"parts:{tiers['0412-000320']}", "C", "CDF", VALEUR_PART, VALEUR_PART),
+                  # Réserve légale placée en titres à court terme (PCCI, comptes 1110 et 520), fictive : des fonds propres prudentiels qui permettent
+                  # les crédits de la démonstration sous les plafonds (Instr. BCC 002, art. 29 ; Instr. BCC 008, art. 12 ; registre T272)
+                  ("520", None, "D", "CDF", RESERVE, RESERVE), ("1110", None, "C", "CDF", RESERVE, RESERVE)]
         for rang, (num, contrat, sens, d, m, cdf) in enumerate(lignes, start=1):
             executer("""insert into ligne_ecriture (ecriture_id, rang, compte_id, contrat_ref, sens, devise, montant_devise, montant_cdf, cours_id)
                         values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", (e, rang, compte_id(num, contrat, d), contrat, sens, d, m, cdf, cours_id if d == "USD" else None))

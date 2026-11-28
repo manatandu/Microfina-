@@ -65,7 +65,10 @@ def fonds_propres(u) -> dict | None:
 
 
 def enregistrer_fonds_propres(u, d) -> dict:
-    """Registre CR-2 : saisis chaque mois par la direction, montant du dernier arrêté (Instr. BCC 002, art. 7 à 11)"""
+    """Registre CR-2 : arrêtés chaque mois par la direction. Le montant n'est pas saisi : il se calcule sur la balance à la date de l'arrêté,
+    comme dans SN01 (Instr. BCC 002, art. 7 à 11), pour que les données des ratios prudentiels respectent la piste d'audit (Instr. BCC 008, art. 12 ;
+    registre T272)"""
+    from .normes import prudentiels
     exiger(u)
     try:
         da = date.fromisoformat((d or {}).get("dateArrete") or "")
@@ -73,7 +76,9 @@ def enregistrer_fonds_propres(u, d) -> dict:
         raise ErreurMetier("À remplir : Date de l'arrêté.")
     if da > jour(u):
         raise ErreurMetier("Date de l'arrêté : pas après la journée.")
-    m = entier(d, "montant", "Fonds propres prudentiels", 1)
+    m = prudentiels(u, da)
+    if m <= 0:
+        raise ErreurMetier("Fonds propres prudentiels nuls ou négatifs à cette date : aucun crédit ne peut être accordé (Instr. BCC 002, art. 7 à 11).")
     executer("""insert into fonds_propres (institution_id, date_arrete, montant, saisi_par) values (%s, %s, %s, %s)
                 on conflict (institution_id, date_arrete) do update set montant = excluded.montant, saisi_par = excluded.saisi_par, saisi_le = now()""",
              (u["institution_id"], da, m, u["id"]))
@@ -334,7 +339,7 @@ def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None):
     loi 002/2002, art. 59 et 60). Commun à l'approbation (S88) et à l'engagement par signature (S100)."""
     fp = fonds_propres(u)
     if not fp:
-        raise ErreurMetier("Fonds propres prudentiels non saisis : la direction les saisit d'abord (registre CR-2 ; Instr. BCC 002).")
+        raise ErreurMetier("Fonds propres prudentiels non arrêtés : la direction les arrête d'abord dans Normes prudentielles (registre CR-2 ; Instr. BCC 002).")
     risque = encours(u, groupe_signature(u, tid)) + m_cdf          # B16 : le client et les structures qu'il contrôle, ou qui le contrôlent
     coopec = est_coopec(u)
     depasse = []

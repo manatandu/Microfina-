@@ -51,6 +51,10 @@ const DECISION = { membres: ["Mbala", "Ilunga", "Kabeya"].map((nom) => ({ nom, a
 async function infosCredit(objet: number) {
   return { objetId: objet, compteEpargneId: (await api.tiers.comptes(1)).filter((c) => c.devise === "CDF").sort((a, b) => a.numero.localeCompare(b.numero))[0]!.id };
 }
+/** Un arrêté des fonds propres posé pour éprouver les plafonds ; à l'écran, le montant se calcule sur la balance (registre T272) */
+function arreterFondsPropres(dateArrete: string, montant: number) {
+  _etat().fondsPropres = [..._etat().fondsPropres.filter((f) => f.dateArrete !== dateArrete), { dateArrete, montant, saisiPar: 2 }];
+}
 /** Journée ouverte, demande complète de Kalala (1 000 000 CDF sur 12 mois), vérifiée par la responsable crédit */
 async function demandeVerifiee(produit: Record<string, unknown> = PRODUIT_CREDIT) {
   await journeeOuverte();
@@ -58,7 +62,7 @@ async function demandeVerifiee(produit: Record<string, unknown> = PRODUIT_CREDIT
   const pid = (await api.produitsCredit.enregistrer(produit)).produits[0]!.id;
   const objet = (await api.credit.enregistrer("objets", { libelle: "Achat de marchandises" })).lignes.find((x) => x.libelle === "Achat de marchandises")!.id;
   await api.tiers.creerConsentement(1, { code: "CR", dateDebut: "2026-01-01", dateFin: "", commentaire: "" });
-  await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-10-31", montant: 100000000000 });
+  arreterFondsPropres("2026-10-31", 100000000000);
   await connecter("bkasongo");
   const ctx = await api.dossiers.contexte();
   const pr = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, vi = ctx.villes.find((x) => x.provinceId === pr)!.id;
@@ -2379,13 +2383,13 @@ describe("journée de guichet", () => {
     await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Droit manquant");   // qui vérifie n'a pas la décision (Instr. BCC 008, art. 66)
     await connecter("jpmukendi");
     expect((await api.tiers.consentements(1)).at(-1)).toMatchObject({ code: "CR-1", dateDebut: "2026-11-01" });   // enregistré avec la demande (plan 3.14)
-    await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Fonds propres prudentiels non saisis");
-    await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-10-31", montant: 500000000 });
+    await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Fonds propres prudentiels non arrêtés");
+    arreterFondsPropres("2026-10-31", 500000000);
     await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Plafond par emprunteur");
     await connecter("bkasongo"); await api.dossiers.marquerApparente(1, { lien: "personnel" }); await connecter("jpmukendi");
     await expect(api.dossiers.approuver(x.id, { ...a, accordBccRef: "BCC/2026/12" })).rejects.toThrow("Conseil d'administration");
     await connecter("bkasongo"); await api.dossiers.marquerApparente(1, { lien: null }); await connecter("jpmukendi");
-    await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-11-01", montant: 100000000000 });
+    arreterFondsPropres("2026-11-01", 100000000000);
     const v = await api.dossiers.approuver(x.id, a);
     expect([v.statut, v.montantApprouve, v.consultationCrRef]).toEqual(["mise_en_place", 100000000, "CR-2026-0001"]);   // le crédit naît à la décision (plan 6.1)
     const c = await api.miseEnPlace.lire(v.creditId!);
@@ -2837,11 +2841,11 @@ describe("journée de guichet", () => {
       compteEpargneId: ce.id, compteGarantiId: ce.id };
     await expect(api.engagements.enregistrer({ ...base, reference: " ", type: "x" })).rejects.toThrow("Référence, Type engagement");
     await connecter("jpmukendi");
-    await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-10-31", montant: 100000000 });
+    arreterFondsPropres("2026-10-31", 100000000);
     await connecter("bkasongo");
     await expect(api.engagements.enregistrer(base)).rejects.toThrow("Plafond par emprunteur");
     await connecter("jpmukendi");
-    await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-11-01", montant: 100000000000 });
+    arreterFondsPropres("2026-11-01", 100000000000);
     await connecter("bkasongo");
     await expect(api.engagements.enregistrer({ ...base, garantie: ce.disponible })).rejects.toThrow("Garantie");
     const e = await api.engagements.enregistrer(base);
@@ -2989,7 +2993,7 @@ describe("journée de guichet", () => {
     await expect(api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", personnesVisees: [{ nom: "Mwamba", piece }] })).rejects.toThrow("Réf. décision BCC");
     await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/09", personnesVisees: [{ nom: "Mwamba Ilunga", piece }] });
     await connecter("jpmukendi");
-    await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-11-01", montant: 100000000000 });
+    arreterFondsPropres("2026-11-01", 100000000000);
     await connecter("bkasongo");
     const ce2 = (await api.engagements.beneficiaire(2)).comptes.find((x) => x.devise === "CDF")!;
     const base = { reference: "ES-010", type: "caution", description: "Caution", montant: 1000000, duree: 6, pourcentage: "0", forfait: 0, garantie: 200000 };
@@ -3701,6 +3705,14 @@ describe("journée de guichet", () => {
     await expect(api.decouverts.recouvrer(x.id, { montant: 1000000 })).rejects.toThrow("solde du compte");
     await expect(api.decouverts.recouvrer(x.id, { montant: 4000000 })).rejects.toThrow("au plus ce qui reste dû");
   });
+  it("fonds propres arrêtés sur la balance (Instr. BCC 008, art. 12 ; registre T272) : le montant de SN01, pas un montant saisi, comme le serveur", async () => {
+    await journeeOuverte(); await connecter("plumbala");
+    const sn = (await api.normes.etat({ date: "2026-11-05" })).fondsPropres.prudentiels;
+    await connecter("jpmukendi");
+    expect(await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-11-05", montant: 1 } as { dateArrete: string })).toEqual({ dateArrete: "2026-11-05", montant: sn });
+    expect(sn).toBe(2001600000);   // réserve légale 20 000 000 CDF et parts sociales 16 000 CDF (graine)
+    await expect(api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-11-06" })).rejects.toThrow("pas après la journée");
+  });
   it("normes prudentielles (SN01 ; Instr. BCC 002 ; loi 002/2002, art. 59) : état à une date, droit du comptable", async () => {
     await journeeOuverte(); await connecter("plumbala");
     const j = (await api.journees.courante())!.date;
@@ -4156,7 +4168,7 @@ describe("journée de guichet", () => {
     const B = { codification: "MAB-001", categorieId: cat, familleId: fam, libelle: "Ordinateur", dateAcquisition: "2026-07-01", dureeVie: 3, utilisationId: ut, localisationId: loc,
       dateMiseService: "2026-07-15", montantTtc: 1160000, amortissable: true, subventionne: false, autorisationBcc: "BCC/DSIF/2026/044" };
     await expect(api.immobilisations.enregistrer({})).rejects.toThrow("Codification");
-    await expect(api.immobilisations.enregistrer({ ...B, autorisationBcc: "" })).rejects.toThrow("Acquisition au-delà de 10 %");   // Instr. BCC 41, art. 33 : acquisition comme cession
+    await expect(api.immobilisations.enregistrer({ ...B, montantTtc: 2500000, autorisationBcc: "" })).rejects.toThrow("Acquisition au-delà de 10 %");   // Instr. BCC 41, art. 33 : au-delà de 2 001 600 CDF (graine, registre T272)
     await expect(api.immobilisations.enregistrer({ ...B, dureeVie: 12 })).rejects.toThrow("entre 1 et 10");
     const b = await api.immobilisations.enregistrer(B);
     expect([b.tva, b.prixAcquisition, b.statut, b.numeroPiece]).toEqual([160000, 1000000, "LIBRE", ""]);   // aucune pièce sans écriture (registre S137-2)

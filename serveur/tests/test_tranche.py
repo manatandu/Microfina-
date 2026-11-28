@@ -71,6 +71,14 @@ def clients():
     return {n: Client() for n in ("chef", "caisse", "agent", "compta", "resp", "cc", "conf")}
 
 
+def arreter_fonds_propres(date_arrete: str, montant: int):
+    """Un arrêté des fonds propres posé pour éprouver les plafonds ; à l'écran, le montant se calcule sur la balance (registre T272)"""
+    from noyau.bd import executer
+    executer("""insert into fonds_propres (institution_id, date_arrete, montant, saisi_par)
+                select institution_id, %s, %s, id from utilisateur where login = 'jpmukendi'
+                on conflict (institution_id, date_arrete) do update set montant = excluded.montant""", (date_arrete, montant))
+
+
 def chef_comptable() -> str:
     """Un utilisateur du profil de départ CHEF COMPTABLE (registre T271) : la graine n'en crée pas, l'institution le désigne"""
     from noyau.bd import executer, valeur
@@ -1895,13 +1903,13 @@ def test_dossier_credit(clients, journee):
     assert "Droit manquant" in refus(clients["resp"], f"/api/credit/dossiers/{x['id']}/approbation", a)   # qui vérifie n'a pas la décision (Instr. BCC 008, art. 66)
     # le consentement signé est enregistré avec la demande (Instr. BCC 05, art. 13 ; plan 3.14)
     assert [(c["code"], c["dateDebut"]) for c in agent.get(f"/api/tiers/{k}/consentements").json()][-1] == ("CR-1", "2026-11-01")
-    assert "Fonds propres prudentiels non saisis" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", a)
-    chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-10-31", "montant": 500000000}, **H)            # 5 000 000 CDF : 10 % = 500 000 CDF
+    assert "Fonds propres prudentiels non arrêtés" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", a)
+    arreter_fonds_propres("2026-10-31", 500000000)            # 5 000 000 CDF : 10 % = 500 000 CDF
     assert "Plafond par emprunteur" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", a)
     clients["conf"].post("/api/conformite/apparentes/" + str(k), {"lien": "personnel"}, **H)
     assert "Conseil d'administration" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", {**a, "accordBccRef": "BCC/2026/12"})
     clients["conf"].post("/api/conformite/apparentes/" + str(k), {"lien": None}, **H)
-    chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-11-01", "montant": 100000000000}, **H)
+    arreter_fonds_propres("2026-11-01", 100000000000)
     v = chef.post(f"/api/credit/dossiers/{x['id']}/approbation", a, **H).json()
     assert (v["statut"], v["montantApprouve"], v["consultationCrRef"]) == ("mise_en_place", 100000000, "CR-2026-0001")   # le crédit naît à la décision (plan 6.1)
     c = agent.get(f"/api/credit/credits/{v['creditId']}", **H).json()
@@ -1934,7 +1942,7 @@ def demande_verifiee(clients, produit=None):
     v = clients["resp"].post(f"/api/credit/dossiers/{x.json()['id']}/controle", VERIF, **H)
     assert v.status_code == 200, v.content
     agent.post(f"/api/tiers/{k}/consentements", {"code": "CR", "dateDebut": "2026-01-01", "dateFin": "", "commentaire": ""}, **H)
-    chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-10-31", "montant": 100000000000}, **H)
+    arreter_fonds_propres("2026-10-31", 100000000000)
     return pid, x.json()["id"], k
 
 
@@ -2252,11 +2260,29 @@ def test_profils_instruction_008(clients):
     assert d["chef_agence"] & {"S113", "S114"} == {"S113"} and d["chef_comptable"] & {"S113", "S114"} == {"S114"}
     assert len(d["agent_credit"] & {"S86", "S87", "S88", "S90"}) == 1 and "SC01" not in d["chef_agence"]
     ecrits = {c for _, e in ROUTES for c in e}
-    assert not d["controle_permanent"] & ecrits and not d["gestion_risques"] & ecrits and d["conformite"] & ecrits == {"SC01"}
+    assert not (d["controle_permanent"] | d["auditeur"]) & ecrits and d["gestion_risques"] & ecrits == {"SC06"} and d["conformite"] & ecrits == {"SC01"}
+    lectures = {c for c in d["auditeur"]}                                       # registre T272 : art. 26, 33 et 56, tous les écrans de lecture
+    assert {"S143", "SA01", "SA02"} <= lectures and all(lectures <= d[k] for k in ("controle_permanent", "conformite", "gestion_risques"))
     connecter(clients["chef"], "gmbuyi")
-    pid = ident("select id from profil where code = 'conformite'")
-    r = clients["chef"].post(f"/api/droits/{pid}", {"droits": sorted(d["conformite"] | {"S74"})}, **H)
-    assert r.status_code == 422 and "art. 17 et 18" in r.json()["message"]
+    pid = lambda code: ident("select id from profil where code = %s", (code,))
+    for code in ("conformite", "controle_permanent", "gestion_risques", "auditeur"):
+        r = clients["chef"].post(f"/api/droits/{pid(code)}", {"droits": sorted(d[code] | {"S74"})}, **H)
+        assert r.status_code == 422 and "art. 17 et 18" in r.json()["message"], code
+    # Art. 16 : sans responsable attitré, la gestion des risques assume la sécurité informatique ; un profil d'opération, jamais
+    r = clients["chef"].post(f"/api/droits/{pid('gestion_risques')}", {"droits": sorted(d["gestion_risques"] | {"S03", "S04", "S05"})}, **H)
+    assert r.status_code == 200, r.content
+    r = clients["chef"].post(f"/api/droits/{pid('comptable')}", {"droits": sorted(d["comptable"] | {"S05"})}, **H)
+    assert r.status_code == 422 and "art. 16" in r.json()["message"]
+
+
+def test_fonds_propres_sur_la_balance(clients, journee):
+    """Instr. BCC 008, art. 12 : les données des ratios prudentiels respectent la piste d'audit. L'arrêté des fonds propres qui sert aux plafonds
+    se calcule sur la balance, comme SN01 (Instr. BCC 002, art. 7 à 11) ; un montant envoyé est ignoré (registre T272)"""
+    chef, compta = clients["chef"], clients["compta"]
+    r = chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-11-05", "montant": 1}, **H).json()
+    sn = compta.get("/api/comptabilite/normes-prudentielles?date=2026-11-05", **H).json()["fondsPropres"]["prudentiels"]
+    assert r == {"dateArrete": "2026-11-05", "montant": sn} and sn == 2001600000      # réserve légale 20 000 000 CDF et parts sociales 16 000 CDF (graine)
+    assert "pas après la journée" in chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-11-06"}, **H).json()["message"]
 
 
 def test_differee_refus(clients, journee):
@@ -4296,9 +4322,9 @@ def test_engagement_signature(clients, journee):
     refus = lambda corps: agent.post("/api/credit/engagements", corps, **H).json()["message"]
     assert "Référence, Type engagement" in refus({**base, "reference": " ", "type": "x"})
     assert "Fonds propres" in refus(base)
-    chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-10-31", "montant": 100000000}, **H)
+    arreter_fonds_propres("2026-10-31", 100000000)
     assert "Plafond par emprunteur" in refus(base)                      # 500 000 CDF > 5 % ou 10 % de 1 000 000 CDF
-    chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-10-31", "montant": 100000000000}, **H)
+    arreter_fonds_propres("2026-10-31", 100000000000)
     assert "Garantie" in refus({**base, "garantie": ce["disponible"]})
     r = agent.post("/api/credit/engagements", base, **H)
     assert r.status_code == 200, r.content
@@ -5671,7 +5697,7 @@ def test_immobilisations(clients, journee):
     B = {"codification": "MAB-001", "categorieId": cat, "familleId": fam, "libelle": "Ordinateur", "dateAcquisition": "2026-07-01", "dureeVie": 3, "utilisationId": ut,
          "localisationId": loc, "dateMiseService": "2026-07-15", "montantTtc": 1160000, "amortissable": True, "subventionne": False, "autorisationBcc": "BCC/DSIF/2026/044"}
     assert "Codification" in msg("/api/immobilisations/biens", {})
-    assert "Acquisition au-delà de 10 %" in msg("/api/immobilisations/biens", {**B, "autorisationBcc": ""})     # Instr. BCC 41, art. 33 : acquisition comme cession
+    assert "Acquisition au-delà de 10 %" in msg("/api/immobilisations/biens", {**B, "montantTtc": 2500000, "autorisationBcc": ""})     # Instr. BCC 41, art. 33 : au-delà de 2 001 600 CDF (graine, registre T272)
     assert "entre 1 et 10" in msg("/api/immobilisations/biens", {**B, "dureeVie": 12})
     b = ok("/api/immobilisations/biens", B)
     assert (b["tva"], b["prixAcquisition"], b["statut"], b["numeroPiece"]) == (160000, 1000000, "LIBRE", "")   # aucune pièce sans écriture (registre S137-2)

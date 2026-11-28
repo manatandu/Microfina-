@@ -151,6 +151,13 @@ def elements(u, au: date, s: dict) -> dict:
             "correspondant": correspondant}
 
 
+def prudentiels(u, au: date) -> int:
+    """Fonds propres prudentiels à la date, calculés sur la balance comme dans SN01 (art. 7 à 11) : les plafonds de crédit les lisent, pour que
+    les données des ratios prudentiels respectent la piste d'audit (Instr. BCC 008, art. 12 ; registre T272)"""
+    s, resultat, anterieurs = soldes(u, au, au.year, vidage=True)
+    return fonds_propres(s, resultat + anterieurs, elements(u, au, s)["decote"])["prudentiels"]
+
+
 def etat(u, p) -> dict:
     """Critère : Date de l'arrêté. La trésorerie est couverte (art. 15 : 0 % au lieu de 20 %) quand la fiche de l'institution déclare une police en cours
     à la date de l'arrêté (plan d'allègement, point 0.18 ; registre SN01-4)"""

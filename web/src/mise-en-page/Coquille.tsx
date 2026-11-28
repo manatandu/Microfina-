@@ -19,11 +19,13 @@ import { Verrou } from "./Verrou";
 import { choisirLangue, langue } from "../lib/langue";
 import { reglesAide } from "../lib/aide";
 
-const NombreAttente = createContext(0);
-/** Le nom d'un écran au menu ; « Opérations en attente » porte le nombre en attente (plan d'allègement 7.1) */
+const NombreAttente = createContext({ attente: 0, incidents: 0 });
+/** Le nom d'un écran au menu ; « Opérations en attente » porte le nombre en attente (plan d'allègement 7.1) ; « Incidents et dépassements », le nombre
+ *  d'incidents à traiter : l'alerte aux responsables et à la gestion des risques (Instr. BCC 008, art. 49 ; registre T272) */
 function NomEcran({ id, nom }: { id: string; nom: string }) {
-  const n = useContext(NombreAttente);
-  return <>{nom}{id === "S113" && n > 0 && <span className="compteur" aria-label={`, ${n} en attente`}>{n}</span>}</>;
+  const { attente: n, incidents: i } = useContext(NombreAttente);
+  return <>{nom}{id === "S113" && n > 0 && <span className="compteur" aria-label={`, ${n} en attente`}>{n}</span>}
+    {id === "SC06" && i > 0 && <span className="compteur" aria-label={`, ${i} à traiter`}>{i}</span>}</>;
 }
 
 export function Coquille() {
@@ -89,6 +91,9 @@ export function Coquille() {
   // Plan d'allègement 7.1 : l'entrée « Opérations en attente » porte le nombre d'opérations que l'utilisateur peut viser ou valider ; relu à chaque écran
   const peutAttente = ((donnees?.u as { droits?: string[] } | null | undefined)?.droits ?? []).some((d) => ["S57", "S113", "S114"].includes(d));
   const { donnees: attente } = useDonnees(async () => (peutAttente ? (await api.attente.nombre()).nombre : 0), [peutAttente, lieu.pathname]);
+  const peutIncidents = ((donnees?.u as { droits?: string[] } | null | undefined)?.droits ?? []).includes("SC06");
+  const { donnees: incidents } = useDonnees(async () => (peutIncidents ? (await api.incidents.lister()).incidents.filter((x) => !x.regulariseLe).length : 0),
+    [peutIncidents, lieu.pathname]);
   // En attendant la session : le cadre vide plutôt qu'une page blanche
   if (!donnees) return <div className="cadre" aria-busy={!erreur}><header className="barre-menus"><span className="logo"><Marque sombre taille={26} /></span></header>
     <div className="corps">{erreur && <main className="page"><p className="erreur-champ" role="alert">{erreur}</p>
@@ -112,7 +117,7 @@ export function Coquille() {
   const libelle = (x: Menu) => (x.id === "clients" ? m.Membre : x.libelle);
 
   return (
-    <NombreAttente.Provider value={attente ?? 0}>
+    <NombreAttente.Provider value={{ attente: attente ?? 0, incidents: incidents ?? 0 }}>
     <div className="cadre">
       <a href="#contenu" className="lien-evitement" onClick={(e) => { e.preventDefault(); (document.getElementById("titre-ecran") ?? document.getElementById("contenu"))?.focus(); }}>Aller au contenu</a>
       <header className="barre-menus">

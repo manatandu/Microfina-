@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from .bd import ErreurMetier, executer, lignes, une
+from .bd import ErreurMetier, executer, lignes, une, valeur
 from .services import exiger
 
 REGISTRE = Path(__file__).resolve().parents[2] / "web" / "src" / "ecrans" / "registre.json"
@@ -24,15 +24,17 @@ def codes() -> set[str]:
 
 
 # Droits des quatre profils de départ (registre S04-2) : les écrans que chaque rôle tenait déjà
-DROITS_DEPART = {"chef_agence": ["S08", "S09", "S10", "S11", "S11b", "S11c", "S12", "S121", "S13", "S14", "S15", "S16", "S19", "S20", "S21", "S22", "S23", "S26", "S27", "S30", "S31", "S32", "S33", "S34", "S35", "S36", "S40", "S43", "S44", "S47", "S48", "S49", "S51", "S57", "S58", "S59", "S66", "S67", "S68", "S69", "S70", "S71", "S72", "S80", "S88", "S91", "S92", "S93", "S95", "SC02", "SC03", "SE01", "SC04", "SC06", "SL01", "SP01", "S83", "S111", "S113", "S142", "S143", "S135", "SA02"], "caissier": ["SC03", "S09", "S43", "S64", "S73", "S74", "S75", "S76", "S77", "S78", "S79", "S81", "S82", "S83"], "agent_credit": ["SC02", "SC03", "SC04", "SL01", "S100", "S101", "S37", "S43", "S44", "S46", "S47", "S49", "S51", "S63", "S64", "S65", "S68", "S69", "S72", "S84", "S85", "S86", "S89", "S91", "S92", "S93", "S94", "S95", "S96", "S97", "S98", "S99"], "comptable": ["SF01", "S68", "SE02", "SE03", "S91", "S92", "S93", "S95", "S99", "S102", "S103", "S104", "S105", "S106", "S142", "S107", "S108", "S109", "S110", "S111", "S112", "S115", "S116", "S117", "S118", "S119", "S120", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "S143", "S128", "SN01", "S52", "S53", "S54", "S55", "S56", "S58", "S59", "S60", "S61", "S62", "S131", "S132", "S133", "S134", "S135", "S136", "S137", "S138", "S139", "S140"], "administrateur": ["S03", "S04", "S05", "S06", "S07", "SA01", "SA02"], "chef_comptable": ["S114", "S57", "S90", "S91", "S92", "S93"], "raf": ["S114", "S90", "S93", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "SA02"], "responsable_operations": ["S43", "S51", "SC04", "S64", "S72", "S87", "S91", "S92", "S93", "S95", "S96", "S101"], "agent_recouvrement": ["SL01", "S93", "S95"], "auditeur": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02"], "controle_permanent": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02"], "conformite": ["SC01", "S13", "S43", "S51", "SC04", "S72", "S83"], "gestion_risques": ["S43", "S51", "S68", "S72", "S92", "S93", "S101", "S121", "S122", "S123"]}
+DROITS_DEPART = {"chef_agence": ["S08", "S09", "S10", "S11", "S11b", "S11c", "S12", "S121", "S13", "S14", "S15", "S16", "S19", "S20", "S21", "S22", "S23", "S26", "S27", "S30", "S31", "S32", "S33", "S34", "S35", "S36", "S40", "S43", "S44", "S47", "S48", "S49", "S51", "S57", "S58", "S59", "S66", "S67", "S68", "S69", "S70", "S71", "S72", "S80", "S88", "S91", "S92", "S93", "S95", "SC02", "SC03", "SE01", "SC04", "SC06", "SL01", "SP01", "S83", "S111", "S113", "S142", "S143", "S135", "SA02"], "caissier": ["SC03", "S09", "S43", "S64", "S73", "S74", "S75", "S76", "S77", "S78", "S79", "S81", "S82", "S83"], "agent_credit": ["SC02", "SC03", "SC04", "SL01", "S100", "S101", "S37", "S43", "S44", "S46", "S47", "S49", "S51", "S63", "S64", "S65", "S68", "S69", "S72", "S84", "S85", "S86", "S89", "S91", "S92", "S93", "S94", "S95", "S96", "S97", "S98", "S99"], "comptable": ["SF01", "S68", "SE02", "SE03", "S91", "S92", "S93", "S95", "S99", "S102", "S103", "S104", "S105", "S106", "S142", "S107", "S108", "S109", "S110", "S111", "S112", "S115", "S116", "S117", "S118", "S119", "S120", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "S143", "S128", "SN01", "S52", "S53", "S54", "S55", "S56", "S58", "S59", "S60", "S61", "S62", "S131", "S132", "S133", "S134", "S135", "S136", "S137", "S138", "S139", "S140"], "administrateur": ["S03", "S04", "S05", "S06", "S07", "SA01", "SA02"], "chef_comptable": ["S114", "S57", "S90", "S91", "S92", "S93"], "raf": ["S114", "S90", "S93", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "SA02"], "responsable_operations": ["S43", "S51", "SC04", "S64", "S72", "S87", "S91", "S92", "S93", "S95", "S96", "S101"], "agent_recouvrement": ["SL01", "S93", "S95"], "auditeur": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "controle_permanent": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "conformite": ["SC01", "S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "gestion_risques": ["SC06", "S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"]}
 # auditeur : lecture seule (demande du porteur du 25/11/2026 ; capture p. 15) ; seuls des écrans qu'aucune route d'écriture ne cite (registre T209)
 # raf, responsable_operations, agent_recouvrement : plan d'allègement, point 8.9 (décision du porteur du 25/11/2026), profils tirés de l'organigramme courant
 # d'une COOPEC ; aucun ne saisit ce qu'il valide (Instr. BCC 008, art. 66)
 # Instr. BCC 008, art. 66 (demande du porteur du 28/11/2026, registre T271) : enregistrement, autorisation, vérification et manipulation des valeurs sur
 # des profils distincts. Le comptable saisit ; le chef d'agence vise (S113, S57) et décide du crédit (S88) ; le chef comptable valide (S114, S57) et vise
 # le crédit pour le service financier (S90) ; l'agent de crédit monte le dossier ; le responsable des opérations le vérifie (S87) ; le caissier paie.
-# controle_permanent, conformite, gestion_risques : les trois fonctions du contrôle de deuxième niveau (art. 17 et 22), en lecture, sauf la lutte
-# anti-blanchiment pour la conformité ; elles n'exercent pas de fonctions opérationnelles (art. 17), et la conformité est séparée des autres (art. 18).
+# controle_permanent, conformite, gestion_risques : les trois fonctions du contrôle de deuxième niveau (art. 17 et 22), et l'auditeur, troisième niveau :
+# tous les écrans de lecture (art. 26 outils de surveillance, art. 33 accès à toute information, art. 56 accès aux données), sans fonction opérationnelle
+# (art. 17, art. 18 al. 4) ; la conformité tient en plus la lutte anti-blanchiment (art. 28, 34), la gestion des risques les incidents et dépassements,
+# dont elle reçoit l'alerte (art. 43, 49). Registre T272.
 # Instr. BCC 008, art. 16 : la gestion des accès revient au responsable de la sécurité informatique, fonction indépendante de l'exploitation.
 # Un profil qui gère les accès (profils, droits, utilisateurs, connexions) ne porte aucun droit d'opération, et inversement. Registre T29.
 GESTION_ACCES = {"S03", "S04", "S05", "S06", "S07"}
@@ -40,12 +42,22 @@ CONFORMITE = {"SC01"}   # lutte anti-blanchiment, fonction de conformité (Instr
 SECURITE = GESTION_ACCES | {"SA01", "SA02"}   # SA02, journal des activités : lu aussi par le chef d'agence et le gérant (registre T269)
 
 
-def controler_separation(voulus) -> None:
+# Profils de contrôle (reconnus par leur code) et le seul droit d'écriture que chacun tient (Instr. BCC 008, art. 17, 18, 28, 49 ; registre T272)
+CONTROLE = {"auditeur": set(), "controle_permanent": set(), "conformite": {"SC01"}, "gestion_risques": {"SC06"}}
+
+
+def controler_separation(voulus, code: str | None = None) -> None:
     v = set(voulus)
-    if v & GESTION_ACCES and v - SECURITE:
+    ecrits = {c for _, e in ROUTES for c in e}
+    # Art. 16 : la gestion des accès reste hors de l'exploitation ; quand la taille de l'établissement ne justifie pas un responsable attitré, la fonction
+    # de gestion des risques l'assume : elle garde alors ses lectures et ses incidents (registre T272)
+    if v & GESTION_ACCES and (v - SECURITE) & ecrits - {"SC06"}:
         raise ErreurMetier("Un profil qui gère les accès (profils, droits, utilisateurs) ne porte aucun droit d'opération : la sécurité informatique est "
                            "indépendante de l'exploitation (Instr. BCC 008, art. 16).")
-    if v & CONFORMITE and v & {c for _, e in ROUTES for c in e} - CONFORMITE:
+    if code in CONTROLE and (v & ecrits) - CONTROLE[code] - GESTION_ACCES:
+        raise ErreurMetier("Un profil de contrôle (contrôle permanent, conformité, gestion des risques, audit interne) ne porte aucun droit d'opération : "
+                           "le contrôle de premier niveau ne se fusionne avec aucun autre niveau (Instr. BCC 008, art. 17 et 18).")
+    if v & CONFORMITE and v & ecrits - CONFORMITE:
         raise ErreurMetier("Un profil qui tient la conformité ne porte aucun droit d'opération : le contrôle de deuxième niveau n'exerce pas de "
                            "fonctions opérationnelles (Instr. BCC 008, art. 17 et 18).")
 
@@ -457,7 +469,7 @@ def enregistrer(u, pid, d) -> dict:
     inconnus = set(voulus) - codes()
     if inconnus:
         raise ErreurMetier("Droit inconnu : " + ", ".join(sorted(inconnus)) + ".")
-    controler_separation(voulus)
+    controler_separation(voulus, valeur("select code from profil where id = %s", (pid,)))
     for c in voulus:
         if not une("select 1 from droit where code = %s", (c,)):
             nom = next(e["nom"] for e in ecrans() if e["id"] == c)

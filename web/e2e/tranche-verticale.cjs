@@ -603,8 +603,9 @@ const OUT = process.argv[2];
   // Dossier de crédit (S86 à S88, p. 113 et 114 ; registre S86 à S88, CR-2, CR-14) : fonds propres saisis par la direction, demande de Kalala par l'agent,
   // contrôle et approbation par le chef d'agence, après consultation de la Centrale des risques
   await login('Patrick Lumbala'); await aller('/comptabilite/sn01'); const fpp = p.getByRole('region', { name: 'Fonds propres prudentiels' });   // saisis avec les normes (plan d'allègement, point 2.21)
-  await fpp.getByLabel("Date de l'arrêté *").fill('31/10/2026'); await fpp.getByLabel('Montant (CDF) *').fill('100 000 000');
-  await fpp.getByRole('button', { name: 'Enregistrer' }).click(); await oui(); await p.getByText('100 000 000,00 CDF au 31/10/2026').waitFor();
+  // Instr. BCC 008, art. 12 : le montant se calcule sur la balance à la date de l'arrêté, il ne se saisit pas (registre T272)
+  await fpp.getByLabel("Date de l'arrêté *").fill('05/11/2026');
+  await fpp.getByRole('button', { name: 'Enregistrer' }).click(); await oui(); await p.getByText(/^\d{2}\s\d{3}\s\d{3},\d{2}\sCDF au 05\/11\/2026$/).waitFor();
   await login('Bijou Kasongo'); await aller('/credit/s86');
   await p.getByLabel('Produit crédit *').selectOption({ label: 'Crédit commerce' }); await p.getByRole('button', { name: 'Rechercher un client' }).click();
   const rdm = p.getByRole('dialog', { name: "Recherche d'un client" });
@@ -1290,7 +1291,7 @@ const OUT = process.argv[2];
   if (await p.locator('table.grille').count()) throw new Error('T246 : la balance ne s\'affiche plus à l\'écran');
   if (!(await exporterXls(/^balance-2026-\d\d-\d\d\.xlsx$/)).includes('Totaux de la balance')) throw new Error('Balance exportée sans totaux');
   // Journaux comptables (S115, p. 133) : lignes définitives, journal centralisé
-  await aller('/comptabilite/s115'); await p.getByRole('button', { name: 'Afficher' }).click(); await p.getByRole('cell', { name: /^CA / }).first().waitFor(); await etape('18e-journaux-comptables');
+  await aller('/comptabilite/s115'); await p.getByRole('button', { name: 'Afficher' }).click(); await p.getByRole('cell', { name: /^AN / }).first().waitFor(); await etape('18e-journaux-comptables');
   // Schémas comptables appliqués (B22 ; Instr. BCC 008, art. 9 ; PCCI § 3.1) : par évènement, journaux et comptes débités et crédités
   // Plan d'allègement, point 7.18 : ils s'ouvrent au paramétrage des journaux (Paramétrage > Comptabilité > Journal), par le chef d'agence
   if (await p.getByRole('button', { name: 'Schémas comptables' }).count()) throw new Error('7.18 : les schémas quittent la consultation des journaux');
@@ -1587,7 +1588,7 @@ const OUT = process.argv[2];
   await p.getByLabel('Libellé Bien *').fill('Ordinateur'); await p.getByLabel('Date Acquisition *').fill('01072026'); await p.getByLabel('Durée de vie *').fill('3');
   await p.getByLabel('Utilisation *').selectOption({ label: 'ENT ENTREPRISE' }); await p.getByLabel('Localisation *').selectOption({ label: '10.DG.01 Bureau Directeur Général' });
   await p.getByLabel('Montant TTC *').fill('1000000'); await p.getByLabel('Date mise en service *').fill('15072026');
-  await p.getByLabel('Autorisation BCC (au-delà de 10 % des fonds propres de base)').fill('BCC/DSIF/2026/044'); await etape('32c-creation-bien');   // Instr. BCC 41, art. 33
+  await etape('32c-creation-bien');   // Instr. BCC 41, art. 33 : sous 10 % des fonds propres de base (graine, registre T272), sans autorisation BCC
   await p.getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   await p.getByRole('button', { name: 'Tableau amortissement' }).click(); await p.getByRole('dialog', { name: 'Tableau amortissement' }).getByRole('cell', { name: '143 678' }).first().waitFor();   // base hors TVA : 1 000 000 / 1,16 (utilisation ENT, TVA 16 %)
   await etape('32d-tableau-amortissement'); await p.keyboard.press('Escape');
@@ -1674,7 +1675,7 @@ const OUT = process.argv[2];
   await login('Patrick Lumbala'); await aller('/comptabilite/s115'); await p.getByRole('heading', { name: 'Journal comptables' }).waitFor();
   await p.locator('button[aria-controls="menu-langue"]').click(); await p.locator('#menu-langue').getByRole('button', { name: 'English' }).click();
   await p.getByRole('heading', { name: 'Accounting Journals' }).waitFor(); await p.getByText('Accounting', { exact: true }).first().waitFor();
-  await p.getByRole('button', { name: 'Display' }).click(); await p.getByRole('cell', { name: /^CA / }).first().waitFor();   // les données restent telles quelles
+  await p.getByRole('button', { name: 'Display' }).click(); await p.getByRole('cell', { name: /^AN / }).first().waitFor();   // les données restent telles quelles
   await p.getByRole('button', { name: 'Online Help' }).click(); await p.getByRole('heading', { name: 'Online Help: Journals: consultation' }).waitFor();
   await p.getByRole('heading', { name: 'Rules applied by this screen' }).waitFor(); await etape('40-anglais');
   await p.getByRole('button', { name: 'Close Help' }).click();

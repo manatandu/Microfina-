@@ -3467,7 +3467,7 @@ function groupeSignature(tid: number): number[] {
 }
 function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: string) {
   const fp = fondsPropresActuels();
-  if (!fp) throw new ErreurMetier("Fonds propres prudentiels non saisis : la direction les saisit d'abord (registre CR-2 ; Instr. BCC 002).");
+  if (!fp) throw new ErreurMetier("Fonds propres prudentiels non arrêtés : la direction les arrête d'abord dans Normes prudentielles (registre CR-2 ; Instr. BCC 002).");
   const risque = encoursDossier(groupeSignature(tid)) + mCdf, coopec = estCoopec();   // B16 : le client et les structures liées par le contrôle
   const depasse: string[] = [];
   if (coopec) {
@@ -3523,12 +3523,14 @@ const dossiers = {
       lignesBudget: (E.budget["lignes"] ?? []).filter((x) => x.actif).map((x) => ({ id: x.id, numero: String(x.numero ?? ""), libelle: String(x.libelle ?? "") })) };
   },
   fondsPropres() { exiger(); return fondsPropresActuels(); },
-  /** Registre CR-2 : saisis chaque mois par la direction, montant du dernier arrêté (Instr. BCC 002, art. 7 à 11) */
-  enregistrerFondsPropres(d: { dateArrete: string; montant: number }) {
+  /** Registre CR-2 : arrêtés chaque mois par la direction ; le montant se calcule sur la balance à la date de l'arrêté, comme dans SN01
+   *  (Instr. BCC 002, art. 7 à 11), pour que les ratios prudentiels respectent la piste d'audit (Instr. BCC 008, art. 12 ; registre T272) */
+  enregistrerFondsPropres(d: { dateArrete: string }) {
     const u = exiger();
     if (!DATE_ISO.test(d.dateArrete ?? "")) throw new ErreurMetier("À remplir : Date de l'arrêté.");
     if (d.dateArrete > jourDossier()) throw new ErreurMetier("Date de l'arrêté : pas après la journée.");
-    const m = entierDossier(d as unknown as Record<string, unknown>, "montant", "Fonds propres prudentiels", 1);
+    const m = fondsPropresPrudentiels(d.dateArrete);
+    if (m <= 0) throw new ErreurMetier("Fonds propres prudentiels nuls ou négatifs à cette date : aucun crédit ne peut être accordé (Instr. BCC 002, art. 7 à 11).");
     E.fondsPropres = [...E.fondsPropres.filter((f) => f.dateArrete !== d.dateArrete), { dateArrete: d.dateArrete, montant: m, saisiPar: u.id }];
     enregistrer(); return fondsPropresActuels();
   },
@@ -9601,6 +9603,11 @@ function elementsNormes(au: string, s: Map<string, number>) {
   return { positions, groupes, apparentes, decote, correspondant };
 }
 /** Le calcul des normes à une date, sans contrôle du droit : l'écran SN01 et le rapport d'activités (B13) le font de la même façon */
+/** Fonds propres prudentiels à la date, sur la balance, comme normes.prudentiels (Instr. BCC 008, art. 12 ; registre T272) */
+function fondsPropresPrudentiels(au: string) {
+  const { s, resultat, anterieurs } = soldesEf(au, Number(au.slice(0, 4)), true);
+  return fondsPropresNormes(s, resultat + anterieurs, elementsNormes(au, s).decote).prudentiels;
+}
 function etatNormes(p: { date?: string }) {
   {
     if (!DATE_ISO.test(p.date ?? "")) throw new ErreurMetier("À remplir : Date de l'arrêté.");
@@ -11508,6 +11515,8 @@ const profils = {
 
 // ---------- Administration > Profil > Assigner droit ; Modifier droit d'un profil (S04, manuel p. 15 et 16). Règles identiques côté serveur (noyau/droits.py). ----------
 const GESTION_ACCES = new Set(["S03", "S04", "S05", "S06", "S07"]);
+/** Profils de contrôle et le seul droit d'écriture de chacun (Instr. BCC 008, art. 17, 18, 28, 49 ; registre T272), comme droits.CONTROLE */
+const CONTROLE: Record<string, string[]> = { auditeur: [], controle_permanent: [], conformite: ["SC01"], gestion_risques: ["SC06"] };
 const droits = {
   lire(profil?: number) {
     lectureAdmin(["S04"]);
@@ -11527,11 +11536,15 @@ const droits = {
     if (!Array.isArray(d.droits) || !d.droits.every((x) => typeof x === "string")) throw new ErreurMetier("Droits invalides.");
     const inconnus = d.droits.filter((x) => !(x in NOMS_ECRANS) || x === "S01" || x === "S02");
     if (inconnus.length) throw new ErreurMetier(`Droit inconnu : ${[...new Set(inconnus)].sort().join(", ")}.`);
-    // Instr. BCC 008, art. 16 : la gestion des accès est indépendante de l'exploitation ; un profil ne porte pas les deux (registre T29)
-    if (d.droits.some((x) => GESTION_ACCES.has(x)) && d.droits.some((x) => !GESTION_ACCES.has(x) && x !== "SA01" && x !== "SA02"))
-      throw new ErreurMetier("Un profil qui gère les accès (profils, droits, utilisateurs) ne porte aucun droit d'opération : la sécurité informatique est indépendante de l'exploitation (Instr. BCC 008, art. 16).");
-    // Instr. BCC 008, art. 17 et 18 : la conformité n'exerce pas de fonction opérationnelle (registre T271)
+    // Instr. BCC 008, art. 16 : la gestion des accès est indépendante de l'exploitation (registre T29) ; la gestion des risques peut l'assumer avec ses
+    // lectures et ses incidents (registre T272)
     const ecrits = new Set(Object.values(DROITS_METHODES).flat());
+    if (d.droits.some((x) => GESTION_ACCES.has(x)) && d.droits.some((x) => !GESTION_ACCES.has(x) && x !== "SA01" && x !== "SA02" && x !== "SC06" && ecrits.has(x)))
+      throw new ErreurMetier("Un profil qui gère les accès (profils, droits, utilisateurs) ne porte aucun droit d'opération : la sécurité informatique est indépendante de l'exploitation (Instr. BCC 008, art. 16).");
+    // Instr. BCC 008, art. 17 et 18 : un profil de contrôle ne porte aucun droit d'opération (registres T271, T272)
+    const permis = CONTROLE[p.code ?? ""];
+    if (permis && d.droits.some((x) => ecrits.has(x) && !permis.includes(x) && !GESTION_ACCES.has(x)))
+      throw new ErreurMetier("Un profil de contrôle (contrôle permanent, conformité, gestion des risques, audit interne) ne porte aucun droit d'opération : le contrôle de premier niveau ne se fusionne avec aucun autre niveau (Instr. BCC 008, art. 17 et 18).");
     if (d.droits.includes("SC01") && d.droits.some((x) => x !== "SC01" && ecrits.has(x)))
       throw new ErreurMetier("Un profil qui tient la conformité ne porte aucun droit d'opération : le contrôle de deuxième niveau n'exerce pas de fonctions opérationnelles (Instr. BCC 008, art. 17 et 18).");
     p.droits = [...new Set(d.droits)].sort();
