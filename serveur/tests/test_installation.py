@@ -38,7 +38,7 @@ def test_installation_une_seule_fois_et_sans_donnees_fictives():
     for table in ("tiers", "compte_depot", "guichet", "produit_epargne", "cours_change", "journee_comptable", "ecriture", "frais"):
         assert val(f"select count(*) from {table}") == 0, table
     assert val("select string_agg(login, ',' order by login) from utilisateur where not est_admin_systeme") == "admin.essai"
-    assert val("select count(*) from profil") == 10 and val("select count(*) from exercice where actif and ouvert and annee = 2026") == 1
+    assert val("select count(*) from profil") == 13 and val("select count(*) from exercice where actif and ouvert and annee = 2026") == 1
     assert val("select count(*) from schema_comptable where valide_par is not null") == val("select count(*) from schema_comptable") > 0
     # La graine et les exemples ne s'appliquent qu'à la démonstration
     call_command("graine"); call_command("exemples")

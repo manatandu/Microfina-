@@ -14,7 +14,8 @@ from noyau.droits import DROITS_DEPART
 # Quatre profils de départ (registre T07, S03-1) : code du rôle, nom en majuscules comme la capture p. 15
 NOMS_PROFILS = {"caissier": "CAISSIER", "chef_agence": "CHEF D'AGENCE", "comptable": "COMPTABLE", "agent_credit": "AGENT DE CRÉDIT",
                 "administrateur": "ADMINISTRATEUR SÉCURITÉ", "chef_comptable": "CHEF COMPTABLE",
-                "raf": "RESPONSABLE ADMINISTRATIF ET FINANCIER", "responsable_operations": "RESPONSABLE DES OPÉRATIONS", "agent_recouvrement": "AGENT DE RECOUVREMENT", "auditeur": "AUDITEUR"}   # Instr. BCC 008, art. 16 : gestion des accès hors de l'exploitation (registre T29)
+                "raf": "RESPONSABLE ADMINISTRATIF ET FINANCIER", "responsable_operations": "RESPONSABLE DES OPÉRATIONS", "agent_recouvrement": "AGENT DE RECOUVREMENT", "auditeur": "AUDITEUR",
+                "controle_permanent": "CONTRÔLE PERMANENT", "conformite": "CONFORMITÉ", "gestion_risques": "GESTION DES RISQUES"}   # Instr. BCC 008, art. 22 (registre T271)   # Instr. BCC 008, art. 16 : gestion des accès hors de l'exploitation (registre T29)
 COURS = 2850                 # CDF pour 1 USD, fictif
 VALEUR_PART = 400000         # 4 000 CDF : exemple du manuel Microfina++ ; la vraie valeur vient des statuts (loi 002/2002, art. 20)
 COUPURES = {"USD": [100, 50, 20, 10, 5, 1], "CDF": [20000, 10000, 5000, 1000, 500, 200, 100, 50]}
@@ -123,11 +124,30 @@ def completer(ins: int) -> int:
             executer("insert into utilisateur_profil_historique (utilisateur_id, profil_id) values (%s, %s)", (u, pa))
             ajouts += 1
     # Plan d'allègement, point 8.9 : profils de départ tirés de l'organigramme courant d'une COOPEC (décision du porteur du 25/11/2026)
-    for code in ("chef_comptable", "raf", "responsable_operations", "agent_recouvrement", "auditeur"):   # auditeur : lecture seule (registre T209)
+    for code in ("chef_comptable", "raf", "responsable_operations", "agent_recouvrement", "auditeur",   # auditeur : lecture seule (registre T209)
+                 "controle_permanent", "conformite", "gestion_risques"):   # contrôle de deuxième niveau (Instr. BCC 008, art. 17 et 22 ; registre T271)
         if not valeur("select count(*) from profil where institution_id = %s and code = %s", (ins, code)):
             pid = valeur("insert into profil (institution_id, code, nom) values (%s, %s, %s) returning id", (ins, code, NOMS_PROFILS[code]))
             for c in DROITS_DEPART[code]:
                 executer("insert into profil_droit (profil_id, droit_code) values (%s, %s) on conflict do nothing", (pid, c))
+            ajouts += 1
+    # Démonstration (registre T271) : la vérification du dossier de crédit revient au responsable des opérations, pas à l'agent de crédit (Instr. BCC 008,
+    # art. 66) ; la lutte anti-blanchiment, à la conformité (art. 17 et 22)
+    if valeur("select demonstration from institution where id = %s", (ins,)):
+        ro = valeur("select id from profil where institution_id = %s and code = 'responsable_operations' and not supprime order by id limit 1", (ins,))
+        st = login("stshibanda")
+        if ro and st and not valeur("select count(*) from utilisateur_profil where utilisateur_id = %s and profil_id = %s", (st, ro)):
+            executer("update utilisateur_profil_historique set fin = now() where utilisateur_id = %s and fin is null", (st,))
+            executer("delete from utilisateur_profil where utilisateur_id = %s", (st,))
+            executer("insert into utilisateur_profil values (%s, %s)", (st, ro))
+            executer("insert into utilisateur_profil_historique (utilisateur_id, profil_id) values (%s, %s)", (st, ro))
+            ajouts += 1
+        pc = valeur("select id from profil where institution_id = %s and code = 'conformite' and not supprime order by id limit 1", (ins,))
+        ag = valeur("select min(id) from agence where institution_id = %s", (ins,))
+        if pc and ag and not login("rngoy"):
+            u = valeur("insert into utilisateur (institution_id, agence_id, login, nom, mot_de_passe_hash) values (%s, %s, 'rngoy', 'Ruth Ngoy', '!') returning id", (ins, ag))
+            executer("insert into utilisateur_profil values (%s, %s)", (u, pc))
+            executer("insert into utilisateur_profil_historique (utilisateur_id, profil_id) values (%s, %s)", (u, pc))
             ajouts += 1
     if not valeur("select count(*) from journal where institution_id = %s and code = 'OD'", (ins,)):
         ajouter("insert into journal (institution_id, code, libelle, type) values (%s, 'OD', 'Opérations diverses', 'operations_diverses')", (ins,))
@@ -296,11 +316,12 @@ class Command(BaseCommand):
             executer("insert into type_procuration (institution_id, libelle) values (%s, %s)", (ins, tp))
         # Utilisateurs et profils
         uid, pids = {}, {}
-        # Sarah Tshibanda, responsable crédit, vérifie les dossiers : la vérification et l'autorisation d'un crédit reviennent à deux personnes
+        # Sarah Tshibanda, responsable des opérations, vérifie les dossiers : la vérification et l'autorisation d'un crédit reviennent à deux personnes
         # distinctes (Instr. BCC 008, art. 66 ; registre CR-28)
         for login, nom, profil in (("engalula", "Esther Ngalula", "caissier"), ("jpmukendi", "J.-P. Mukendi", "chef_agence"),
                                    ("plumbala", "Patrick Lumbala", "comptable"), ("bkasongo", "Bijou Kasongo", "agent_credit"),
-                                   ("gmbuyi", "Grâce Mbuyi", "administrateur"), ("stshibanda", "Sarah Tshibanda", "agent_credit")):
+                                   ("gmbuyi", "Grâce Mbuyi", "administrateur"), ("stshibanda", "Sarah Tshibanda", "responsable_operations"),
+                                   ("rngoy", "Ruth Ngoy", "conformite")):   # registre T271
             nouveau = profil not in pids
             if nouveau:
                 pids[profil] = valeur("insert into profil (institution_id, code, nom) values (%s, %s, %s) returning id", (ins, profil, NOMS_PROFILS[profil]))

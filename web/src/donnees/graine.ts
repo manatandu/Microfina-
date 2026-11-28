@@ -72,7 +72,7 @@ export function graine(): Etat {
     lieuNaissance: "", pieceDelivreeLe: "", pieceLieu: "", pieceAutorite: "", liees: [] as number[],
     type: "physique" as const, formeJuridique: "", registre: "", centreActivite: "", activite: "", dirigeant: null, signataires: [], nbHommes: 0, nbFemmes: 0, membres: [], intitule: "", dateVisa: "2026-01-15", profession: "", pays: "", ville: "", quartier: "", rue: "", email: "", bp: "", telephoneFixe: "", motifDepart: "", resilieLe: "", creeLe: "2026-01-15", creePar: 4, visePar: 2, statut: "actif" as const };
   return {
-    version: 88,
+    version: 89,
     institution: { nom: "COOPEC Tujenge", sigle: "CTJ", profil: "coopec", delegationAdmission: "Décision du Conseil d'Administration n° 01/2026 du 05/01/2026", pays: "République démocratique du Congo", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku", journeeMax: 1 },   // sigle fictif : élément Institution du numéro client (S15-11)
     agence: { id: 1, code: "0412", nom: "Matete" },
     agences: [{ id: 1, code: "0412", nom: "Matete", supprime: false, jours: Array(7).fill(true) }],   // les sept jours actifs d'emblée (plan d'allègement, point 2.22)
@@ -88,8 +88,9 @@ export function graine(): Etat {
       { id: 3, login: "plumbala", profilId: 3, nom: "Patrick Lumbala", roles: ["comptable"], agenceId: 1 },
       { id: 4, login: "bkasongo", profilId: 4, nom: "Bijou Kasongo", roles: ["agent_credit"], agenceId: 1 },
       { id: 5, login: "gmbuyi", profilId: 5, nom: "Grâce Mbuyi", roles: ["administrateur"], agenceId: 1 },   // Instr. BCC 008, art. 16 (registre T29)
-      // Responsable crédit : vérifie les dossiers, distincte de celle qui autorise (Instr. BCC 008, art. 66 ; registre CR-28)
-      { id: 6, login: "stshibanda", profilId: 4, nom: "Sarah Tshibanda", roles: ["agent_credit"], agenceId: 1 },
+      // Responsable des opérations : vérifie les dossiers, distincte de celle qui autorise (Instr. BCC 008, art. 66 ; registres CR-28, T271)
+      { id: 6, login: "stshibanda", profilId: 8, nom: "Sarah Tshibanda", roles: ["responsable_operations"], agenceId: 1 },
+      { id: 7, login: "rngoy", profilId: 12, nom: "Ruth Ngoy", roles: ["conformite"], agenceId: 1 },   // conformité, contrôle de deuxième niveau (art. 17 et 22)
     ],
     coursListe: [{ devise: "USD", jour: "2026-11-04", cours: COURS_EXEMPLE }],
     journees: [{ id: 1, date: "2026-11-04", statut: "fermee", ouvertePar: 2, fermeePar: 2 }],
@@ -243,7 +244,8 @@ export function graine(): Etat {
       ["chef_comptable", "CHEF COMPTABLE"],
       // plan d'allègement, point 8.9 : profils tirés de l'organigramme courant d'une COOPEC (décision du porteur du 25/11/2026)
       ["raf", "RESPONSABLE ADMINISTRATIF ET FINANCIER"], ["responsable_operations", "RESPONSABLE DES OPÉRATIONS"], ["agent_recouvrement", "AGENT DE RECOUVREMENT"],
-      ["auditeur", "AUDITEUR"]] as const)   // lecture seule, comme la capture p. 15 (demande du porteur du 25/11/2026, registre T209)   // chef comptable : la validation de « Opérations en attente » (décision du porteur du 25/11/2026, registre T203)
+      ["auditeur", "AUDITEUR"],
+      ["controle_permanent", "CONTRÔLE PERMANENT"], ["conformite", "CONFORMITÉ"], ["gestion_risques", "GESTION DES RISQUES"]] as const)   // Instr. BCC 008, art. 22 (registre T271)   // lecture seule, comme la capture p. 15 (demande du porteur du 25/11/2026, registre T209)   // chef comptable : la validation de « Opérations en attente » (décision du porteur du 25/11/2026, registre T203)
       .map(([code, nom], i) => ({ id: i + 1, code, nom, description: "", supprime: false, droits: [...(DROITS_DEPART[code] ?? [])] })),   // droits : registre S04-2
     // S35 : CDF, symbole FC et cent centimes (D.-L. 080/1998, art. 1 et 2) ; USD : données de démonstration
     devises: [{ code: "CDF", libelle: "Franc congolais", unite: "FC", subdivision: 100 }, { code: "USD", libelle: "Dollar américain", unite: "$", subdivision: 100 }],

@@ -115,7 +115,8 @@ Note : l'art. 14 associe les pondérations à des niveaux de risque dans l'ordre
 | Art. 9 | Manuels de procédures à jour | Documentation produit | lu |
 | Art. 11 | Piste d'audit : reconstitution chronologique, de la pièce à la synthèse et retour, explication des soldes d'un arrêté à l'autre | Grand livre, Reporting | lu |
 | Art. 15, 16 | Sécurité informatique, RSI indépendant de l'exploitation, accès et authentification maîtrisés, détection des actions anormales | Profil ADMINISTRATEUR SÉCURITÉ seul à gérer les accès, sans droit d'opération (T29) ; journal de sécurité (SA01) | en place |
-| Art. 66 | Séparation des tâches incompatibles (enregistrement, autorisation, vérification) : le DAT saisi par une personne est validé par une autre | Épargne (S66), Banque (S57) | lu |
+| Art. 17, 18, 22 | Contrôle de deuxième niveau en trois fonctions (contrôle permanent, conformité, gestion des risques), sans fonctions opérationnelles et strictement séparées ; troisième niveau : audit interne indépendant | Profils de départ CONTRÔLE PERMANENT et GESTION DES RISQUES en lecture, CONFORMITÉ avec la lutte anti-blanchiment seule (refus de tout droit d'opération) ; AUDITEUR en lecture avec le journal des activités (T270, T271) | lu le 28/11/2026 |
+| Art. 66 | Séparation des tâches incompatibles (manipulation des valeurs, enregistrement, autorisation, vérification, inspection) | Profils de départ (T271) : le comptable saisit, le chef d'agence vise, le chef comptable valide ; l'agent de crédit monte le dossier, le responsable des opérations le vérifie, le chef d'agence décide, le chef comptable vise pour le service financier ; le caissier seul paie ; chaque file refuse aussi la même personne à deux étapes (Épargne S66, Banque S57, Opérations en attente S113, S114) | lu le 28/11/2026 |
 
 ## Autres instructions
 

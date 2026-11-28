@@ -22,6 +22,7 @@ const sur = async <T,>(f: () => Promise<T[]>): Promise<T[]> => { try { return aw
 
 async function charger(): Promise<Ligne[]> {
   const l: Ligne[] = [];
+  const droits = new Set(((await api.session.courante()) as { droits?: string[] } | null)?.droits ?? []);
   for (const etape of ETAPES) {
     for (const liste of LISTES_BANQUE) for (const x of await sur(() => api.banqueOperations.visas(etape, liste)))
       l.push({ cle: `banque-${x.id}`, source: "banque", id: x.id, type: x.operation, origine: "Banque", date: x.date, piece: x.cheque ?? "", libelle: x.libelle, montant: x.montant,
@@ -40,7 +41,8 @@ async function charger(): Promise<Ligne[]> {
       l.push({ cle: `differee-${x.id}`, source: "differee", id: x.id, type: x.libelle.replace(/ \S+$/, ""), origine: "Crédit", date: x.date, piece: "", libelle: x.libelle,
         montant: x.montant ?? 0, devise: x.devise as Devise, saisiPar: x.saisiPar, visePar: x.visePar, etape, cheque: false });
   }
-  for (const x of await sur(() => api.facturesFournisseurs.commandes("saisie")))
+  // une commande n'a qu'une validation (S114) : la liste ne se demande qu'à celui qui valide (registre T271)
+  if (droits.has("S114")) for (const x of await sur(() => api.facturesFournisseurs.commandes("saisie")))
     l.push({ cle: `commande-${x.id}`, source: "commande", id: x.id, type: "Commande fournisseur", origine: "Factures", date: x.date, piece: x.numero, libelle: x.fournisseur,
       montant: x.ttc, devise: "CDF", saisiPar: x.saisiPar, visePar: "", etape: "validation", cheque: false });
   for (const x of await sur(() => api.operations.retraitsPlafond()))

@@ -36,7 +36,7 @@ const abonnes = new Set<() => void>();
 function charger(): Etat {
   try {
     const s = localStorage.getItem(CLE);
-    if (s) { const e = JSON.parse(s) as Etat; if (e.version === 88) return e; }
+    if (s) { const e = JSON.parse(s) as Etat; if (e.version === 89) return e; }
   } catch { /* stockage indisponible : on repart de la graine */ }
   neuf = true;
   return miseEnService(graine());
@@ -129,7 +129,8 @@ function noterSecurite(evenement: string, login: string, utilisateurId: number |
   if (evenement === "acces_refuse") sauver(); else enregistrer();
 }
 export const LIBELLES_ROLES: Record<Role, string> = { caissier: "caissier", chef_agence: "chef d'agence", agent_credit: "agent de crédit", comptable: "comptable", administrateur: "administrateur sécurité", chef_comptable: "chef comptable",
-  raf: "responsable administratif et financier", responsable_operations: "responsable des opérations", agent_recouvrement: "agent de recouvrement", auditeur: "auditeur" };
+  raf: "responsable administratif et financier", responsable_operations: "responsable des opérations", agent_recouvrement: "agent de recouvrement", auditeur: "auditeur",
+  controle_permanent: "contrôle permanent", conformite: "conformité", gestion_risques: "gestion des risques" };
 
 const session = {
   /** La démonstration dans le navigateur n'a pas de mot de passe ; le serveur l'exige sur le site en ligne (registre S01-2) */
@@ -11529,6 +11530,10 @@ const droits = {
     // Instr. BCC 008, art. 16 : la gestion des accès est indépendante de l'exploitation ; un profil ne porte pas les deux (registre T29)
     if (d.droits.some((x) => GESTION_ACCES.has(x)) && d.droits.some((x) => !GESTION_ACCES.has(x) && x !== "SA01" && x !== "SA02"))
       throw new ErreurMetier("Un profil qui gère les accès (profils, droits, utilisateurs) ne porte aucun droit d'opération : la sécurité informatique est indépendante de l'exploitation (Instr. BCC 008, art. 16).");
+    // Instr. BCC 008, art. 17 et 18 : la conformité n'exerce pas de fonction opérationnelle (registre T271)
+    const ecrits = new Set(Object.values(DROITS_METHODES).flat());
+    if (d.droits.includes("SC01") && d.droits.some((x) => x !== "SC01" && ecrits.has(x)))
+      throw new ErreurMetier("Un profil qui tient la conformité ne porte aucun droit d'opération : le contrôle de deuxième niveau n'exerce pas de fonctions opérationnelles (Instr. BCC 008, art. 17 et 18).");
     p.droits = [...new Set(d.droits)].sort();
     enregistrer(); return droits.lire(pid!);
   },

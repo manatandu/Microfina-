@@ -68,7 +68,17 @@ def T(numero):
 
 @pytest.fixture
 def clients():
-    return {n: Client() for n in ("chef", "caisse", "agent", "compta", "resp")}
+    return {n: Client() for n in ("chef", "caisse", "agent", "compta", "resp", "cc", "conf")}
+
+
+def chef_comptable() -> str:
+    """Un utilisateur du profil de départ CHEF COMPTABLE (registre T271) : la graine n'en crée pas, l'institution le désigne"""
+    from noyau.bd import executer, valeur
+    if not valeur("select id from utilisateur where login = 'lkabeya'"):
+        u = valeur("""insert into utilisateur (institution_id, agence_id, login, nom, mot_de_passe_hash)
+                      select institution_id, agence_id, 'lkabeya', 'Lucie Kabeya', '!' from utilisateur where login = 'jpmukendi' returning id""")
+        executer("insert into utilisateur_profil select %s, id from profil where code = 'chef_comptable' and institution_id = (select institution_id from utilisateur where id = %s)", (u, u))
+    return "lkabeya"
 
 
 @pytest.fixture
@@ -76,7 +86,9 @@ def journee(clients):
     chef, caisse = clients["chef"], clients["caisse"]
     connecter(chef, "jpmukendi"); connecter(caisse, "engalula")
     connecter(clients["agent"], "bkasongo"); connecter(clients["compta"], "plumbala")
-    connecter(clients["resp"], "stshibanda")                       # responsable crédit : la vérification d'un crédit (Instr. BCC 008, art. 66 ; registre CR-28)
+    connecter(clients["resp"], "stshibanda")                       # responsable des opérations : la vérification d'un crédit (Instr. BCC 008, art. 66 ; registres CR-28, T271)
+    connecter(clients["cc"], chef_comptable())                     # chef comptable : validation (S114, S57) et visa du service financier (S90)
+    connecter(clients["conf"], "rngoy")                            # conformité : lutte anti-blanchiment (Instr. BCC 008, art. 17 et 22)
     j = chef.post("/api/journees", {"date": "2026-11-05"}, **H).json()
     s = caisse.post("/api/caisses", {"guichetId": G2()}, **H).json()
     return j, s
@@ -178,11 +190,11 @@ def test_retrait_plafond_et_maximum(clients, journee):
     assert caisse.post("/api/guichet/retraits", p, **H).json()["id"] == r["id"]                      # même clé : la même attente
     d = caisse.post("/api/guichet/retraits", {**p, "cle": cle()}, **H)
     assert d.status_code == 422 and "déjà en attente" in d.json()["message"]
-    l = compta.get("/api/visas/retraits-plafond").json()
+    l = clients["cc"].get("/api/visas/retraits-plafond").json()
     assert [(x["montant"], x["compte"], x["devise"]) for x in l] == [(45000, "0412-000318-01", "USD")]
     assert caisse.post(f"/api/operations/{r['id']}/visa", **H).status_code in (403, 422)                # le caissier ne vise pas
     assert chef.post(f"/api/operations/{r['id']}/visa", **H).json()["statut"] == "visee"
-    assert compta.get("/api/visas/retraits-plafond").json() == []
+    assert clients["cc"].get("/api/visas/retraits-plafond").json() == []
     paye = caisse.post("/api/guichet/retraits", {**p, "cle": cle()}, **H).json()
     assert (paye["id"], paye["statut"]) == (r["id"], "validee") and paye["ecritureId"]
     assert caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": C("0412-000318-01"), "montant": 20000, "coupures": {"100": 2}}, **H).json()["statut"] == "validee"
@@ -413,7 +425,7 @@ def test_fiche_entreprise(clients, journee):
     executer("update tiers set personne_exposee = true where id = %s", (physique,))
     r = chef.post(f"/api/tiers/{t['id']}/visa", {}, **H)
     assert r.status_code == 422 and "bénéficiaires effectifs" in r.json()["message"], r.content
-    assert any(x["tiersId"] == t["id"] and x["exposee"] for x in chef.get("/api/conformite/ppe", **H).json())
+    assert any(x["tiersId"] == t["id"] and x["exposee"] for x in clients["conf"].get("/api/conformite/ppe", **H).json())
     executer("update tiers set personne_exposee = false where id = %s", (physique,))
     # E3 : le dirigeant coché « personne exposée » demande aussi l'autorisation de la conformité (art. 34 bis, 3° et art. 53)
     executer("update representant set personne_exposee = true where tiers_id = %s and role = 'dirigeant'", (t["id"],))
@@ -504,9 +516,7 @@ def test_mise_a_jour_client(clients, journee):
     assert agent.post(f"/api/tiers/{k}/activation", **H).status_code == 403
     t9 = chef.get(f"/api/tiers/{T('0412-000319')}").json()
     assert chef.post(f"/api/tiers/{T('0412-000319')}/modification", {**t9, **{c: v for c, v in ident_.items() if not t9.get(c)}, "prenom": t9["prenom"] or "Grâce",
-                                                                     "telephone": "1"}, **H).status_code == 200
-    r = chef.post(f"/api/tiers/{T('0412-000319')}/activation", **H)
-    assert r.status_code == 422 and "Quatre yeux" in r.json()["message"]
+                                                                     "telephone": "1"}, **H).status_code == 403   # celui qui valide ne modifie pas (registre T271)
     assert chef.post(f"/api/tiers/{k}/activation", **H).json()["statut"] == "actif"
     assert "n'attend pas" in chef.post(f"/api/tiers/{k}/activation", **H).json()["message"]
     assert depot().status_code == 200
@@ -1877,20 +1887,20 @@ def test_dossier_credit(clients, journee):
     executer("update credit_cycle set montant_max = null where code = 'C01'")
     x = agent.post("/api/credit/dossiers", d, **H).json()
     assert (x["numero"], x["statut"], x["montant"], x["cycle"]) == ("DC000001", "saisie", 100000000, "Premier cycle")   # cycle calculé : 1er crédit
-    assert "Quatre yeux" in refus(agent, f"/api/credit/dossiers/{x['id']}/controle", VERIF)
+    assert "Droit manquant" in refus(agent, f"/api/credit/dossiers/{x['id']}/controle", VERIF)   # l'agent ne vérifie pas (registre T271)
     assert "ne correspond pas" in refus(clients["resp"], f"/api/credit/dossiers/{x['id']}/controle", {**VERIF, "montant": 90000000})   # ressaisi sans le voir
     assert "Centrale des risques" in refus(clients["resp"], f"/api/credit/dossiers/{x['id']}/controle", {**VERIF, "consultationCrRef": ""})
     assert clients["resp"].post(f"/api/credit/dossiers/{x['id']}/controle", {**VERIF, "consultationCrRef": "CR-2026-0001"}, **H).json()["statut"] == "controlee"
     a = {"montantApprouve": 100000000, **DECISION}
-    assert "Séparation des tâches" in refus(clients["resp"], f"/api/credit/dossiers/{x['id']}/approbation", a)   # qui a vérifié n'autorise pas (Instr. BCC 008, art. 66)
+    assert "Droit manquant" in refus(clients["resp"], f"/api/credit/dossiers/{x['id']}/approbation", a)   # qui vérifie n'a pas la décision (Instr. BCC 008, art. 66)
     # le consentement signé est enregistré avec la demande (Instr. BCC 05, art. 13 ; plan 3.14)
     assert [(c["code"], c["dateDebut"]) for c in agent.get(f"/api/tiers/{k}/consentements").json()][-1] == ("CR-1", "2026-11-01")
     assert "Fonds propres prudentiels non saisis" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", a)
     chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-10-31", "montant": 500000000}, **H)            # 5 000 000 CDF : 10 % = 500 000 CDF
     assert "Plafond par emprunteur" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", a)
-    chef.post("/api/conformite/apparentes/" + str(k), {"lien": "personnel"}, **H)
+    clients["conf"].post("/api/conformite/apparentes/" + str(k), {"lien": "personnel"}, **H)
     assert "Conseil d'administration" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", {**a, "accordBccRef": "BCC/2026/12"})
-    chef.post("/api/conformite/apparentes/" + str(k), {"lien": None}, **H)
+    clients["conf"].post("/api/conformite/apparentes/" + str(k), {"lien": None}, **H)
     chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-11-01", "montant": 100000000000}, **H)
     v = chef.post(f"/api/credit/dossiers/{x['id']}/approbation", a, **H).json()
     assert (v["statut"], v["montantApprouve"], v["consultationCrRef"]) == ("mise_en_place", 100000000, "CR-2026-0001")   # le crédit naît à la décision (plan 6.1)
@@ -1957,10 +1967,10 @@ def test_visas_credit(clients, journee):
     cid = credit_mis_en_place(clients)
     file = lambda c, n: [x["id"] for x in c.get(f"/api/credit/visas?niveau={n}", **H).json()]
     assert file(chef, "responsable_credit") == [] and file(chef, "comite") == [] and file(chef, "service_financier") == [cid]
-    assert "Quatre yeux" in agent.post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["message"]
-    # qui a vérifié n'autorise pas (Instr. BCC 008, art. 66 ; registre CR-28)
-    assert "Séparation des tâches" in clients["resp"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["message"]
-    assert chef.post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+    # ni l'agent, ni qui a vérifié, ni qui a décidé ne vise pour le service financier (Instr. BCC 008, art. 66 ; registres CR-28, T271)
+    for c in (agent, clients["resp"], chef):
+        assert "Droit manquant" in c.post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["message"]
+    assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
     h = chef.get("/api/credit/visas-historique?niveau=comite&avis=accepte&du=2026-01-01&au=2026-12-31", **H).json()
     assert h[0]["numero"] == "0412/L001/00001" and h[0]["referencePv"] == "PV-1" and len(h[0]["membres"]) == 3
 
@@ -2019,18 +2029,18 @@ def test_appel_au_conseil(clients, journee):
     r = appel({"decision": "accorde", "reference": "CA-7"}).json()
     assert (r["statut"], r["appel"]) == ("mise_en_place", "accorde") and r["creditId"]
     assert "Seul un refus" in appel({"decision": "confirme", "reference": "CA-8"}).json()["message"]
-    assert [x["id"] for x in compta.get("/api/credit/visas?niveau=service_financier", **H).json()] == [r["creditId"]]
+    assert [x["id"] for x in clients["cc"].get("/api/credit/visas?niveau=service_financier", **H).json()] == [r["creditId"]]
     h = chef.get("/api/credit/visas-historique?niveau=comite&avis=refuse&du=2026-01-01&au=2026-12-31", **H).json()
     assert (h[0]["demandeId"], h[0]["appel"]) == (did, "Accordé (CA-7)")
-    assert compta.post(f"/api/credit/visas/{r['creditId']}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+    assert clients["cc"].post(f"/api/credit/visas/{r['creditId']}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
 
 
 def credit_vise(clients, produit=None) -> int:
     """Crédit de Kalala vérifié, décidé (plan 6.1) et visé par le service financier : prêt au déblocage"""
     chef, compta = clients["chef"], clients["compta"]
     cid = credit_mis_en_place(clients, produit)
-    # le service financier autorise, comme la commission : le chef ; le comptable, qui débloque par banque ou sur le compte, ne vise pas (Instr. BCC 008, art. 66)
-    assert chef.post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+    # le service financier : le chef comptable ; ni le chef, qui a décidé, ni le comptable, qui débloque, ne vise (Instr. BCC 008, art. 66 ; registre T271)
+    assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
     return cid
 
 
@@ -2102,7 +2112,7 @@ def test_deblocage_banque(clients, journee):
     assert ident("select statut from credit where id = %s", (cid,)) != "debloque"            # rien ne se passe avant la validation (point 7.2)
     assert "déjà une opération" in refus({"compteBancaireId": ids["R-CDF-1"], "cheque": "0000001"})
     oid = r.json()["id"]
-    v = compta.post(f"/api/attente/differees/{oid}/visa", {}, **H); assert v.status_code == 422 and "Quatre yeux" in v.json()["message"]
+    v = compta.post(f"/api/attente/differees/{oid}/visa", {}, **H); assert v.status_code == 403   # le comptable saisit, il ne vise pas (registre T271)
     assert par_la_file(clients, r)["statut"] == "debloque"
     assert ident("select (mode_deblocage, cheque_deblocage) from credit where id = %s", (cid,)) == ("banque", "0000001")
     assert balance_equilibree(compta)
@@ -2211,7 +2221,7 @@ def test_deblocage_epargne(clients, journee):
 def test_profil_chef_comptable(clients):
     """Décision du porteur du 25/11/2026 (registre T203) : le profil de départ CHEF COMPTABLE tient la validation de « Opérations en attente » (S114)"""
     assert ident("""select p.nom || ' ' || string_agg(d.droit_code, ',') from profil p join profil_droit d on d.profil_id = p.id
-                    where p.code = 'chef_comptable' group by p.nom""") == "CHEF COMPTABLE S114"
+                    where p.code = 'chef_comptable' group by p.nom""") == "CHEF COMPTABLE S114,S57,S90,S91,S92,S93"   # registre T271
 
 
 def test_profils_coopec(clients):
@@ -2226,6 +2236,29 @@ def test_profils_coopec(clients):
     assert not any(saisies & d for d in droits.values())
 
 
+def test_profils_instruction_008(clients):
+    """Instr. BCC 008, art. 66 : enregistrement, autorisation, vérification et manipulation des valeurs sur des profils distincts ; art. 17, 18 et 22 :
+    contrôle permanent, conformité et gestion des risques, sans fonction opérationnelle (demande du porteur du 28/11/2026, registre T271)"""
+    from noyau.bd import lignes
+    from noyau.droits import ROUTES
+    d = {r["code"]: set(r["d"].split(",")) for r in lignes("""select p.code, string_agg(x.droit_code, ',') as d from profil p
+              join profil_droit x on x.profil_id = p.id group by p.code""")}
+    saisies = {"S37", "S46", "S52", "S53", "S56", "S86", "S105", "S106", "S107", "S109", "S116", "S117"}
+    controles = {"S40", "S57", "S87", "S88", "S90", "S113", "S114"}
+    valeurs = {"S73", "S74", "S75", "S76", "S77", "S78", "S82"}
+    for code, droits in d.items():
+        assert not (droits & saisies and droits & controles), code
+        assert not (droits & valeurs and droits & controles), code
+    assert d["chef_agence"] & {"S113", "S114"} == {"S113"} and d["chef_comptable"] & {"S113", "S114"} == {"S114"}
+    assert len(d["agent_credit"] & {"S86", "S87", "S88", "S90"}) == 1 and "SC01" not in d["chef_agence"]
+    ecrits = {c for _, e in ROUTES for c in e}
+    assert not d["controle_permanent"] & ecrits and not d["gestion_risques"] & ecrits and d["conformite"] & ecrits == {"SC01"}
+    connecter(clients["chef"], "gmbuyi")
+    pid = ident("select id from profil where code = 'conformite'")
+    r = clients["chef"].post(f"/api/droits/{pid}", {"droits": sorted(d["conformite"] | {"S74"})}, **H)
+    assert r.status_code == 422 and "art. 17 et 18" in r.json()["message"]
+
+
 def test_differee_refus(clients, journee):
     """Plan d'allègement, point 7.2 : un déblocage saisi hors guichet attend dans la file ; refusé avec motif par une autre personne, il ne se passe pas ;
     le crédit peut être saisi de nouveau"""
@@ -2236,7 +2269,7 @@ def test_differee_refus(clients, journee):
     o = compta.post(f"/api/comptabilite/deblocage/{cid}", {}, **H).json()
     assert n() == avant + 1 and [x["id"] for x in chef.get("/api/attente/differees?etape=visa", **H).json()] == [o["id"]]
     assert compta.get("/api/attente/differees?etape=validation", **H).json() == []
-    r = compta.post("/api/attente/refus", {"source": "differee", "id": o["id"], "motif": "x"}, **H); assert "Quatre yeux" in r.json()["message"]
+    r = compta.post("/api/attente/refus", {"source": "differee", "id": o["id"], "motif": "x"}, **H); assert "Droit manquant" in r.json()["message"]
     r = chef.post("/api/attente/refus", {"source": "differee", "id": o["id"], "motif": "Pièces du dossier incomplètes"}, **H); assert r.status_code == 200, r.content
     assert ident("select statut from operation_differee where id = %s", (o["id"],)) == "refusee" and n() == avant
     assert ident("select statut from credit where id = %s", (cid,)) != "debloque"
@@ -2297,7 +2330,7 @@ def test_portefeuille_credit(clients, journee):
     assert chef.post(f"/api/credit/dossiers/{did}/approbation", {"montantApprouve": 100000000, **DECISION}, **H).status_code == 200
     cid = ident("select id from credit where demande_id = %s", (did,))
     assert [(x["type"], x["id"], x["etat"]) for x in q().json()] == [("credit", cid, "decide")]
-    assert chef.post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+    assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
     assert [x["etat"] for x in q(etat="vise").json()] == ["vise"] and q(etat="decide").json() == []
     assert "État inconnu" in q(etat="x").json()["message"]
     h = chef.get(f"/api/credit/credits/{cid}/historique", **H).json()
@@ -2808,7 +2841,7 @@ def test_profils(clients):
     chef, agent = clients["chef"], clients["agent"]; connecter(chef, "gmbuyi"); connecter(agent, "bkasongo")
     l = chef.get("/api/profils", **H).json()["profils"]
     assert [p["nom"] for p in l] == ["ADMINISTRATEUR SÉCURITÉ", "AGENT DE CRÉDIT", "AGENT DE RECOUVREMENT", "AUDITEUR", "CAISSIER", "CHEF COMPTABLE", "CHEF D'AGENCE", "COMPTABLE",
-                                       "RESPONSABLE ADMINISTRATIF ET FINANCIER", "RESPONSABLE DES OPÉRATIONS"]   # registre T203 ; plan 8.9
+                                       "CONFORMITÉ", "CONTRÔLE PERMANENT", "GESTION DES RISQUES", "RESPONSABLE ADMINISTRATIF ET FINANCIER", "RESPONSABLE DES OPÉRATIONS"]   # registre T203 ; plan 8.9
     def refus(url, corps):
         r = chef.post(url, corps, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
     assert agent.post("/api/profils", {"nom": "CONTRÔLE INTERNE"}, **H).status_code == 403
@@ -2989,10 +3022,10 @@ def test_visa_validation_banque(clients, journee):
     ids = banque_usd(chef)
     o = compta.post("/api/banque/operations", {"cle": cle(), "date": "2026-11-05", "type": "encaissement", "compteBancaireId": ids["R-USD-1"], "compte": "72700000",
                                                "libelle": "Commission", "montant": 50000}, **H).json()
-    assert [x["id"] for x in compta.get("/api/banque/visas?etape=visa&liste=enc_dec").json()] == [o["id"]]
+    assert [x["id"] for x in chef.get("/api/banque/visas?etape=visa&liste=enc_dec").json()] == [o["id"]]
     def refus(c, etape, corps=None):
         r = c.post(f"/api/banque/visas/{o['id']}/{etape}", corps or {}, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
-    assert "Quatre yeux" in refus(compta, "visa")
+    assert "Droit manquant" in refus(compta, "visa")   # le comptable saisit, il ne vise pas (registre T271)
     assert "Droit manquant" in refus(agent, "visa")
     from noyau.bd import executer
     executer("insert into profil_droit (profil_id, droit_code) select id, 'S57' from profil where code = 'agent_credit'")   # le chef d'agence l'a au départ (registre S57-3)
@@ -3044,7 +3077,7 @@ def test_operations_en_attente(clients, journee):
     def refus(c, corps):
         r = c.post(R, corps, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
     assert "motif" in refus(chef, {"source": "banque", "id": o["id"], "motif": " "})
-    assert "Quatre yeux" in refus(compta, {"source": "banque", "id": o["id"], "motif": "Pièce absente"})
+    assert "Droit manquant" in refus(compta, {"source": "banque", "id": o["id"], "motif": "Pièce absente"})
     assert "Droit manquant" in refus(caisse, {"source": "banque", "id": o["id"], "motif": "Pièce absente"})
     assert "inconnue" in refus(chef, {"source": "autre", "id": o["id"], "motif": "x"})
     r = chef.post(R, {"source": "banque", "id": o["id"], "motif": "Pièce justificative absente"}, **H)
@@ -3052,7 +3085,7 @@ def test_operations_en_attente(clients, journee):
     assert ident("select statut from operation_banque where id = %s", (o["id"],)) == "refusee"
     assert ident("select motif || ' ' || etape from motif_refus where source = 'banque' and objet_id = %s", (o["id"],)) == "Pièce justificative absente visa"
     assert nombre(chef) == avant and "Rien à refuser" in refus(chef, {"source": "banque", "id": o["id"], "motif": "encore"})
-    assert o["id"] not in [x["id"] for x in compta.get("/api/banque/visas?etape=visa&liste=enc_dec").json()]
+    assert o["id"] not in [x["id"] for x in chef.get("/api/banque/visas?etape=visa&liste=enc_dec").json()]
 
 
 def test_cheques_clients(clients, journee):
@@ -3455,27 +3488,27 @@ def test_examen_renforce(clients, journee):
     assert "attend la conformité" in caisse.post("/api/guichet/depots", {"cle": cle(), **op}, **H).json()["message"]
     assert caisse.get("/api/conformite/examens", **H).status_code == 403                          # confidentiel
     assert caisse.post(f"/api/conformite/examens/{e['id']}/examen", {"decision": "autorise"}, **H).status_code == 403
-    r = chef.post(f"/api/conformite/examens/{e['id']}/examen", {"decision": "autorise", "origineFonds": "Vente de stock"}, **H)
+    r = clients["conf"].post(f"/api/conformite/examens/{e['id']}/examen", {"decision": "autorise", "origineFonds": "Vente de stock"}, **H)
     assert r.status_code == 422 and "Destination des fonds, Objet" in r.json()["message"]
-    a = chef.post(f"/api/conformite/examens/{e['id']}/examen", {"decision": "autorise", "origineFonds": "Vente de stock", "destinationFonds": "Épargne",
+    a = clients["conf"].post(f"/api/conformite/examens/{e['id']}/examen", {"decision": "autorise", "origineFonds": "Vente de stock", "destinationFonds": "Épargne",
                                                                 "objet": "Dépôt de la recette"}, **H).json()
     assert a["statut"] == "autorise"
     assert caisse.post("/api/guichet/depots", {"cle": cle(), **op}, **H).json()["statut"] == "validee"
     assert "Examen renforcé requis" in caisse.post("/api/guichet/depots", {"cle": cle(), **op}, **H).json()["message"]   # l'autorisation sert une fois
-    assert chef.get("/api/conformite/examens?statut=autorise", **H).json()[0]["operationFaite"] is True
-    dc = chef.post(f"/api/conformite/examens/{e['id']}/declaration", {"date": "2026-11-05", "reference": "CENAREF-2026-118"}, **H).json()
-    assert dc["declareLe"] == "2026-11-05" and chef.get("/api/conformite/examens?statut=a_declarer", **H).json() == []
-    assert chef.get(f"/api/conformite/examens/{e['id']}/rapport", **H).json()["examen"]["objet"] == "Dépôt de la recette"
+    assert clients["conf"].get("/api/conformite/examens?statut=autorise", **H).json()[0]["operationFaite"] is True
+    dc = clients["conf"].post(f"/api/conformite/examens/{e['id']}/declaration", {"date": "2026-11-05", "reference": "CENAREF-2026-118"}, **H).json()
+    assert dc["declareLe"] == "2026-11-05" and clients["conf"].get("/api/conformite/examens?statut=a_declarer", **H).json() == []
+    assert clients["conf"].get(f"/api/conformite/examens/{e['id']}/rapport", **H).json()["examen"]["objet"] == "Dépôt de la recette"
     # un examen refusé est une tentative : il entre dans la liste à déclarer (loi 22/068, art. 92 ; confrontation du 21/11/2026, E6)
     e3 = caisse.post("/api/conformite/examens", {**d, "cle": cle(), "montant": 1200000}, **H).json()
-    rf = chef.post(f"/api/conformite/examens/{e3['id']}/examen", {"decision": "refuse", "origineFonds": "Non justifiée", "destinationFonds": "Épargne",
+    rf = clients["conf"].post(f"/api/conformite/examens/{e3['id']}/examen", {"decision": "refuse", "origineFonds": "Non justifiée", "destinationFonds": "Épargne",
                                                                  "objet": "Dépôt", "observations": "Origine des fonds non justifiée"}, **H).json()
     assert rf["statut"] == "refuse"
-    assert [x["id"] for x in chef.get("/api/conformite/examens?statut=a_declarer", **H).json()] == [e3["id"]]
-    chef.post(f"/api/conformite/examens/{e3['id']}/declaration", {"date": "2026-11-05", "reference": "CENAREF-2026-119"}, **H)
-    assert chef.get("/api/conformite/examens?statut=a_declarer", **H).json() == []
+    assert [x["id"] for x in clients["conf"].get("/api/conformite/examens?statut=a_declarer", **H).json()] == [e3["id"]]
+    clients["conf"].post(f"/api/conformite/examens/{e3['id']}/declaration", {"date": "2026-11-05", "reference": "CENAREF-2026-119"}, **H)
+    assert clients["conf"].get("/api/conformite/examens?statut=a_declarer", **H).json() == []
     # quatre yeux : celui qui demande n'examine pas
-    e2 = chef.post("/api/conformite/examens", {**d, "cle": cle(), "type": "retrait"}, **H)
+    e2 = clients["conf"].post("/api/conformite/examens", {**d, "cle": cle(), "type": "retrait"}, **H)
     assert e2.status_code == 403                                                                      # le chef n'a pas le guichet
 
 
@@ -3483,7 +3516,7 @@ def test_declarations_systematiques(clients, journee):
     """Loi 22/068, art. 92 bis, al. 3 (loi 25/048) ; confrontation du 21/11/2026, E5 ; registre T38 : entrées et sorties de fonds d'un client cumulées sur le
     mois civil, espèces et banque ; au seuil de 10 000 USD, la ligne est à déclarer ; déclaration notée ; complément quand le total augmente"""
     from noyau.bd import executer, lignes
-    caisse, chef, agent = clients["caisse"], clients["chef"], clients["agent"]
+    caisse, chef, agent = clients["caisse"], clients["conf"], clients["agent"]
     S, compte = "/api/conformite/systematiques", C("0412-000320-02")
     tid = ident("select tiers_id from compte_depot where id = %s", (compte,))
     ligne = lambda: next((x for x in chef.get(f"{S}?annee=2026&mois=11", **H).json()["lignes"] if x["tiersId"] == tid and x["sens"] == "entree"), None)
@@ -3524,7 +3557,7 @@ def test_declarations_systematiques(clients, journee):
 def test_declarations_de_soupcon(clients, journee):
     """Loi 22/068, art. 92 à 94 ; confrontation du 21/11/2026, E6 : registre des déclarations de soupçon, rubriques de l'art. 94, tentative ou opération,
     confirmation écrite d'une déclaration faite par téléphone, accusé de réception ; confidentiel"""
-    chef, agent = clients["chef"], clients["agent"]
+    chef, agent = clients["conf"], clients["agent"]
     S = "/api/conformite/soupcons"
     assert chef.get(S, **H).json() == [] and agent.get(S, **H).status_code == 403
     d = {"membre": "0412-000318", "nature": "tentative", "description": "Retrait de 9 500 USD demandé trois jours de suite", "personnes": "Le titulaire, seul",
@@ -3561,12 +3594,12 @@ def test_personne_exposee(clients, journee):
                                   "pieceNumero": "OP-778899", "pieceExpire": "2031-01-01", "adresse": "Gombe", "personneExposee": True}, **H).json()
     r = chef.post(f"/api/tiers/{t['id']}/visa", **H)
     assert r.status_code == 422 and "autorisation de la conformité" in r.json()["message"]
-    assert [x["client"] for x in chef.get("/api/conformite/ppe", **H).json()] == ["Mbala Kanku Pierre"]
-    assert "Origine du patrimoine" in chef.post(f"/api/conformite/ppe/{t['id']}", {"fonction": "Député provincial"}, **H).json()["message"]
-    assert "catégorie et qualité" in chef.post(f"/api/conformite/ppe/{t['id']}", {"fonction": "Député provincial", "originePatrimoine": "Indemnités, ferme"}, **H).json()["message"]
-    assert chef.post(f"/api/conformite/ppe/{t['id']}", {"fonction": "Député provincial", "originePatrimoine": "Indemnités, ferme", "categorie": "nationale",
+    assert [x["client"] for x in clients["conf"].get("/api/conformite/ppe", **H).json()] == ["Mbala Kanku Pierre"]
+    assert "Origine du patrimoine" in clients["conf"].post(f"/api/conformite/ppe/{t['id']}", {"fonction": "Député provincial"}, **H).json()["message"]
+    assert "catégorie et qualité" in clients["conf"].post(f"/api/conformite/ppe/{t['id']}", {"fonction": "Député provincial", "originePatrimoine": "Indemnités, ferme"}, **H).json()["message"]
+    assert clients["conf"].post(f"/api/conformite/ppe/{t['id']}", {"fonction": "Député provincial", "originePatrimoine": "Indemnités, ferme", "categorie": "nationale",
                                                         "qualite": "Membre du Parlement national ou Assemblée provinciale"}, **H).status_code == 200   # P6 : Instr. BCC 15, art. 5
-    assert "Quatre yeux" in chef.post(f"/api/conformite/ppe/{t['id']}", {"autoriser": True}, **H).json()["message"]
+    assert "Quatre yeux" in clients["conf"].post(f"/api/conformite/ppe/{t['id']}", {"autoriser": True}, **H).json()["message"]
     assert agent.get("/api/conformite/ppe", **H).status_code == 403
     assert compta.post(f"/api/conformite/ppe/{t['id']}", {"autoriser": True}, **H).status_code == 403
     executer("insert into profil_droit (profil_id, droit_code) select id, 'SC01' from profil where code = 'comptable'")
@@ -3578,57 +3611,57 @@ def test_personne_exposee(clients, journee):
 def test_profil_risque(clients, journee):
     """Écart E08 : Instr. BCC 15, art. 27, 28, 41, 51"""
     agent, chef = clients["agent"], clients["chef"]
-    echues = chef.get("/api/conformite/profils", **H).json()
+    echues = clients["conf"].get("/api/conformite/profils", **H).json()
     k = next(x for x in echues if x["membre"] == "0412-000318")
     assert k["niveau"] == "" and k["echue"] is True
     # A10 : boîte postale signalée (Instr. BCC 15, art. 39)
     from noyau.bd import executer as ex_
     ex_("update tiers_personne set bp = 'BP 1234 Kinshasa' where tiers_id = %s", (k["tiersId"],))
-    k = next(x for x in chef.get("/api/conformite/profils", **H).json() if x["membre"] == "0412-000318")
+    k = next(x for x in clients["conf"].get("/api/conformite/profils", **H).json() if x["membre"] == "0412-000318")
     assert any("boîte postale" in x for x in k["signaux"]), k
     assert agent.get("/api/conformite/profils", **H).status_code == 403
     assert agent.post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible", "motif": "x", "donneesRevues": True}, **H).status_code == 403
-    assert "Motif" in chef.post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible"}, **H).json()["message"]
-    assert "données d'identification" in chef.post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible", "motif": "Commerçante, opérations régulières"}, **H).json()["message"]
-    v = chef.post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "moyen", "motif": "Commerçante, opérations régulières", "donneesRevues": True}, **H).json()
+    assert "Motif" in clients["conf"].post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible"}, **H).json()["message"]
+    assert "données d'identification" in clients["conf"].post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible", "motif": "Commerçante, opérations régulières"}, **H).json()["message"]
+    v = clients["conf"].post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "moyen", "motif": "Commerçante, opérations régulières", "donneesRevues": True}, **H).json()
     assert (v["niveauLibelle"], v["evalueLe"], v["prochaineRevue"], v["echue"]) == ("Moyen", "2026-11-05", "2027-05-05", False)
-    assert all(x["membre"] != "0412-000318" for x in chef.get("/api/conformite/profils", **H).json())
-    assert any(x["membre"] == "0412-000318" for x in chef.get("/api/conformite/profils?filtre=tous", **H).json())
+    assert all(x["membre"] != "0412-000318" for x in clients["conf"].get("/api/conformite/profils", **H).json())
+    assert any(x["membre"] == "0412-000318" for x in clients["conf"].get("/api/conformite/profils?filtre=tous", **H).json())
     from noyau.bd import executer
     executer("update tiers set personne_exposee = true where id = %s", (k["tiersId"],))
-    assert "niveau Élevé" in chef.post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible", "motif": "x", "donneesRevues": True}, **H).json()["message"]
+    assert "niveau Élevé" in clients["conf"].post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible", "motif": "x", "donneesRevues": True}, **H).json()["message"]
 
 
 def test_operations_atypiques(clients, journee):
     """Écart E09 : Instr. BCC 15, art. 31, 35, 36"""
     agent, chef, caisse = clients["agent"], clients["chef"], clients["caisse"]
     P = "?du=2026-01-01&au=2026-11-05"
-    assert chef.get("/api/conformite/atypiques" + P, **H).json() == []                      # aucun critère fixé : rien n'est surveillé
-    assert "au moins 2" in chef.post("/api/conformite/atypiques/criteres", {"nombreJour": 1}, **H).json()["message"]
+    assert clients["conf"].get("/api/conformite/atypiques" + P, **H).json() == []                      # aucun critère fixé : rien n'est surveillé
+    assert "au moins 2" in clients["conf"].post("/api/conformite/atypiques/criteres", {"nombreJour": 1}, **H).json()["message"]
     assert agent.post("/api/conformite/atypiques/criteres", {"montantUsd": 100}, **H).status_code == 403
-    assert chef.post("/api/conformite/atypiques/criteres", {"montantUsd": "300", "nombreJour": 2}, **H).json() == {"montantUsd": 300.0, "montantEleveUsd": None, "nombreJour": 2, "reveilMois": None, "fractionnementUsd": None}
+    assert clients["conf"].post("/api/conformite/atypiques/criteres", {"montantUsd": "300", "nombreJour": 2}, **H).json() == {"montantUsd": 300.0, "montantEleveUsd": None, "nombreJour": 2, "reveilMois": None, "fractionnementUsd": None}
     for _ in range(2):    # 10 000 CDF, deux fois : petits montants, deux mouvements du compte dans la journée
         assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H).status_code == 200
-    al = [x for x in chef.get("/api/conformite/atypiques" + P, **H).json() if x["compte"] == "0412-000318-02" and x["date"] == "2026-11-05"]
+    al = [x for x in clients["conf"].get("/api/conformite/atypiques" + P, **H).json() if x["compte"] == "0412-000318-02" and x["date"] == "2026-11-05"]
     assert len(al) == 2 and all("2 mouvements ou plus" in " ".join(x["criteres"]) for x in al)
     assert agent.get("/api/conformite/atypiques" + P, **H).status_code == 403
-    assert "Analyse" in chef.post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique"}, **H).json()["message"]
-    assert "Seule une opération conclue atypique" in chef.post("/api/conformite/atypiques/declarations", {"cle": al[0]["cle"], "date": "2026-11-05", "reference": "R"}, **H).json()["message"]
-    v = chef.post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique", "analyse": "Dépôts fractionnés sans motif"}, **H).json()
-    assert (v["statut"], v["analysePar"]) == ("atypique", "J.-P. Mukendi")
-    assert "déjà analysée" in chef.post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "justifiee", "analyse": "x"}, **H).json()["message"]
-    d = chef.post("/api/conformite/atypiques/declarations", {"cle": al[0]["cle"], "date": "2026-11-05", "reference": "CENAREF-DOS-03"}, **H).json()
+    assert "Analyse" in clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique"}, **H).json()["message"]
+    assert "Seule une opération conclue atypique" in clients["conf"].post("/api/conformite/atypiques/declarations", {"cle": al[0]["cle"], "date": "2026-11-05", "reference": "R"}, **H).json()["message"]
+    v = clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique", "analyse": "Dépôts fractionnés sans motif"}, **H).json()
+    assert (v["statut"], v["analysePar"]) == ("atypique", "Ruth Ngoy")
+    assert "déjà analysée" in clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "justifiee", "analyse": "x"}, **H).json()["message"]
+    d = clients["conf"].post("/api/conformite/atypiques/declarations", {"cle": al[0]["cle"], "date": "2026-11-05", "reference": "CENAREF-DOS-03"}, **H).json()
     assert d["declareLe"] == "2026-11-05"
-    r = chef.get("/api/conformite/atypiques/rapport" + P, **H).json()
+    r = clients["conf"].get("/api/conformite/atypiques/rapport" + P, **H).json()
     assert [x["reference"] for x in r["operations"]] == ["CENAREF-DOS-03"]
-    assert all(x["statut"] != "a_analyser" for x in chef.get("/api/conformite/atypiques" + P + "&statut=analysee", **H).json())
+    assert all(x["statut"] != "a_analyser" for x in clients["conf"].get("/api/conformite/atypiques" + P + "&statut=analysee", **H).json())
     # P7 : fractionnement (deux dépôts de 10 000 CDF, chacun sous 5 USD, 7 USD et plus au total) ; parts sociales surveillées aussi (Instr. BCC 15, art. 36)
-    chef.post("/api/conformite/atypiques/criteres", {"fractionnementUsd": "5"}, **H)
-    al = [x for x in chef.get("/api/conformite/atypiques" + P + "&statut=", **H).json() if x["compte"] == "0412-000318-02" and x["date"] == "2026-11-05"]
+    clients["conf"].post("/api/conformite/atypiques/criteres", {"fractionnementUsd": "5"}, **H)
+    al = [x for x in clients["conf"].get("/api/conformite/atypiques" + P + "&statut=", **H).json() if x["compte"] == "0412-000318-02" and x["date"] == "2026-11-05"]
     assert al and all("Fractionnement" in " ".join(x["criteres"]) for x in al if x["statut"] == "a_analyser"), al
-    chef.post("/api/conformite/atypiques/criteres", {"montantUsd": "0.01"}, **H)
+    clients["conf"].post("/api/conformite/atypiques/criteres", {"montantUsd": "0.01"}, **H)
     assert caisse.post("/api/guichet/parts", {"cle": cle(), "tiersId": T("0412-000318"), "sens": "achat", "nombre": 1, "coupures": {"1000": 4}}, **H).status_code == 200
-    assert any(x["compte"] == "Parts sociales" for x in chef.get("/api/conformite/atypiques" + P + "&statut=", **H).json())
+    assert any(x["compte"] == "Parts sociales" for x in clients["conf"].get("/api/conformite/atypiques" + P + "&statut=", **H).json())
 
 
 def test_gel_des_avoirs(clients, journee):
@@ -3636,17 +3669,17 @@ def test_gel_des_avoirs(clients, journee):
     agent, chef, caisse = clients["agent"], clients["chef"], clients["caisse"]
     d = {"membre": "0412-000318", "source": "conasafic", "decisionReference": "CONASAFIC/2026/014", "decisionLe": "2026-11-05", "motif": "Inscription sur la liste nationale"}
     assert agent.post("/api/conformite/gels", d, **H).status_code == 403
-    assert "Référence de la décision" in chef.post("/api/conformite/gels", {**d, "decisionReference": ""}, **H).json()["message"]
-    g = chef.post("/api/conformite/gels", d, **H).json()
+    assert "Référence de la décision" in clients["conf"].post("/api/conformite/gels", {**d, "decisionReference": ""}, **H).json()["message"]
+    g = clients["conf"].post("/api/conformite/gels", d, **H).json()
     assert (g["client"], g["sourceLibelle"]) == ("Kalala Mbuyi Josée", "Liste nationale (CONASAFIC)")
-    assert "déjà gelés" in chef.post("/api/conformite/gels", d, **H).json()["message"]
+    assert "déjà gelés" in clients["conf"].post("/api/conformite/gels", d, **H).json()["message"]
     r = caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}}, **H)
     assert r.status_code == 422 and "Avoirs gelés" in r.json()["message"]
     assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H).status_code == 200
-    assert chef.post(f"/api/conformite/gels/{g['id']}/information", {"date": "2026-11-05", "reference": "CENAREF-GEL-02"}, **H).json()["informeLe"] == "2026-11-05"
-    assert [x["id"] for x in chef.get("/api/conformite/gels", **H).json()] == [g["id"]]
-    assert chef.post(f"/api/conformite/gels/{g['id']}/levee", {"date": "2026-11-05", "reference": "CONASAFIC/2026/020"}, **H).json()["levePar"] == "J.-P. Mukendi"
-    assert chef.get("/api/conformite/gels", **H).json() == []
+    assert clients["conf"].post(f"/api/conformite/gels/{g['id']}/information", {"date": "2026-11-05", "reference": "CENAREF-GEL-02"}, **H).json()["informeLe"] == "2026-11-05"
+    assert [x["id"] for x in clients["conf"].get("/api/conformite/gels", **H).json()] == [g["id"]]
+    assert clients["conf"].post(f"/api/conformite/gels/{g['id']}/levee", {"date": "2026-11-05", "reference": "CONASAFIC/2026/020"}, **H).json()["levePar"] == "Ruth Ngoy"
+    assert clients["conf"].get("/api/conformite/gels", **H).json() == []
     assert caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}}, **H).status_code == 200
     # A14 : la tentative sur des fonds gelés reste au journal de sécurité (loi 22/068, art. 162, al. 2)
     assert ident("select count(*) from journal_securite where evenement = 'fonds_geles' and utilisateur_id is not null") >= 1
@@ -3659,23 +3692,23 @@ def test_listes_de_gel(clients, journee):
     csv = entete + "\nKALALA Josée Mbuyi;;15/01/1970;;CDi.001;01/11/2026\nPersonne Inconnue;;;;CDi.002;01/11/2026\n"
     d = {"source": "conasafic", "reference": "CONASAFIC/LN/2026/03", "publieLe": "2026-11-02", "contenu": csv}
     assert agent.post("/api/conformite/listes-gel", d, **H).status_code == 403
-    assert "Colonnes attendues" in chef.post("/api/conformite/listes-gel", {**d, "contenu": "Nom,Prénom\nA,B"}, **H).json()["message"]
-    r = chef.post("/api/conformite/listes-gel", d, **H).json()
+    assert "Colonnes attendues" in clients["conf"].post("/api/conformite/listes-gel", {**d, "contenu": "Nom,Prénom\nA,B"}, **H).json()["message"]
+    r = clients["conf"].post("/api/conformite/listes-gel", d, **H).json()
     assert (r["lignes"], r["correspondances"]) == (2, 1), r
-    l = chef.get("/api/conformite/listes-gel", **H).json()
+    l = clients["conf"].get("/api/conformite/listes-gel", **H).json()
     c = l["correspondances"][0]
     assert (c["membre"], c["statut"], c["designe"]) == ("0412-000318", "a_examiner", "KALALA Josée Mbuyi")
     # un nouvel enrôlement au même nom est rapproché tout de suite, et son visa attend l'examen
     t = agent.post("/api/tiers", {**FICHE, "nom": "Personne", "prenom": "Inconnue", "pieceType": "Passeport", "pieceNumero": "ZZ1"}, **H).json()
     r = chef.post(f"/api/tiers/{t['id']}/visa", {}, **H)
     assert r.status_code == 422 and "liste de gel" in r.json()["message"], r.content
-    autre = next(x for x in chef.get("/api/conformite/listes-gel", **H).json()["correspondances"] if x["tiersId"] == t["id"])
-    assert "Observation" in chef.post(f"/api/conformite/correspondances-gel/{autre['id']}", {"decision": "ecartee"}, **H).json()["message"]
-    assert chef.post(f"/api/conformite/correspondances-gel/{autre['id']}", {"decision": "ecartee", "observation": "Homonyme : autre date de naissance"},
+    autre = next(x for x in clients["conf"].get("/api/conformite/listes-gel", **H).json()["correspondances"] if x["tiersId"] == t["id"])
+    assert "Observation" in clients["conf"].post(f"/api/conformite/correspondances-gel/{autre['id']}", {"decision": "ecartee"}, **H).json()["message"]
+    assert clients["conf"].post(f"/api/conformite/correspondances-gel/{autre['id']}", {"decision": "ecartee", "observation": "Homonyme : autre date de naissance"},
                      **H).json()["statut"] == "ecartee"
     # confirmer : les avoirs sont gelés sans délai (art. 158 bis)
-    assert chef.post(f"/api/conformite/correspondances-gel/{c['id']}", {"decision": "confirmee"}, **H).json()["statut"] == "confirmee"
-    g = chef.get("/api/conformite/gels", **H).json()
+    assert clients["conf"].post(f"/api/conformite/correspondances-gel/{c['id']}", {"decision": "confirmee"}, **H).json()["statut"] == "confirmee"
+    g = clients["conf"].get("/api/conformite/gels", **H).json()
     assert [(x["membre"], x["decisionReference"]) for x in g] == [("0412-000318", "CDi.001")]
 
 
@@ -3684,14 +3717,14 @@ def test_reporting_lcb_mensuel(clients, journee):
     chef, caisse = clients["chef"], clients["caisse"]
     assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-01"), "montant": 950000, "coupures": {"100": 95}, "mandataire": ""},
                        **H).status_code == 200   # 9 500 USD en espèces (au-delà, l'examen renforcé d'abord)
-    r = chef.get("/api/conformite/reporting-mensuel?annee=2026&mois=11", **H).json()
+    r = clients["conf"].get("/api/conformite/reporting-mensuel?annee=2026&mois=11", **H).json()
     t = {x["cle"]: {l["code"]: l for l in x["lignes"]} for x in r["tableaux"]}
     assert [x["cle"] for x in r["tableaux"]] == ["dispositif", "localisation", "portefeuille", "produits", "canaux"]
     assert int(t["dispositif"]["LAB6"]["valeur"]) >= 1 and t["dispositif"]["LAB5"]["calcule"]
     assert int(t["produits"]["LAB10"]["valeur"]) >= 1 and int(t["portefeuille"]["LAB6"]["valeur"]) >= 1
     assert t["dispositif"]["LAB1"]["rubrique"] and t["dispositif"]["LAB19"]["valeur"] == ""
-    assert "calculée" in chef.post("/api/conformite/reporting-mensuel", {"annee": 2026, "mois": 11, "saisies": {"dispositif:LAB5": "3"}}, **H).json()["message"]
-    r = chef.post("/api/conformite/reporting-mensuel", {"annee": 2026, "mois": 11, "saisies": {"dispositif:LAB19": "4", "canaux:LAB1": "0"}}, **H).json()
+    assert "calculée" in clients["conf"].post("/api/conformite/reporting-mensuel", {"annee": 2026, "mois": 11, "saisies": {"dispositif:LAB5": "3"}}, **H).json()["message"]
+    r = clients["conf"].post("/api/conformite/reporting-mensuel", {"annee": 2026, "mois": 11, "saisies": {"dispositif:LAB19": "4", "canaux:LAB1": "0"}}, **H).json()
     t = {x["cle"]: {l["code"]: l for l in x["lignes"]} for x in r["tableaux"]}
     assert (t["dispositif"]["LAB19"]["valeur"], t["canaux"]["LAB1"]["valeur"]) == ("4", "0")
     assert clients["agent"].post("/api/conformite/reporting-mensuel", {"annee": 2026, "mois": 11, "saisies": {}}, **H).status_code == 403
@@ -3701,15 +3734,15 @@ def test_attente_operation_soupconnee(clients, journee):
     """P9 : l'opération soupçonnée attend la déclaration (Instr. BCC 15, art. 36, 4e tiret) : mise en attente, puis déclaration qui libère ; le message
     du guichet ne révèle ni le soupçon ni la déclaration (loi 22/068, art. 37 et 93 ; registre T249)"""
     chef, caisse = clients["chef"], clients["caisse"]
-    a = chef.post("/api/conformite/attentes", {"membre": "0412-000318", "motif": "Virements entrants sans lien avec l'activité"}, **H).json()
-    assert "déjà en attente" in chef.post("/api/conformite/attentes", {"membre": "0412-000318", "motif": "x"}, **H).json()["message"]
+    a = clients["conf"].post("/api/conformite/attentes", {"membre": "0412-000318", "motif": "Virements entrants sans lien avec l'activité"}, **H).json()
+    assert "déjà en attente" in clients["conf"].post("/api/conformite/attentes", {"membre": "0412-000318", "motif": "x"}, **H).json()["message"]
     retrait = {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}}
     r = caisse.post("/api/guichet/retraits", retrait, **H); assert r.status_code == 422 and "autoriser par le responsable" in r.json()["message"], r.content
     assert not any(mot in r.json()["message"].lower() for mot in ("soupçon", "cenaref", "déclar", "conformité"))
     assert caisse.post("/api/guichet/depots", {**retrait, "cle": cle(), "mandataire": ""}, **H).status_code == 200      # l'entrée de fonds passe
-    chef.post("/api/conformite/soupcons", {"nature": "operation", "description": "Virements", "personnes": "Kalala", "raisons": "Sans lien avec l'activité",
+    clients["conf"].post("/api/conformite/soupcons", {"nature": "operation", "description": "Virements", "personnes": "Kalala", "raisons": "Sans lien avec l'activité",
                                            "membre": "0412-000318", "transmiseLe": "2026-11-05", "moyen": "ecrit"}, **H)
-    l = next(x for x in chef.get("/api/conformite/attentes", **H).json() if x["id"] == a["id"])
+    l = next(x for x in clients["conf"].get("/api/conformite/attentes", **H).json() if x["id"] == a["id"])
     assert l["leveeLe"] and "Déclaration de soupçon" in l["leveeMotif"], l
     assert caisse.post("/api/guichet/retraits", {**retrait, "cle": cle()}, **H).status_code == 200
     assert clients["agent"].post("/api/conformite/attentes", {"membre": "0412-000318", "motif": "x"}, **H).status_code == 403
@@ -4104,8 +4137,8 @@ def test_centrale_incidents(clients, journee):
     assert chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-05", "reference": "CIP-1"}, **H).status_code == 200
     assert "déjà déclaré" in chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-05", "reference": "CIP-2"}, **H).json()["message"]
     assert [(e["membre"], e["reference"]) for e in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30&statut=declare", **H).json()] == [(t["numero"], "CIP-1")]
-    assert chef.post(f"/api/conformite/cip/icu/{t['id']}", {"icu": "ICU-0001"}, **H).status_code == 200
-    assert "déjà noté" in chef.post(f"/api/conformite/cip/icu/{T('0412-000318')}", {"icu": "ICU-0001"}, **H).json()["message"]
+    assert clients["agent"].post(f"/api/conformite/cip/icu/{t['id']}", {"icu": "ICU-0001"}, **H).status_code == 200   # dans la fiche du membre (S46)
+    assert "déjà noté" in clients["agent"].post(f"/api/conformite/cip/icu/{T('0412-000318')}", {"icu": "ICU-0001"}, **H).json()["message"]
     # Registre E06-2 (Instr. BCC 52, art. 13) : la consultation préalable du SRCC se note pour une ouverture de compte, avec la trace de la réponse
     tous = chef.get("/api/conformite/cip?du=2000-01-01&au=2026-11-30", **H).json()
     oc = next(e for e in tous if e["type"] == "ouverture_compte")
@@ -4694,7 +4727,7 @@ def test_saisie_ecriture(clients, journee):
     assert "Libellé" in refus({**l1, "libelle": " "})
     e = compta.post("/api/comptabilite/ecritures/lignes", l1, **H).json()
     assert (e["statut"], e["credit"], len(e["lignes"]), e["jour"], e["reference"]) == ("brouillon", 250000, 1, 5, "FA-12")
-    assert compta.get(f"{OC}/visas/visa/ecriture", **H).json() == []                      # pas équilibrée : pas au visa
+    assert chef.get(f"{OC}/visas/visa/ecriture", **H).json() == []                      # pas équilibrée : pas au visa
     suite = {**base, "id": e["id"], "libelle": "Honoraires du mois"}
     compta.post("/api/comptabilite/ecritures/lignes", {**suite, "compte": "61000000", "debit": 200000}, **H)
     e = compta.post("/api/comptabilite/ecritures/lignes", {**suite, "compte": "61240000", "debit": 50000}, **H).json()
@@ -4706,9 +4739,9 @@ def test_saisie_ecriture(clients, journee):
     assert e["statut"] == "brouillon" and len(e["lignes"]) == 2
     assert compta.post("/api/comptabilite/ecritures/ouverture", base, **H).json()["id"] == e["id"]      # la transaction à compléter revient
     e = compta.post("/api/comptabilite/ecritures/lignes", {**base, "libelle": "Honoraires du mois", "compte": "61240000", "debit": 50000}, **H).json()
-    v = compta.get(f"{OC}/visas/visa/ecriture", **H).json()
+    v = chef.get(f"{OC}/visas/visa/ecriture", **H).json()
     assert [(x["id"], x["montant"], x["date"], x["libelle"]) for x in v] == [(e["id"], 250000, "2026-11-05", "Honoraires")]
-    assert "Quatre yeux" in compta.post(f"{OC}/{e['id']}/visa", **H).json()["message"]
+    assert "Droit manquant" in compta.post(f"{OC}/{e['id']}/visa", **H).json()["message"]
     assert agent.post(f"{OC}/{e['id']}/visa", **H).status_code == 403
     viser_valider(clients, e["id"])
     assert "déjà visée" in refus({**suite, "compte": "61000000", "debit": 1})
@@ -4784,10 +4817,10 @@ def test_autres_operations(clients, journee):
     assert "compte tontine" in refus("compte-a-compte", {**c, "onglet": "tontine"})
     cc = compta.post(f"{OC}/compte-a-compte", c, **H).json()
     assert (cc["type"], cc["compteEmetteur"], cc["compteRecepteur"], cc["montant"]) == ("compte_a_compte", k["numero"], r["numero"], 20000)
-    assert [x["id"] for x in compta.get(f"{OC}/visas/visa/virement", **H).json()] == [p["id"], vi["id"]]
-    assert [x["id"] for x in compta.get(f"{OC}/visas/visa/compte_a_compte", **H).json()] == [cc["id"]]
+    assert [x["id"] for x in chef.get(f"{OC}/visas/visa/virement", **H).json()] == [p["id"], vi["id"]]
+    assert [x["id"] for x in chef.get(f"{OC}/visas/visa/compte_a_compte", **H).json()] == [cc["id"]]
     assert [x["id"] for x in compta.get(f"{OC}/saisies/prelevement", **H).json()] == [p["id"]]
-    assert "Liste inconnue" in compta.get(f"{OC}/visas/validation/diverse", **H).json()["message"]
+    assert "Liste inconnue" in chef.get(f"{OC}/visas/validation/diverse", **H).json()["message"]
     for o in (p, vi, cc):
         viser_valider(clients, o["id"])
     assert [x["id"] for x in chef.get(f"{OC}/visas/validation/virement", **H).json()] == []
@@ -4812,7 +4845,7 @@ def test_operations_diverses_et_deplacees(clients, journee):
     o = compta.post(f"{OC}/diverse", d, **H).json()
     assert (o["statut"], o["debit"], o["credit"], o["dateVisa"]) == ("saisie", 5000000, 0, "")
     e = compta.post(f"{OC}/diverse", {"cle": cle(), "sens": "ENCAISSEMENT", "lignes": [{"compte": "72700000", "libelle": "Vente de carnets", "montant": 1000000}]}, **H).json()
-    assert [x["id"] for x in compta.get(f"{OC}/visas/visa/diverse", **H).json()] == [o["id"], e["id"]]
+    assert [x["id"] for x in chef.get(f"{OC}/visas/visa/diverse", **H).json()] == [o["id"], e["id"]]
     assert caisse.get("/api/caisse/operations-compta/diverse", **H).json() == []                   # pas visées : rien à la caisse
     for x in (o, e):
         assert chef.post(f"{OC}/{x['id']}/visa", **H).json()["statut"] == "visee"
@@ -4894,7 +4927,7 @@ def test_virements_mensuels(clients, journee):
     assert "devise" in refus({**sp, "lignes": [{"compteDepotId": usd["id"], "montant": 40000}]})
     ps = compta.post(f"{OC}/mensuel", sp, **H).json()
     assert (ps["type"], ps["operation"], ps["credit"]) == ("salaire_personnel", "Salaire du personnel", 40000)
-    assert [x["id"] for x in compta.get(f"{OC}/visas/visa/virement", **H).json()] == [o["id"], pa["id"], ps["id"]]
+    assert [x["id"] for x in clients["chef"].get(f"{OC}/visas/visa/virement", **H).json()] == [o["id"], pa["id"], ps["id"]]
     avant421 = solde_compte("421")
     for x in (o, pa, ps):
         viser_valider(clients, x["id"])
@@ -4947,8 +4980,8 @@ def test_factures_fournisseurs(clients, journee):
     assert [(t["taux"], t["montant"]) for t in c["tranches"]] == [("44", 1210000), ("56", 1540000)]
     assert compta.post(f"{FF}/commandes", cmd, **H).json()["id"] == c["id"]                      # même clé : la même commande
     assert compta.get(f"{FF}/fournisseurs/{four}/commandes", **H).json() == []                    # pas encore validée
-    assert "Quatre yeux" in refus(compta, f"{FF}/commandes/{c['id']}/validation", {})
-    assert chef.post(f"{FF}/commandes/{c['id']}/validation", **H).json()["statut"] == "validee"
+    assert "Droit manquant" in refus(compta, f"{FF}/commandes/{c['id']}/validation", {})   # le comptable saisit, le chef comptable valide (registre T271)
+    assert clients["cc"].post(f"{FF}/commandes/{c['id']}/validation", **H).json()["statut"] == "validee"
     assert [x["id"] for x in compta.get(f"{FF}/commandes?statut=validee", **H).json()] == [c["id"]]
     bon = compta.get(f"{FF}/commandes/{c['id']}/bon", **H).json()
     assert bon["commande"]["lignes"][0]["designation"] == "Rames de papier" and bon["entete"]["nom"]
@@ -4965,9 +4998,9 @@ def test_factures_fournisseurs(clients, journee):
     assert "déjà enregistrée" in refus(compta, f"{FF}/enregistrement", {**fa, "cle": cle(), "tranche": 2})
     assert compta.get(f"{FF}/fournisseurs/{four}/factures", **H).json() == []                     # pas encore validée : pas de règlement
     assert [x["id"] for x in chef.get(f"{FF}/visas/visa/facture", **H).json()] == [f1["id"]]
-    assert "Quatre yeux" in refus(compta, f"{FF}/facture/{f1['id']}/visa", {})
+    assert "Droit manquant" in refus(compta, f"{FF}/facture/{f1['id']}/visa", {})
     assert chef.post(f"{FF}/facture/{f1['id']}/visa", **H).json()["statut"] == "visee"
-    assert "autre personne que celle qui a visé" in refus(chef, f"{FF}/facture/{f1['id']}/validation", {})
+    assert "Droit manquant" in refus(chef, f"{FF}/facture/{f1['id']}/validation", {})
     assert agent.post(f"{FF}/facture/{f1['id']}/validation", {}, **H).json()["statut"] == "validee"
     # facture directe, avec une retenue paramétrée (élément de facture, S36)
     chef.post("/api/facture/elements", {"libelle": "Retenue sur loyers", "compte": "43300000", "taux": "20", "retenue": True}, **H)
@@ -5061,7 +5094,7 @@ def test_retenue_sur_commande(clients, journee):
     c = compta.post(f"{FF}/commandes", {"cle": cle(), "typeCommandeId": tc, "fournisseurId": four, "lignes": [
         {"compte": "61000000", "designation": "Audit informatique", "quantite": "1", "prixUnitaire": 1000000, "retenueTaxeId": tx["PNR"]}]}, **H).json()
     assert (c["ht"], c["tva"], c["lignes"][0]["retenue"], len(c["tranches"])) == (1000000, 0, 140000, 1)
-    chef.post(f"{FF}/commandes/{c['id']}/validation", **H)
+    clients["cc"].post(f"{FF}/commandes/{c['id']}/validation", **H)
     f = compta.post(f"{FF}/enregistrement", {"cle": cle(), "fournisseurId": four, "commandeId": c["id"], "tranche": 1, "reference": "AUD-1", "libelle": "Audit"}, **H).json()
     assert (f["du"], f["aPayer"], f["charges"][0]["taxeId"]) == (1000000, 860000, tx["PNR"])
     chef.post(f"{FF}/facture/{f['id']}/visa", **H); agent.post(f"{FF}/facture/{f['id']}/validation", {}, **H)

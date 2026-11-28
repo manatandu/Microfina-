@@ -9,7 +9,7 @@ const OUT = process.argv[2];
   const p = await ctx.newPage(); if (process.argv[4]) await p.emulateMedia({ colorScheme: process.argv[4] }); p.setDefaultTimeout(5000); globalThis.__p = p;
   const errs = []; p.on('pageerror', e => errs.push('page: ' + e.message)); p.on('console', m => { if (m.type() === 'error' && !/status of 422/.test(m.text()) && !(globalThis.__sessionFermee && /status of 401/.test(m.text()))) errs.push('console: ' + m.text()); }); // 422 : refus métier attendu
   const etape = async (nom) => { await p.waitForTimeout(50); const d = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth); await p.screenshot({ path: `${OUT}/${nom}.png`, fullPage: true }); console.log(d > 0 ? '⚠ débord ' + d : '✓', nom); };
-  const IDS = { 'J.-P. Mukendi': 'jpmukendi', 'Esther Ngalula': 'engalula', 'Bijou Kasongo': 'bkasongo', 'Patrick Lumbala': 'plumbala', 'Grâce Mbuyi': 'gmbuyi', 'Sarah Tshibanda': 'stshibanda', 'Lucie Kabeya': 'lkabeya' };
+  const IDS = { 'Ruth Ngoy': 'rngoy', 'J.-P. Mukendi': 'jpmukendi', 'Esther Ngalula': 'engalula', 'Bijou Kasongo': 'bkasongo', 'Patrick Lumbala': 'plumbala', 'Grâce Mbuyi': 'gmbuyi', 'Sarah Tshibanda': 'stshibanda', 'Lucie Kabeya': 'lkabeya' };
   const login = async (nom) => { await p.goto(B + '/connexion'); await p.getByLabel("Identifiant de connexion").fill(IDS[nom]); await p.getByRole('button', { name: 'Connexion' }).click(); await p.waitForURL(B + '/'); };
   // Valide les billetages un par un, en attendant que la liste se mette à jour entre deux clics
   const aller = async (chemin) => { await p.goto(B + chemin); await p.waitForLoadState('networkidle'); };
@@ -550,6 +550,7 @@ const OUT = process.argv[2];
       await mg.getByRole('cell', { name: new RegExp(m) }).first().waitFor();
     }
   };
+  await login('Bijou Kasongo');   // l'agent enrôle ; le chef d'agence vise (Instr. BCC 008, art. 66 ; registre T271)
   await groupement('Grp Kinsaku', ['Kalala', 'Mwamba']); await etape('06p-groupement-membres');
   await p.getByRole('tab', { name: 'Photos et pièces' }).click(); await p.getByRole('button', { name: 'Enregistrer' }).click(); await p.getByRole('button', { name: 'Oui', exact: true }).click();
   await succes(); await etape('06q-groupement-enregistre');
@@ -639,8 +640,17 @@ const OUT = process.argv[2];
   await dec.getByRole('button', { name: 'Enregistrer' }).click(); await p.getByRole('button', { name: 'Oui', exact: true }).click(); await p.getByText('Demande refusée.').waitFor();
   await portefeuille('Refusé'); await p.getByRole('button', { name: 'Appel au Conseil DC000001' }).click(); await p.getByLabel('Décision du Conseil : *').selectOption('accorde'); await p.getByLabel('Référence : *').fill('CA-2026-07');
   await etape('06w5b-appel-conseil'); await p.getByRole('button', { name: 'Enregistrer' }).click(); await oui();   // accordé : la demande quitte la liste des refus
-  // Visa du service financier (S90 ; registre CR-5, CR-28) : le comptable
-  await login('Patrick Lumbala'); await portefeuille(); await p.getByRole('button', { name: 'Viser 0412/L001/00001' }).click();
+  // Visa du service financier (S90 ; registres CR-5, CR-28, T271) : le chef comptable, ni celui qui décide ni celui qui débloque (Instr. BCC 008, art. 66)
+  await login('Lucie Kabeya');
+  // Registre T207 : sur le serveur, le mot de passe donné par l'administrateur se remplace à la première connexion, avant toute autre action
+  const imposeMdp = p.getByRole('heading', { name: 'Changer mon mot de passe' });
+  await imposeMdp.or(p.locator('main.page-modules:not([aria-busy])')).first().waitFor();   // en local, la démonstration ne garde pas de mot de passe : la page des modules
+  if (await imposeMdp.isVisible()) {
+    await etape('15g0-mot-de-passe-impose');
+    await p.getByLabel('Mot de passe actuel *').fill('secret-2'); await p.getByLabel('Nouveau mot de passe *').fill('lucie-2026');
+    await p.getByLabel('Confirmation *').fill('lucie-2026'); await p.getByRole('button', { name: 'Enregistrer' }).click(); await p.getByRole('navigation', { name: 'Menus' }).getByRole('button').first().waitFor();
+  }
+  await portefeuille(); await p.getByRole('button', { name: 'Viser 0412/L001/00001' }).click();
   const fv = p.getByRole('dialog', { name: /Visa du service financier/ }); await fv.getByLabel('Avis *').selectOption('accepte'); await fv.getByRole('button', { name: 'Viser' }).click();
   await p.getByRole('button', { name: 'Oui', exact: true }).click(); await p.getByText('Visa enregistré : crédit accepté.').waitFor();
   await portefeuille('Visé'); await p.getByRole('cell', { name: '0412/L001/00001', exact: true }).waitFor(); await etape('06w6-portefeuille-vise');
@@ -710,7 +720,7 @@ const OUT = process.argv[2];
   };
   await depotRenforce(); await p.getByRole('dialog', { name: 'Confirmation' }).getByText(/Transmettre l'opération à la conformité/).waitFor(); await etape('10b-examen-requis');
   await p.getByRole('button', { name: 'Oui', exact: true }).click(); await succes(/Examen renforcé n° 1 demandé/);
-  await login('J.-P. Mukendi'); await aller('/clients/sc01'); await p.getByRole('heading', { name: 'Lutte anti-blanchiment' }).waitFor();   // plan 3.16
+  await login('Ruth Ngoy'); await aller('/clients/sc01'); await p.getByRole('heading', { name: 'Lutte anti-blanchiment' }).waitFor();   // plan 3.16 ; conformité (registre T271)
   await p.getByRole('row').filter({ hasText: 'Kalala' }).first().click();
   const fx = p.getByRole('dialog', { name: 'Examen renforcé n° 1' });
   await fx.getByLabel('Origine des fonds : *').fill('Recette du commerce de pagnes, semaine du 2 novembre');
@@ -763,6 +773,7 @@ const OUT = process.argv[2];
   await fd.getByLabel('Référence de la décision de levée : *').fill('CONASAFIC/2026/020'); await fd.getByRole('button', { name: 'Lever le gel' }).click(); await oui();
   await fd.getByText(/Levé le/).waitFor(); await fd.getByRole('button', { name: 'Fermer' }).click();
   // Comptes en voie de prescription (écart E11 ; loi 22/069, titre III, chap. Ier ; point 5.7) : aucun compte n'approche des dix ans dans la graine
+  await login('J.-P. Mukendi');
   await aller('/epargne/se01'); await p.getByRole('heading', { name: 'Comptes en voie de prescription' }).waitFor(); await p.getByRole('heading', { name: 'Avoirs en cours de prescription' }).waitFor();
   await p.getByRole('cell', { name: 'Aucune ligne.' }).first().waitFor(); await etape('10o-comptes-inactifs');
   // Registre des membres (écart E12 ; loi 002/2002, art. 67) : ordre chronologique, parts souscrites et libérées
@@ -925,7 +936,7 @@ const OUT = process.argv[2];
   const visa = p.getByRole('dialog', { name: 'Succès' }); await visa.getByText(/attend le visa/).waitFor(); await etape('11a-retrait-en-attente');   // reste jusqu'à « Ok » (plan 11.3)
   await visa.getByRole('button', { name: 'Ok' }).click();
   // Plan d'allègement 7.1 : le retrait au-delà du plafond se vise dans la file « Opérations en attente »
-  await login('Patrick Lumbala'); await aller('/comptabilite/s113'); const rpl = p.getByRole('row').filter({ hasText: 'Retrait au-delà du plafond' });
+  await login('J.-P. Mukendi'); await aller('/comptabilite/s113'); const rpl = p.getByRole('row').filter({ hasText: 'Retrait au-delà du plafond' });
   await rpl.getByRole('cell', { name: '0412-000318-01', exact: true }).waitFor(); await etape('11b-viser-retrait-plafonne');
   await rpl.getByRole('button', { name: /^Viser Retrait au-delà/ }).click(); await ok();
   await rpl.waitFor({ state: 'detached' });
@@ -948,13 +959,13 @@ const OUT = process.argv[2];
   await p.getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   // Visa et validation (S57) : l'adhésion saisie attend son visa ; sa propre saisie ne se vise pas (quatre yeux)
   // Plan d'allègement 7.1 : une file « Opérations en attente » au lieu des huit listes de S57 ; sa propre saisie ne se vise ni ne se refuse
-  await aller('/banque/s57'); await p.getByRole('heading', { name: 'Opérations en attente : banque' }).waitFor();
-  await p.getByRole('button', { name: /^Viser / }).first().click(); await p.getByRole('button', { name: 'Oui', exact: true }).click();
-  await p.getByRole('dialog', { name: 'Erreur' }).getByText('Quatre yeux').waitFor(); await p.getByRole('button', { name: 'Ok' }).click(); await etape('06c9-visa-banque');
-  await p.getByRole('button', { name: /^Refuser / }).first().click(); const mref = p.getByRole('dialog', { name: /^Refuser/ }); await mref.getByLabel('Motif du refus : *').fill('Essai');
-  await mref.getByRole('button', { name: 'Refuser' }).click(); await p.getByRole('dialog', { name: 'Erreur' }).getByText('Quatre yeux').waitFor(); await p.getByRole('button', { name: 'Ok' }).click();
-  await mref.getByRole('button', { name: 'Annuler' }).click();
-  await p.getByLabel('Étape').selectOption('validation'); await etape('06c10-validation-banque');
+  // Registre T271 (Instr. BCC 008, art. 66) : le comptable saisit, le chef d'agence vise, le chef comptable valide ; celui qui a visé ne valide pas
+  await login('J.-P. Mukendi'); await aller('/banque/s57'); await p.getByRole('heading', { name: 'Opérations en attente : banque' }).waitFor();
+  await p.getByRole('button', { name: /^Viser / }).first().click(); await oui(); await etape('06c9-visa-banque');
+  await p.getByLabel('Étape').selectOption('validation');
+  await p.getByRole('button', { name: /^Valider / }).first().click(); await p.getByRole('button', { name: 'Oui', exact: true }).click();
+  await p.getByRole('dialog', { name: 'Erreur' }).getByText('Quatre yeux').waitFor(); await p.getByRole('button', { name: 'Ok' }).click(); await etape('06c10-validation-banque');
+  await login('Patrick Lumbala');
   // Chèque client (S59) : dépôt de Kalala, encaissement, historique
   await aller('/banque/s59'); await p.getByRole('heading', { name: 'Enregistrement Dépôt de Chèque' }).waitFor();
   await p.getByRole('button', { name: 'Rechercher un client' }).click();
@@ -1216,7 +1227,7 @@ const OUT = process.argv[2];
   await p.getByRole('button', { name: /^Détail Écriture comptable .*Honoraires/ }).click();
   await p.getByRole('dialog', { name: /^Ecriture/ }).getByRole('button', { name: 'Viser' }).click(); await oui(); await etape('14o-visa-ecriture');
   await p.getByRole('button', { name: /^Viser Opération diverse .*Prime d'assurance/ }).click(); await oui(); await etape('14p-visa-diverse');
-  await aller('/comptabilite/s114'); await p.getByRole('heading', { name: 'Opérations en attente : validation' }).waitFor(); await etape('14p2-validation');
+  await login('Lucie Kabeya'); await aller('/comptabilite/s114'); await p.getByRole('heading', { name: 'Opérations en attente : validation' }).waitFor(); await etape('14p2-validation');   // le chef comptable valide (registre T271)
   // Caissière : validation en caisse de l'opération diverse, avec son billetage (S82, p. 93 et 94)
   await login('Esther Ngalula'); await aller('/caisse/s82'); await p.getByRole('row').filter({ hasText: "Prime d'assurance" }).click();
   const vd = p.getByRole('dialog', { name: 'Opération diverse' });
@@ -1258,14 +1269,6 @@ const OUT = process.argv[2];
   await p.getByRole('button', { name: /^Viser Remboursement de crédit par prélèvement/ }).click(); await oui(); await etape('15f-visa-remboursement');
   // la chef comptable n'a que la validation : « Opérations en attente » s'ouvre pour elle (droit S114, registre T203)
   await login('Lucie Kabeya');
-  // Registre T207 : sur le serveur, le mot de passe donné par l'administrateur se remplace à la première connexion, avant toute autre action
-  const imposeMdp = p.getByRole('heading', { name: 'Changer mon mot de passe' });
-  await imposeMdp.or(p.locator('main.page-modules:not([aria-busy])')).first().waitFor();   // en local, la démonstration ne garde pas de mot de passe : la page des modules
-  if (await imposeMdp.isVisible()) {
-    await etape('15g0-mot-de-passe-impose');
-    await p.getByLabel('Mot de passe actuel *').fill('secret-2'); await p.getByLabel('Nouveau mot de passe *').fill('lucie-2026');
-    await p.getByLabel('Confirmation *').fill('lucie-2026'); await p.getByRole('button', { name: 'Enregistrer' }).click(); await p.getByRole('navigation', { name: 'Menus' }).getByRole('button').first().waitFor();
-  }
   await aller('/comptabilite/s113'); await p.getByRole('heading', { name: 'Opérations en attente', exact: true }).waitFor();
   await p.getByRole('button', { name: /^Valider Remboursement de crédit par prélèvement/ }).click(); await oui(); await etape('15g-validation-remboursement');
   await login('J.-P. Mukendi'); await aller('/administration/s13');
@@ -1370,9 +1373,6 @@ const OUT = process.argv[2];
   // Chef : visa de la facture (S113) ; la validation (S114) revient à une troisième personne (Instr. BCC 008, art. 66)
   await login('J.-P. Mukendi'); await aller('/comptabilite/s113');
   await p.getByRole('button', { name: /^Viser Facture fournisseur F-2026-001/ }).click(); await oui(); await etape('23g-visa-facture');
-  await p.getByRole('button', { name: /^Valider Facture fournisseur F-2026-001/ }).click();
-  await p.getByRole('button', { name: 'Oui', exact: true }).click(); await p.getByRole('dialog', { name: 'Erreur' }).getByText(/Quatre yeux/).waitFor(); await etape('23h-validation-quatre-yeux');
-  await p.getByRole('button', { name: 'Ok' }).click();
   // Un écran sans droit ne s'ouvre pas, même par son adresse (registre T07) : le chef n'a pas les transferts de fonds
   await aller('/caisse/s81'); await p.getByText(/^Droit manquant : Virements internes de trésorerie/).waitFor(); await etape('23i-droit-manquant');
   // Annulation de règlement de crédit (S142, p. 158) : le règlement par prélèvement saisi par le comptable, annulé par le chef (PCCI § 3.3)

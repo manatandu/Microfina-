@@ -27,10 +27,8 @@ const cle = () => `cle-${++n}`;
 async function parLaFile<T>(o: { id: number; differee: true; statut: string }): Promise<T> {
   expect([o.differee, o.statut]).toEqual([true, "saisie"]);
   const avant = _etat().session;
-  const id = (await adm.droits.lire()).profils.find((p) => p.nom === "AGENT DE CRÉDIT")!.id;
-  await adm.droits.enregistrer(id, { droits: [...new Set([...(await adm.droits.lire(id)).octroyes, "S114"])] });
   await connecter("jpmukendi"); await api.attente.suivre(o.id, "visa");
-  await connecter("bkasongo");
+  await connecter("lkabeya");   // le chef comptable valide (Instr. BCC 008, art. 66 ; registre T271)
   try { return ((await api.attente.suivre(o.id, "validation")) as { resultat?: unknown }).resultat as T; } finally { _etat().session = avant; }
 }
 
@@ -80,7 +78,8 @@ async function soldeCdfGrandLivre() {
   return (await api.etats.journal()).flatMap((e) => e.lignes).reduce((s, l) => s + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
 }
 
-beforeEach(() => { _remplacer(graine()); });
+// Chef comptable : valide (S114) et vise pour le service financier (S90), distinct de celui qui saisit ou débloque (Instr. BCC 008, art. 66 ; registre T271)
+beforeEach(() => { _remplacer(graine()); _etat().utilisateurs.push({ id: 8, login: "lkabeya", profilId: 6, nom: "Lucie Kabeya", roles: ["chef_comptable"], agenceId: 1 }); });
 // Écart E03 (décision du porteur, 15/11/2026) : pas de visa d'une personne physique sans copie de sa pièce. Les enrôlements des tests la déposent par défaut.
 const COPIE_PIECE = "data:image/png;base64,iVBORw0KGgo=";
 const creerOrigine = api.tiers.creer;
@@ -165,7 +164,7 @@ describe("journée de guichet", () => {
     expect([r.statut, r.ecritureId]).toEqual(["visa_requis", undefined]);
     expect((await api.guichet.retrait(p)).id).toBe(r.id);
     await expect(api.guichet.retrait({ ...p, cle: cle() })).rejects.toThrow("déjà en attente");
-    await connecter("plumbala");
+    await connecter("lkabeya");
     expect((await api.operations.retraitsPlafond()).map((x) => [x.montant, x.devise])).toEqual([[45000, "USD"]]);
     await connecter("jpmukendi");
     await api.operations.viser(r.id);
@@ -242,17 +241,17 @@ describe("journée de guichet", () => {
     await expect(api.guichet.depot({ cle: cle(), ...op })).rejects.toThrow("attend la conformité");
     await expect(api.conformite.lister()).rejects.toThrow("Droit manquant");          // confidentiel : la caissière ne lit pas les examens
     await expect(api.conformite.examiner(e.id, { decision: "autorise" })).rejects.toThrow("Droit manquant");
-    await connecter("jpmukendi");
+    await connecter("rngoy");
     await expect(api.conformite.examiner(e.id, { decision: "autorise", origineFonds: "Vente de stock" })).rejects.toThrow("Destination des fonds, Objet");
     await expect(api.conformite.declarer(e.id, { date: "2026-11-05", reference: "X" })).rejects.toThrow("Examiner d'abord");
     const a = await api.conformite.examiner(e.id, { decision: "autorise", origineFonds: "Vente de stock", destinationFonds: "Épargne", objet: "Dépôt de la recette" });
-    expect([a.statut, a.examinePar]).toEqual(["autorise", "J.-P. Mukendi"]);
+    expect([a.statut, a.examinePar]).toEqual(["autorise", "Ruth Ngoy"]);
     expect((await api.conformite.lister("a_declarer")).map((x) => x.numero)).toEqual([1]);
     await connecter("engalula");
     const o = await api.guichet.depot({ cle: cle(), ...op });
     expect(o.statut).toBe("validee");
     await expect(api.guichet.depot({ cle: cle(), ...op })).rejects.toThrow("Examen renforcé requis");   // l'autorisation sert une fois
-    await connecter("jpmukendi");
+    await connecter("rngoy");
     expect((await api.conformite.lister("autorise"))[0]!.operationFaite).toBe(true);
     const dc = await api.conformite.declarer(e.id, { date: "2026-11-05", reference: "CENAREF-2026-118" });
     expect([dc.declareLe, (await api.conformite.lister("a_declarer")).length]).toEqual(["2026-11-05", 0]);
@@ -260,7 +259,7 @@ describe("journée de guichet", () => {
     // un examen refusé est une tentative : il entre dans la liste à déclarer (loi 22/068, art. 92 ; confrontation du 21/11/2026, E6)
     await connecter("engalula");
     const e3 = await api.conformite.demander({ ...d, cle: cle(), montant: 1200000 });
-    await connecter("jpmukendi");
+    await connecter("rngoy");
     const rf = await api.conformite.examiner(e3.id, { decision: "refuse", origineFonds: "Non justifiée", destinationFonds: "Épargne", objet: "Dépôt", observations: "Origine des fonds non justifiée" });
     expect(rf.statut).toBe("refuse");
     expect((await api.conformite.lister("a_declarer")).map((x) => x.id)).toEqual([e3.id]);
@@ -274,7 +273,7 @@ describe("journée de guichet", () => {
     await depot(2000000); await depot(1000000);   // 20 000 et 10 000 CDF
     const tid = _etat().comptes.find((c) => c.id === 5)!.tiersId;
     await expect(api.conformite.systematiques(2026, 11)).rejects.toThrow("Droit manquant");   // confidentiel
-    await connecter("jpmukendi");
+    await connecter("rngoy");
     const ligne = async () => (await api.conformite.systematiques(2026, 11)).lignes.find((x) => x.tiersId === tid && x.sens === "entree");
     expect(await ligne()).toBeUndefined();   // très loin de 10 000 USD
     // essai : avec un dollar à 0,30 CDF, 30 000 CDF valent 100 000 USD
@@ -291,7 +290,7 @@ describe("journée de guichet", () => {
     expect([(await ligne())!.statut, (await ligne())!.declarations[0]!.reference]).toEqual(["declaree", "CENAREF-S-1"]);
     await expect(api.conformite.declarerSystematique(d)).rejects.toThrow("déjà notée");
     // un nouveau versement dans le même mois : la déclaration est à compléter
-    haut(); await connecter("engalula"); await depot(1000000); await connecter("jpmukendi"); bas();
+    haut(); await connecter("engalula"); await depot(1000000); await connecter("rngoy"); bas();
     expect([(await ligne())!.operations, (await ligne())!.statut]).toEqual([4, "a_completer"]);
     await api.conformite.declarerSystematique({ ...d, reference: "CENAREF-S-2" });
     expect([(await ligne())!.declarations.map((x) => x.reference), (await ligne())!.statut]).toEqual([["CENAREF-S-1", "CENAREF-S-2"], "declaree"]);
@@ -301,7 +300,7 @@ describe("journée de guichet", () => {
   it("déclarations de soupçon (loi 22/068, art. 92 à 94) : registre, rubriques de l'art. 94, confirmation écrite, accusé de réception, confidentiel", async () => {
     await journeeOuverte(); await connecter("bkasongo");
     await expect(api.conformite.soupcons()).rejects.toThrow("Droit manquant");
-    await connecter("jpmukendi");
+    await connecter("rngoy");
     expect(await api.conformite.soupcons()).toEqual([]);
     const d = { membre: "0412-000318", nature: "tentative", description: "Retrait de 9 500 USD demandé trois jours de suite", personnes: "Le titulaire, seul",
       raisons: "Montants juste sous le seuil, sans rapport avec l'activité connue", delai: "", transmiseLe: "2026-11-05", moyen: "telephone" };
@@ -332,6 +331,7 @@ describe("journée de guichet", () => {
       pieceType: "Passeport", pieceNumero: "OP-778899", pieceExpire: "2031-01-01", adresse: "Gombe", personneExposee: true });
     await connecter("jpmukendi");
     await expect(api.tiers.viser(t.id)).rejects.toThrow("autorisation de la conformité");
+    await connecter("rngoy");
     expect((await api.conformite.ppe()).map((x) => [x.client, x.fonction])).toEqual([["Mbala Kanku Pierre", ""]]);
     await expect(api.conformite.enregistrerPpe(t.id, { fonction: "Député provincial" })).rejects.toThrow("Origine du patrimoine");
     await expect(api.conformite.enregistrerPpe(t.id, { fonction: "Député provincial", originePatrimoine: "Indemnités" })).rejects.toThrow("catégorie et qualité");   // P6
@@ -342,20 +342,17 @@ describe("journée de guichet", () => {
     await expect(api.conformite.ppe()).rejects.toThrow("Droit manquant");
     await connecter("plumbala");
     await expect(api.conformite.enregistrerPpe(t.id, { autoriser: true })).rejects.toThrow("Droit manquant");
-    // un second chef d'agence autorise : le profil de plumbala reçoit le droit SC01
-    await connecter("jpmukendi");
-    const profils = Object.fromEntries((await adm.droits.lire()).profils.map((p) => [p.nom, p.id]));
-    const id = Object.entries(profils).find(([n]) => n === "COMPTABLE")![1]!;
-    await adm.droits.enregistrer(id, { droits: [...(await adm.droits.lire(id)).octroyes, "SC01"] });
-    await connecter("plumbala");
-    expect((await api.conformite.enregistrerPpe(t.id, { autoriser: true })).autorisePar).toBe("Patrick Lumbala");
+    // une seconde personne de la conformité autorise (Instr. BCC 008, art. 17 et 22 ; registre T271)
+    _etat().utilisateurs.push({ id: 9, login: "cilunga", profilId: 12, nom: "Claire Ilunga", roles: ["conformite"], agenceId: 1 });
+    await connecter("cilunga");
+    expect((await api.conformite.enregistrerPpe(t.id, { autoriser: true })).autorisePar).toBe("Claire Ilunga");
     expect((await api.conformite.informerPpe(t.id, { date: "2026-11-05", reference: "CENAREF-PPE-07" })).informeLe).toBe("2026-11-05");
     await connecter("jpmukendi");
     expect((await api.tiers.viser(t.id)).statut).toBe("actif");
   });
 
   it("profil de risque (écart E08) : chaque client visé, revu chaque semestre, données revues, PPE en niveau Élevé", async () => {
-    await journeeOuverte(); await connecter("jpmukendi");
+    await journeeOuverte(); await connecter("rngoy");
     const k = (await api.conformite.profils()).find((x) => x.membre === "0412-000318")!;
     expect([k.niveau, k.echue]).toEqual(["", true]);
     await expect(api.conformite.evaluerProfil(k.tiersId, { niveau: "faible" })).rejects.toThrow("Motif");
@@ -370,19 +367,19 @@ describe("journée de guichet", () => {
   });
 
   it("opérations atypiques (écart E09) : critères de l'institution, analyse, déclaration à la CENAREF, rapport", async () => {
-    await journeeOuverte(); await connecter("jpmukendi");
+    await journeeOuverte(); await connecter("rngoy");
     expect(await api.conformite.atypiques("2026-01-01", "2026-11-05")).toEqual([]);   // aucun critère : rien n'est surveillé
     await expect(api.conformite.fixerCriteresAtypiques({ nombreJour: 1 })).rejects.toThrow("au moins 2");
     expect(await api.conformite.fixerCriteresAtypiques({ montantUsd: "300", nombreJour: 2 })).toEqual({ montantUsd: 300, montantEleveUsd: null, nombreJour: 2, reveilMois: null, fractionnementUsd: null });
     await connecter("engalula");
     for (let i = 0; i < 2; i++) await api.guichet.depot({ cle: cle(), compteId: 2, montant: 1000000, coupures: { 10000: 1 } });
-    await connecter("jpmukendi");
+    await connecter("rngoy");
     const al = (await api.conformite.atypiques("2026-01-01", "2026-11-05")).filter((x) => x.compte === "0412-000318-02" && x.date === "2026-11-05");
     expect(al.length).toBe(2); expect(al.every((x) => x.criteres.join(" ").includes("2 mouvements ou plus"))).toBe(true);
     await expect(api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "atypique" })).rejects.toThrow("Analyse");
     await expect(api.conformite.declarerAtypique({ cle: al[0]!.cle, date: "2026-11-05", reference: "R" })).rejects.toThrow("Seule une opération conclue atypique");
     const v = await api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "atypique", analyse: "Dépôts fractionnés sans motif" });
-    expect([v.statut, v.analysePar]).toEqual(["atypique", "J.-P. Mukendi"]);
+    expect([v.statut, v.analysePar]).toEqual(["atypique", "Ruth Ngoy"]);
     await expect(api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "justifiee", analyse: "x" })).rejects.toThrow("déjà analysée");
     expect((await api.conformite.declarerAtypique({ cle: al[0]!.cle, date: "2026-11-05", reference: "CENAREF-DOS-03" })).declareLe).toBe("2026-11-05");
     expect((await api.conformite.rapportAtypiques("2026-01-01", "2026-11-05")).operations.map((x) => x.reference)).toEqual(["CENAREF-DOS-03"]);
@@ -392,7 +389,7 @@ describe("journée de guichet", () => {
   });
 
   it("gel des avoirs (écart E10) : rien ne sort des comptes d'un client gelé, les dépôts passent, levée sur décision", async () => {
-    await journeeOuverte(); await connecter("jpmukendi");
+    await journeeOuverte(); await connecter("rngoy");
     const d = { membre: "0412-000318", source: "conasafic", decisionReference: "CONASAFIC/2026/014", decisionLe: "2026-11-05", motif: "Inscription sur la liste nationale" };
     await expect(api.conformite.geler({ ...d, decisionReference: "" })).rejects.toThrow("Référence de la décision");
     const g = await api.conformite.geler(d);
@@ -403,16 +400,16 @@ describe("journée de guichet", () => {
     await api.guichet.depot({ cle: cle(), compteId: 2, montant: 1000000, coupures: { 10000: 1 } });
     await connecter("bkasongo");
     await expect(api.conformite.geler(d)).rejects.toThrow("Droit manquant");
-    await connecter("jpmukendi");
+    await connecter("rngoy");
     expect((await api.conformite.informerGel(g.id, { date: "2026-11-05", reference: "CENAREF-GEL-02" })).informeLe).toBe("2026-11-05");
-    expect((await api.conformite.leverGel(g.id, { date: "2026-11-05", reference: "CONASAFIC/2026/020" })).levePar).toBe("J.-P. Mukendi");
+    expect((await api.conformite.leverGel(g.id, { date: "2026-11-05", reference: "CONASAFIC/2026/020" })).levePar).toBe("Ruth Ngoy");
     expect(await api.conformite.gels()).toEqual([]);
     await connecter("engalula");
     expect((await api.guichet.retrait({ cle: cle(), compteId: 2, montant: 1000000, coupures: { 10000: 1 } })).statut).toBe("validee");
   });
 
   it("listes de gel (A13) : import, rapprochement, visa retenu, correspondance écartée ou confirmée ; tentative au journal (A14)", async () => {
-    await journeeOuverte(); await connecter("jpmukendi");
+    await journeeOuverte(); await connecter("rngoy");
     const csv = "Nom;Autres noms;Date de naissance;N° de pièce;Référence de désignation;Date de désignation\nKALALA Josée Mbuyi;;15/01/1970;;CDi.001;01/11/2026\nPersonne Inconnue;;;;CDi.002;01/11/2026\n";
     const d = { source: "conasafic", reference: "CONASAFIC/LN/2026/03", publieLe: "2026-11-02", contenu: csv };
     await expect(api.conformite.importerListeGel({ ...d, contenu: "Nom,Prénom\nA,B" })).rejects.toThrow("Colonnes attendues");
@@ -424,6 +421,7 @@ describe("journée de guichet", () => {
       { copiePiece: PNG, justificatifAdresse: PNG });
     await connecter("jpmukendi");
     await expect(api.tiers.viser(t.id)).rejects.toThrow("liste de gel");
+    await connecter("rngoy");
     const autre = (await api.conformite.listesGel()).correspondances.find((x) => x.tiersId === t.id)!;
     await expect(api.conformite.examinerCorrespondance(autre.id, { decision: "ecartee" })).rejects.toThrow("Observation");
     expect((await api.conformite.examinerCorrespondance(autre.id, { decision: "ecartee", observation: "Homonyme" })).statut).toBe("ecartee");
@@ -644,6 +642,7 @@ describe("journée de guichet", () => {
     await api.conformite.declarerCip({ evenements: [{ type: nc.type, objetId: nc.objetId }], date: "2026-11-05", reference: "CIP-1" });
     await expect(api.conformite.declarerCip({ evenements: [{ type: nc.type, objetId: nc.objetId }], date: "2026-11-05", reference: "CIP-2" })).rejects.toThrow("déjà déclaré");
     expect((await api.conformite.cip("2026-11-01", "2026-11-30", "declare")).map((e) => [e.membre, e.reference])).toEqual([[t.numero, "CIP-1"]]);
+    await connecter("bkasongo");   // l'ICU se note dans la fiche du membre (S46), par l'agent (registre T271)
     await api.conformite.noterIcu(t.id, { icu: "ICU-0001" });
     await expect(api.conformite.noterIcu(1, { icu: "ICU-0001" })).rejects.toThrow("déjà noté");
     // Registre E06-2 (Instr. BCC 52, art. 13) : consultation préalable du SRCC notée pour une ouverture de compte ; jours fériés hors de l'échéance
@@ -854,7 +853,9 @@ describe("journée de guichet", () => {
     await api.tiers.changerSpecimen(t.id, { copiePiece: PNG, justificatifAdresse: PNG });
     _etat().tiers.find((x) => x.id === 1)!.personneExposee = true;
     await expect(api.tiers.viser(t.id)).rejects.toThrow("bénéficiaires effectifs");
+    await connecter("rngoy");
     expect((await api.conformite.ppe()).some((x) => x.tiersId === t.id && x.exposee)).toBe(true);
+    await connecter("jpmukendi");
     _etat().tiers.find((x) => x.id === 1)!.personneExposee = false;
     _etat().tiers.find((x) => x.id === t.id)!.dirigeant!.personneExposee = true;   // E3 : le dirigeant exposé (art. 34 bis, 3° et art. 53)
     await expect(api.tiers.viser(t.id)).rejects.toThrow("conformité");
@@ -961,8 +962,7 @@ describe("journée de guichet", () => {
     // S42 : validation par le chef, autre que celui qui a modifié
     await connecter("jpmukendi");
     expect((await api.tiers.aRevalider()).map((x) => x.id)).toEqual([1]);
-    await api.tiers.modifier(2, { ...complet((await api.tiers.lire(2))!), telephone: "1" });
-    await expect(api.tiers.activer(2)).rejects.toThrow("Quatre yeux");
+    await expect(api.tiers.modifier(2, { ...complet((await api.tiers.lire(2))!), telephone: "1" })).rejects.toThrow("Droit manquant");   // celui qui valide ne modifie pas (registre T271)
     expect((await api.tiers.activer(1)).statut).toBe("actif");
     await expect(api.tiers.activer(1)).rejects.toThrow("n'attend pas");
     await connecter("bkasongo"); await expect(api.tiers.activer(2)).rejects.toThrow("Droit manquant");
@@ -1318,32 +1318,27 @@ describe("journée de guichet", () => {
     const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
     await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
       compte: "56010001", numeroBancaire: "R-USD-1", devise: "USD" });
-    // le chef d'agence et le profil de bkasongo reçoivent le droit S57 (Administration > Profil), pour que trois personnes distinctes passent la chaîne
-    const profils = Object.fromEntries((await adm.droits.lire()).profils.map((p) => [p.nom, p.id]));
-    for (const nom of ["CHEF D'AGENCE", "AGENT DE CRÉDIT"]) {
-      const id = profils[nom]; if (!id) continue;
-      await adm.droits.enregistrer(id, { droits: [...(await adm.droits.lire(id)).octroyes, "S57"] });
-    }
+    // trois personnes distinctes : le comptable saisit, le chef d'agence vise, le chef comptable valide (Instr. BCC 008, art. 66 ; registre T271)
     await connecter("plumbala");
     const usd = (await api.banqueOperations.lire()).comptes[0]!.id;
     const comptes = await api.tiers.comptes(1);
     const cusd = comptes.find((c) => c.devise === "USD")!;
     const enc = await api.banqueOperations.enregistrer({ cle: cle(), type: "encaissement", date: "2026-11-05", compteBancaireId: usd, compte: "72700000", libelle: "Commission", montant: 50000 });
     const vir = await api.banqueOperations.enregistrerVirement({ cle: cle(), type: "virement_client", date: "2026-11-05", compteBancaireId: usd, compteDepotId: cusd.id, libelle: "Salaire", montant: 30000, ...PARTIES });
+    await expect(api.banqueOperations.suivre(enc.id, "visa")).rejects.toThrow("Droit manquant");   // celui qui saisit n'a pas le visa
+    await connecter("jpmukendi");
     expect((await api.banqueOperations.visas("visa", "enc_dec")).map((x) => x.id)).toEqual([enc.id]);
     const v = (await api.banqueOperations.visas("visa", "virement"))[0]!;
     expect([v.id, v.compteEpargne, v.numeroComptable, v.debit, v.credit]).toEqual([vir.id, cusd.numero, cusd.pcci, 0, 30000]);
     expect(await api.banqueOperations.visas("visa", "banque_banque")).toEqual([]);
-    // celui qui saisit ne vise pas ; rien à valider tant que ce n'est pas visé
-    await expect(api.banqueOperations.suivre(enc.id, "visa")).rejects.toThrow("Quatre yeux");
+    // rien à valider tant que ce n'est pas visé
     await expect(api.banqueOperations.suivre(enc.id, "validation")).rejects.toThrow("Rien à valider");
-    await connecter("jpmukendi");
     expect((await api.banqueOperations.suivre(enc.id, "visa")).statut).toBe("visee");
     await expect(api.banqueOperations.suivre(enc.id, "visa")).rejects.toThrow("Rien à viser");
     // celui qui a visé ne valide pas
     expect((await api.banqueOperations.visas("validation", "enc_dec")).map((x) => x.id)).toEqual([enc.id]);
     await expect(api.banqueOperations.suivre(enc.id, "validation")).rejects.toThrow("autre personne que celle qui a visé");
-    await connecter("bkasongo");
+    await connecter("lkabeya");
     await expect(api.banqueOperations.suivre(enc.id, "validation", { date: "2026-11-04" })).rejects.toThrow("précède");
     await expect(api.banqueOperations.suivre(enc.id, "validation", { date: "2026-11-06" })).rejects.toThrow("dépasser la journée");
     const ok = await api.banqueOperations.suivre(enc.id, "validation");
@@ -1509,6 +1504,7 @@ describe("journée de guichet", () => {
     await connecter("jpmukendi");
     await api.produitsEpargne.enregistrer({ numero: 5, code: "G", famille: "BLOQUE", libelle: "Epargne De Garantie", devise: "CDF", soldeMinimum: 0, nbMaxComptes: 1,
       operer: true, depotCheque: false, caution: false, nantissement: true, calculerInteret: false, soldeNegatif: false, repartitionGroupe: false, actif: true });
+    await connecter("bkasongo");
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Tshala", prenom: "Marie", naissance: "1990-02-01", pieceType: "Passeport", pieceNumero: "OC1", pieceExpire: "2031-01-01", adresse: "Matete" });
     await connecter("bkasongo");
     await api.tiers.viser(t.id).catch(() => undefined);
@@ -2119,7 +2115,7 @@ describe("journée de guichet", () => {
   it("profils (S03, p. 15) : Nom Droit obligatoire, unique ; Modifier, Supprimer refusé tant qu'un utilisateur le porte", async () => {
     await connecter("gmbuyi");
     const l = (await api.profils.lire()).profils;
-    expect(l.map((p) => p.nom)).toEqual(["ADMINISTRATEUR SÉCURITÉ", "AGENT DE CRÉDIT", "AGENT DE RECOUVREMENT", "AUDITEUR", "CAISSIER", "CHEF COMPTABLE", "CHEF D'AGENCE", "COMPTABLE",
+    expect(l.map((p) => p.nom)).toEqual(["ADMINISTRATEUR SÉCURITÉ", "AGENT DE CRÉDIT", "AGENT DE RECOUVREMENT", "AUDITEUR", "CAISSIER", "CHEF COMPTABLE", "CHEF D'AGENCE", "COMPTABLE", "CONFORMITÉ", "CONTRÔLE PERMANENT", "GESTION DES RISQUES",
       "RESPONSABLE ADMINISTRATIF ET FINANCIER", "RESPONSABLE DES OPÉRATIONS"]);   // registre T203 ; plan 8.9
     await expect(api.profils.enregistrer({ nom: " " })).rejects.toThrow("Nom Droit");
     await expect(api.profils.enregistrer({ nom: "caissier" })).rejects.toThrow("existe déjà");
@@ -2374,21 +2370,21 @@ describe("journée de guichet", () => {
     await expect(api.dossiers.demander({ ...d, compteEpargneId: null })).rejects.toThrow("épargne obligatoire");
     const x = await api.dossiers.demander(d);
     expect([x.numero, x.statut, x.montant]).toEqual(["DC000001", "saisie", 100000000]);
-    await expect(api.dossiers.controler(x.id, VERIF)).rejects.toThrow("Quatre yeux");
+    await expect(api.dossiers.controler(x.id, VERIF)).rejects.toThrow("Droit manquant");
     await connecter("stshibanda");
     await expect(api.dossiers.controler(x.id, { ...VERIF, montant: 90000000 })).rejects.toThrow("ne correspond pas");   // ressaisi sans le voir
     await expect(api.dossiers.controler(x.id, { ...VERIF, consultationCrRef: "" })).rejects.toThrow("Centrale des risques");
     expect((await api.dossiers.controler(x.id, { ...VERIF, consultationCrRef: "CR-2026-0001" })).statut).toBe("controlee");
     const a = { montantApprouve: 100000000, ...DECISION };
-    await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Séparation des tâches");   // qui a vérifié n'autorise pas (Instr. BCC 008, art. 66)
+    await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Droit manquant");   // qui vérifie n'a pas la décision (Instr. BCC 008, art. 66)
     await connecter("jpmukendi");
     expect((await api.tiers.consentements(1)).at(-1)).toMatchObject({ code: "CR-1", dateDebut: "2026-11-01" });   // enregistré avec la demande (plan 3.14)
     await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Fonds propres prudentiels non saisis");
     await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-10-31", montant: 500000000 });
     await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Plafond par emprunteur");
-    await api.dossiers.marquerApparente(1, { lien: "personnel" });
+    await connecter("bkasongo"); await api.dossiers.marquerApparente(1, { lien: "personnel" }); await connecter("jpmukendi");
     await expect(api.dossiers.approuver(x.id, { ...a, accordBccRef: "BCC/2026/12" })).rejects.toThrow("Conseil d'administration");
-    await api.dossiers.marquerApparente(1, { lien: null });
+    await connecter("bkasongo"); await api.dossiers.marquerApparente(1, { lien: null }); await connecter("jpmukendi");
     await api.dossiers.enregistrerFondsPropres({ dateArrete: "2026-11-01", montant: 100000000000 });
     const v = await api.dossiers.approuver(x.id, a);
     expect([v.statut, v.montantApprouve, v.consultationCrRef]).toEqual(["mise_en_place", 100000000, "CR-2026-0001"]);   // le crédit naît à la décision (plan 6.1)
@@ -2401,11 +2397,13 @@ describe("journée de guichet", () => {
     const cid = await creditMisEnPlace();
     const file = async (n: string) => (await api.visasCredit.aViser(n)).map((x) => x.id);
     expect([await file("responsable_credit"), await file("comite"), await file("service_financier")]).toEqual([[], [], [cid]]);
-    await connecter("bkasongo");
-    await expect(api.visasCredit.viser(cid, "service_financier", { avis: "accepte" })).rejects.toThrow("Quatre yeux");
+    await connecter("bkasongo");   // ni l'agent, ni qui vérifie, ni qui décide ne vise pour le service financier (Instr. BCC 008, art. 66 ; registre T271)
+    await expect(api.visasCredit.viser(cid, "service_financier", { avis: "accepte" })).rejects.toThrow("Droit manquant");
     await connecter("stshibanda");
-    await expect(api.visasCredit.viser(cid, "service_financier", { avis: "accepte" })).rejects.toThrow("Séparation des tâches");   // registre CR-28
+    await expect(api.visasCredit.viser(cid, "service_financier", { avis: "accepte" })).rejects.toThrow("Droit manquant");
     await connecter("jpmukendi");
+    await expect(api.visasCredit.viser(cid, "service_financier", { avis: "accepte" })).rejects.toThrow("Droit manquant");
+    await connecter("lkabeya");
     expect((await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" })).statut).toBe("vise");
     const h = await api.visasCredit.historique("comite", "accepte", "2026-01-01", "2026-12-31");
     expect([h[0]!.numero, h[0]!.referencePv, h[0]!.membres.length]).toEqual(["0412/L001/00001", "PV-1", 3]);
@@ -2433,6 +2431,7 @@ describe("journée de guichet", () => {
     expect(await q("demande")).toEqual([]);
     const cid = (await api.dossiers.approuver(did, { montantApprouve: 100000000, ...DECISION })).creditId!;
     expect((await q()).map((x) => [x.type, x.id, x.etat])).toEqual([["credit", cid, "decide"]]);
+    await connecter("lkabeya");
     await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" });
     expect([(await q("vise")).map((x) => x.etat), await q("decide")]).toEqual([["vise"], []]);
     await expect(q("x")).rejects.toThrow("État inconnu");
@@ -2454,14 +2453,14 @@ describe("journée de guichet", () => {
     await expect(api.dossiers.appel(did, { decision: "confirme", reference: "CA-8" })).rejects.toThrow("Seul un refus");
     const h = await api.visasCredit.historique("comite", "refuse", "2026-01-01", "2026-12-31");
     expect([h[0]!.demandeId, h[0]!.appel]).toEqual([did, "Accordé (CA-7)"]);
-    await connecter("plumbala");
+    await connecter("lkabeya");
     expect((await api.visasCredit.aViser("service_financier")).map((x) => x.id)).toEqual([a.creditId]);
   });
 
   /** Crédit mis en place puis visé aux trois niveaux (S90) : prêt au déblocage */
   async function creditVise(produit: Record<string, unknown> = PRODUIT_CREDIT) {
     const cid = await creditMisEnPlace(produit);
-    await connecter("jpmukendi");   // le service financier autorise, comme la décision ; le comptable, qui débloque, ne vise pas (Instr. BCC 008, art. 66)
+    await connecter("lkabeya");   // le service financier autorise, comme la décision ; le comptable, qui débloque, ne vise pas (Instr. BCC 008, art. 66)
     await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" });
     return cid;
   }
@@ -2521,7 +2520,7 @@ describe("journée de guichet", () => {
     const o = await api.deblocage.debloquerBanque(cid, { compteBancaireId: cdf, cheque: "0000001" });
     expect(_etat().credits.find((x) => x.id === cid)!.statut).not.toBe("debloque");   // rien ne se passe avant la validation (point 7.2)
     await expect(api.deblocage.debloquerBanque(cid, { compteBancaireId: cdf, cheque: "0000001" })).rejects.toThrow("déjà une opération");
-    await expect(api.attente.suivre(o.id, "visa")).rejects.toThrow("Quatre yeux");
+    await expect(api.attente.suivre(o.id, "visa")).rejects.toThrow("Droit manquant");
     expect((await parLaFile<{ statut: string }>(o)).statut).toBe("debloque");
   });
 
@@ -3259,10 +3258,8 @@ describe("journée de guichet", () => {
   /** Le chef vise, l'agent valide (droit S114 donné pour l'essai) : trois personnes distinctes (Instr. BCC 008, art. 66) */
   async function viserValider(...ids: number[]) {
     await connecter("jpmukendi");
-    const agent = (await adm.droits.lire()).profils.find((p) => p.nom === "AGENT DE CRÉDIT")!.id;
-    await adm.droits.enregistrer(agent, { droits: [...new Set([...(await adm.droits.lire(agent)).octroyes, "S114"])] });
     for (const id of ids) expect((await api.operationsCompta.viser(id)).statut).toBe("visee");
-    await connecter("bkasongo");
+    await connecter("lkabeya");
     for (const id of ids) expect((await api.operationsCompta.valider(id)).statut).toBe("validee");
     await connecter("plumbala");
   }
@@ -3288,7 +3285,7 @@ describe("journée de guichet", () => {
     await expect(api.operationsCompta.ecritureAjouter({ ...l1, libelle: " " })).rejects.toThrow("Libellé");
     let e = await api.operationsCompta.ecritureAjouter(l1);
     expect([e.statut, e.credit, e.lignes.length, e.jour, e.reference]).toEqual(["brouillon", 250000, 1, 5, "FA-12"]);
-    expect(await api.operationsCompta.visas("visa", "ecriture")).toEqual([]);
+    await connecter("jpmukendi"); expect(await api.operationsCompta.visas("visa", "ecriture")).toEqual([]); await connecter("plumbala");
     const suite = { ...base, id: e.id, libelle: "Honoraires du mois" };
     await api.operationsCompta.ecritureAjouter({ ...suite, compte: "61000000", debit: 200000 });
     e = await api.operationsCompta.ecritureAjouter({ ...suite, compte: "61240000", debit: 50000 });
@@ -3297,8 +3294,8 @@ describe("journée de guichet", () => {
     expect([e.statut, e.lignes.length]).toEqual(["brouillon", 2]);
     expect((await api.operationsCompta.ecritureOuvrir(base)).id).toBe(e.id);
     e = await api.operationsCompta.ecritureAjouter({ ...base, libelle: "Honoraires du mois", compte: "61240000", debit: 50000 });
-    expect((await api.operationsCompta.visas("visa", "ecriture")).map((x) => [x.id, x.montant, x.date, x.libelle])).toEqual([[e.id, 250000, "2026-11-05", "Honoraires"]]);
-    await expect(api.operationsCompta.viser(e.id!)).rejects.toThrow("Quatre yeux");
+    await connecter("jpmukendi"); expect((await api.operationsCompta.visas("visa", "ecriture")).map((x) => [x.id, x.montant, x.date, x.libelle])).toEqual([[e.id, 250000, "2026-11-05", "Honoraires"]]); await connecter("plumbala");
+    await expect(api.operationsCompta.viser(e.id!)).rejects.toThrow("Droit manquant");
     await viserValider(e.id!);
     await expect(api.operationsCompta.ecritureAjouter({ ...suite, compte: "61000000", debit: 1 })).rejects.toThrow("déjà visée");
     await expect(api.operationsCompta.ecritureSupprimer(e.id!, 1)).rejects.toThrow("déjà visée");
@@ -3365,10 +3362,10 @@ describe("journée de guichet", () => {
     await expect(api.operationsCompta.enregistrerCompteACompte({ ...c, onglet: "tontine" })).rejects.toThrow("compte tontine");
     const cc = await api.operationsCompta.enregistrerCompteACompte(c);
     expect([cc.type, cc.compteEmetteur, cc.compteRecepteur, cc.montant]).toEqual(["compte_a_compte", k.numero, r.numero, 20000]);
-    expect((await api.operationsCompta.visas("visa", "virement")).map((x) => x.id)).toEqual([p.id, vi.id]);
-    expect((await api.operationsCompta.visas("visa", "compte_a_compte")).map((x) => x.id)).toEqual([cc.id]);
+    await connecter("jpmukendi"); expect((await api.operationsCompta.visas("visa", "virement")).map((x) => x.id)).toEqual([p.id, vi.id]); await connecter("plumbala");
+    await connecter("jpmukendi"); expect((await api.operationsCompta.visas("visa", "compte_a_compte")).map((x) => x.id)).toEqual([cc.id]); await connecter("plumbala");
     expect((await api.operationsCompta.saisies("prelevement")).map((x) => x.id)).toEqual([p.id]);
-    await expect(api.operationsCompta.visas("validation", "diverse")).rejects.toThrow("Liste inconnue");
+    await connecter("jpmukendi"); await expect(api.operationsCompta.visas("validation", "diverse")).rejects.toThrow("Liste inconnue"); await connecter("plumbala");
     await viserValider(p.id, vi.id, cc.id);
     await comptabiliserJournee(j.id, s.id);
     expect([(await comptes(k0.tid, k.id)).solde, (await comptes(r0.tid, r.id)).solde]).toEqual([k.solde - 5000 + 500 - 20000, r.solde + 20000]);
@@ -3386,7 +3383,7 @@ describe("journée de guichet", () => {
     const o = await api.operationsCompta.enregistrerDiverse(d);
     expect([o.statut, o.debit, o.credit, o.dateVisa]).toEqual(["saisie", 5000000, 0, ""]);
     const e = await api.operationsCompta.enregistrerDiverse({ cle: cle(), sens: "ENCAISSEMENT", lignes: [{ compte: "72700000", libelle: "Vente de carnets", montant: 1000000 }] });
-    expect((await api.operationsCompta.visas("visa", "diverse")).map((x) => x.id)).toEqual([o.id, e.id]);
+    await connecter("jpmukendi"); expect((await api.operationsCompta.visas("visa", "diverse")).map((x) => x.id)).toEqual([o.id, e.id]); await connecter("plumbala");
     await expect(api.operationsCompta.enregistrerDeplacee({ cle: cle(), agenceId: 1, sens: "DEPOT", nom: "Mbuyi Paul", numeroCompte: "0412-000319-02", montant: 3000000 })).rejects.toThrow("autre que la vôtre");
     await expect(api.operationsCompta.enregistrerDeplacee({ cle: cle(), agenceId: null, sens: "DEPOT", nom: "x", numeroCompte: "y", montant: 5 })).rejects.toThrow("Agence");
     await connecter("engalula");
@@ -3430,7 +3427,7 @@ describe("journée de guichet", () => {
     await expect(api.operationsCompta.enregistrerMensuel({ ...sp, lignes: [{ compteDepotId: usd.id, montant: 40000 }] })).rejects.toThrow("devise");
     const ps = await api.operationsCompta.enregistrerMensuel(sp);
     expect([ps.type, ps.operation, ps.credit]).toEqual(["salaire_personnel", "Salaire du personnel", 40000]);
-    expect((await api.operationsCompta.visas("visa", "virement")).map((x) => x.id)).toEqual([o.id, pa.id, ps.id]);
+    await connecter("jpmukendi"); expect((await api.operationsCompta.visas("visa", "virement")).map((x) => x.id)).toEqual([o.id, pa.id, ps.id]); await connecter("plumbala");
     await viserValider(o.id, pa.id, ps.id);
     await comptabiliserJournee(j.id, s.id);
     expect([(await comptes(i0.tid, inst.id)).solde, (await comptes(e0.tid, emp.id)).solde]).toEqual([inst.solde - 60000 + 1500, emp.solde + 60000 - 1500 + 40000]);
@@ -3463,8 +3460,8 @@ describe("journée de guichet", () => {
     const c = await api.facturesFournisseurs.enregistrerCommande(cmd);
     expect([c.numero, c.ht, c.tva, c.ttc, c.statut]).toEqual(["CMDE_F00001", 2750000, 440000, 3190000, "saisie"]);
     expect(c.tranches.map((t) => [t.taux, t.montant])).toEqual([["44", 1210000], ["56", 1540000]]);
-    await expect(api.facturesFournisseurs.validerCommande(c.id)).rejects.toThrow("Quatre yeux");
-    await connecter("jpmukendi"); expect((await api.facturesFournisseurs.validerCommande(c.id)).statut).toBe("validee");
+    await expect(api.facturesFournisseurs.validerCommande(c.id)).rejects.toThrow("Droit manquant");
+    await connecter("lkabeya"); expect((await api.facturesFournisseurs.validerCommande(c.id)).statut).toBe("validee");
     await connecter("plumbala");
     const fa = { cle: cle(), fournisseurId: four, commandeId: c.id, tranche: 1, reference: "FA-2026-118", libelle: "Premier acompte", dateEcheance: "2026-11-20" };
     const ap = await api.facturesFournisseurs.apercuFacture(fa);
@@ -3477,7 +3474,7 @@ describe("journée de guichet", () => {
     const f2 = await api.facturesFournisseurs.enregistrerFacture(fd);
     expect([f2.ht, f2.tva, f2.du, f2.aPayer, f2.charges[0]!.montant]).toEqual([500000, 0, 500000, 400000, 100000]);
     await connecter("jpmukendi"); for (const f of [f1, f2]) expect((await api.facturesFournisseurs.viser("facture", f.id)).statut).toBe("visee");
-    await expect(api.facturesFournisseurs.valider("facture", f1.id)).rejects.toThrow("autre personne que celle qui a visé");
+    await expect(api.facturesFournisseurs.valider("facture", f1.id)).rejects.toThrow("Droit manquant");
     await connecter("bkasongo"); for (const f of [f1, f2]) expect((await api.facturesFournisseurs.valider("facture", f.id)).statut).toBe("validee");
     await connecter("plumbala");
     expect((await api.facturesFournisseurs.facturesARegler(four)).map((x) => x.id)).toEqual([f1.id, f2.id]);
@@ -3547,7 +3544,7 @@ describe("journée de guichet", () => {
     const c = await api.facturesFournisseurs.enregistrerCommande({ cle: cle(), typeCommandeId: ctx.typesCommande[0]!.id, fournisseurId: four,
       lignes: [{ compte: "61000000", designation: "Audit informatique", quantite: "1", prixUnitaire: 1000000, retenueTaxeId: pnr }] });
     expect([c.ht, c.tva, c.lignes[0]!.retenue, c.tranches.length]).toEqual([1000000, 0, 140000, 1]);
-    await connecter("jpmukendi"); await api.facturesFournisseurs.validerCommande(c.id);
+    await connecter("lkabeya"); await api.facturesFournisseurs.validerCommande(c.id);
     await connecter("plumbala");
     const f = await api.facturesFournisseurs.enregistrerFacture({ cle: cle(), fournisseurId: four, commandeId: c.id, tranche: 1, reference: "AUD-1", libelle: "Audit" });
     expect([f.du, f.aPayer, f.charges[0]!.taxeId]).toEqual([1000000, 860000, pnr]);
