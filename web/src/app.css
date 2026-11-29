@@ -594,6 +594,8 @@ select.saisie { max-width: 100%; }
   .releve-detail th { font-size: 8pt; } .releve-pied { font-size: 7pt; } .releve-titre { font-size: 11pt; }
   /* Contrat de DAT : police d'au moins 12 (Instr. BCC 40, art. 5) ; le relevé reste compact à la demande du porteur (registre S64-7) */
   .contrat-dat { font-size: 12pt; } .contrat-dat .releve-pied, .contrat-dat .releve-pied strong, .contrat-dat .releve-num, .contrat-dat .releve-logo span { font-size: 12pt; } .contrat-dat .releve-titre { font-size: 14pt; }
+  /* Instr. BCC 40, art. 5 : police de 12 au moins, tableaux compris (registre T273) */
+  .contrat-dat .releve-detail th, .contrat-dat .releve-detail td { font-size: 12pt; }
   .releve-detail thead { display: table-header-group; }
   .releve-detail tr { break-inside: avoid; }
   @page { margin: 12mm 10mm 14mm; @bottom-center { content: counter(page); font-family: system-ui, Arial, sans-serif; font-size: 8pt; } }

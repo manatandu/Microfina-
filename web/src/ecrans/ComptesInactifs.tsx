@@ -140,7 +140,8 @@ function LettreInactivite({ l, jour, x: exemplaire }: { l: Lettre; jour: string;
       <p>Votre compte n° <strong className="chiffres">{x.compte}</strong>, au solde de <strong className="chiffres">{montant(x.solde, x.devise as Devise)}</strong>, n'a fait l'objet d'aucune opération ni réclamation depuis le <strong className="chiffres">{fr(x.derniereOperation)}</strong>.</p>
       <p>Sans opération ou réclamation de votre part, ou de vos ayants droit, avant le <strong className="chiffres">{fr(x.echeance)}</strong>, ce compte sera clôturé et ses fonds versés à la Banque Centrale du Congo, qui les gardera pour vous pendant cinq ans. Passé ce délai, ils seront acquis au Trésor public (loi n° 22/069, titre III, chapitre Ier).</p>
       <p>Une opération à un guichet ou une réclamation à une agence suffit pour garder votre compte.</p>
-      <div className="releve-haut"><div /><div style={{ textAlign: "right" }}><strong>Pour {e.nom}</strong><br /><br /><br /></div></div>
+      {/* Instr. BCC 007, art. 37 : signature et contresignature d'un autre membre de l'organe exécutif, selon la délégation du Conseil (registre T273) */}
+      <div className="releve-haut"><div><strong>Contresignature</strong><br /><br /><br /></div><div style={{ textAlign: "right" }}><strong>Pour {e.nom}</strong><br /><br /><br /></div></div>
       <MentionExemplaire x={exemplaire} />
       <PiedDocument e={e} />
     </article>

@@ -450,7 +450,9 @@ def sortir(u, d) -> dict:
         jd = date.fromisoformat(j["date"])
         s, res, ant = soldes(u, jd, jd.year, vidage=True)
         base = fonds_propres(s, res + ant)["base"]
-        if b["prix_acquisition"] * CENTIMES * 10 > max(base, 0):
+        pc = d.get("prixCession") if isinstance(d.get("prixCession"), (int, float)) and not isinstance(d.get("prixCession"), bool) else 0
+        # registre T273 : le montant de l'opération est aussi le prix de cession (art. 33, al. 1)
+        if max(b["prix_acquisition"] * CENTIMES, pc) * 10 > max(base, 0):
             raise ErreurMetier("Cession au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).")
     prix, contrepartie = 0, ""         # prix de cession en centimes, comme tout montant saisi à l'écran
     if d["type"] == "Cession":

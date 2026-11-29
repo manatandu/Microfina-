@@ -724,7 +724,9 @@ def test_part_sociale_frais_adhesion(clients):
     # Nouvelle valeur des statuts, saisie dans la fiche Société avec sa date d'effet : la même sur les trois lignes
     s_ = chef.get("/api/societe").json()["institution"]
     assert "date d'effet" in refus("/api/societe", {**s_, "valeurPart": 500000, "partEffet": ""})
-    assert chef.post("/api/societe", {**s_, "valeurPart": 500000, "partEffet": "2026-11-01"}, **H).status_code == 200
+    assert "Modification des statuts" in refus("/api/societe", {**s_, "valeurPart": 500000, "partEffet": "2026-11-01"})       # Instr. BCC 41, art. 31 (T273)
+    assert chef.post("/api/societe", {**s_, "valeurPart": 500000, "partEffet": "2026-11-01", "autorisationModifReference": "BCC/DSIF/2026/090",
+                                      "autorisationModifLe": "2026-11-01"}, **H).status_code == 200
     assert chef.get("/api/referentiel").json()["valeurPart"] == 500000 and chef.get("/api/societe").json()["institution"]["partEffet"] == "2026-11-01"
     fps = parts["physique"]["frais_id"]
     assert "ne se modifie pas pour un client" in refus(f"/api/tiers/{T('0412-000318')}/frais", {"frais": [{"fraisId": fps, "montant": 1}]})
@@ -1136,10 +1138,12 @@ def test_fonds_entre_agences(clients, journee):
     ag3 = ident("insert into agence (institution_id, code, nom) select institution_id, '0414', 'Lemba' from agence where id = %s returning id", (ici,))
     o5 = va({"agenceId": ag3, "montants": {"CDF": 100000}, "coupures": {"CDF": {"1000": 1}}})
     assert o5.status_code == 200, o5.content
-    assert "fonds en route" in refus(chef.post(f"/api/societe/agences/{ag3}/suppression", **H))
+    fermeture = {"autorisationReference": "BCC/D.150/0414", "autorisationLe": "2026-11-05"}                  # Instr. BCC 41, art. 35 (T273)
+    assert "fonds en route" in refus(chef.post(f"/api/societe/agences/{ag3}/suppression", fermeture, **H))
     t5 = next(x for x in caisse.get("/api/caisse/transferts/envois").json() if x["statut"] == "envoye" and x["vers"] == "0414 Lemba")
     assert caisse.post(f"/api/caisse/transferts/envois/{t5['id']}/reprise", {"cle": cle(), "coupures": {"1000": 1}}, **H).status_code == 200
-    assert chef.post(f"/api/societe/agences/{ag3}/suppression", **H).status_code == 200
+    assert "Fermeture de l'agence" in refus(chef.post(f"/api/societe/agences/{ag3}/suppression", **H))
+    assert chef.post(f"/api/societe/agences/{ag3}/suppression", fermeture, **H).status_code == 200
     reprend = lambda c, tid, corps: c.post(f"/api/caisse/transferts/envois/{tid}/reprise", {"cle": cle(), **corps}, **H)
     assert "Envoi inconnu" in refus(reprend(caisse2, t2["id"], {"coupures": {"1000": 1}}))            # l'autre agence ne reprend pas
     assert "billetage" in refus(reprend(caisse, t2["id"], {"coupures": {"1000": 2}}))
@@ -2285,6 +2289,36 @@ def test_fonds_propres_sur_la_balance(clients, journee):
     assert "pas après la journée" in chef.post("/api/credit/fonds-propres", {"dateArrete": "2026-11-06"}, **H).json()["message"]
 
 
+def test_textes_relus_29_11(clients, journee):
+    """Relecture intégrale du 29/11/2026 (registre T273) : Instr. BCC 41, art. 4, 5, 18, 31 et 35"""
+    chef = clients["chef"]
+    def refus(chemin, corps):
+        r = chef.post(chemin, corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
+    # Art. 35 : transfert (l'adresse change) sur une nouvelle autorisation de la BCC
+    l = chef.get("/api/societe", **H).json()
+    a = next(x for x in l["agences"] if x["code"] == "0412")
+    from noyau.bd import executer, une
+    executer("update agence set autorisation_bcc_reference = 'BCC/D.1/0412', autorisation_bcc_le = '2026-01-02' where id = %s", (a["id"],))
+    a = next(x for x in chef.get("/api/societe", **H).json()["agences"] if x["code"] == "0412")
+    deplace = {**a, "rue": (a["rue"] or "") + " bis"}
+    assert "Transfert de l'agence" in refus(f"/api/societe/agences/{a['id']}", deplace)
+    assert chef.post(f"/api/societe/agences/{a['id']}", {**deplace, "autorisationReference": "BCC/D.9/0412", "autorisationLe": "2026-11-05"}, **H).status_code == 200
+    # Art. 4, 5 et 31 : changement de catégorie, affiliation, dénomination
+    s_ = l["institution"]
+    assert "Changement de catégorie" in refus("/api/societe", {**s_, "typeBase": "societe_microfinance"})
+    assert "Affiliation à une faîtière" in refus("/api/societe", {**s_, "faitiereAffiliation": "COOCEC Kinshasa"})
+    assert "Modification des statuts" in refus("/api/societe", {**s_, "denomination": s_["denomination"] + " Plus"})
+    ok = chef.post("/api/societe", {**s_, "faitiereAffiliation": "COOCEC Kinshasa", "autorisationModifReference": "BCC/DSIF/2026/101",
+                                    "autorisationModifLe": "2026-11-05"}, **H)
+    assert ok.status_code == 200 and ok.json()["institution"]["autorisationModifReference"] == "BCC/DSIF/2026/101"
+    assert "Changement de catégorie" in refus("/api/societe", {**ok.json()["institution"], "typeBase": "faitiere"})   # une autorisation ne sert qu'une fois
+    # Art. 18 : un membre des organes, personne exposée, se signale au contrôle de clôture
+    from noyau.fin_periode import controles
+    executer("update tiers set apparente = 'administrateur', personne_exposee = true where id = %s", (T("0412-000318"),))
+    c = next(x for x in controles(une("select * from utilisateur where login = 'plumbala'"), 2026, 11) if "politiquement exposée" in x["libelle"])
+    assert not c["ok"] and "0412-000318" in c["detail"]
+
+
 def test_differee_refus(clients, journee):
     """Plan d'allègement, point 7.2 : un déblocage saisi hors guichet attend dans la file ; refusé avec motif par une autre personne, il ne se passe pas ;
     le crédit peut être saisi de nouveau"""
@@ -2719,7 +2753,8 @@ def test_info_societe(clients):
     assert jour_agence({"agence_id": n["id"]}) == datetime.now(ZoneInfo("Africa/Lubumbashi")).date()
     assert chef.get("/api/referentiel", **H).json()["agence"]["fuseau"] == "Africa/Kinshasa"
     assert "des clients" in refus({}, f"/api/societe/agences/{ag['id']}/suppression")
-    assert chef.post(f"/api/societe/agences/{n['id']}/suppression", {}, **H).status_code == 200
+    assert "Fermeture de l'agence" in refus({}, f"/api/societe/agences/{n['id']}/suppression")              # Instr. BCC 41, art. 35 (T273)
+    assert chef.post(f"/api/societe/agences/{n['id']}/suppression", {"autorisationReference": "BCC/DSIF/2026/77", "autorisationLe": "2026-11-05"}, **H).status_code == 200
 
 
 def test_agents_agence(clients):

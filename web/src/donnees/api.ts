@@ -3465,7 +3465,7 @@ function groupeSignature(tid: number): number[] {
       if (de === x && !groupe.has(vers)) { groupe.add(vers); file.push(vers); } }
   return [...groupe].sort((a, b) => a - b);
 }
-function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: string) {
+function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: string, faitiereRef?: string) {
   const fp = fondsPropresActuels();
   if (!fp) throw new ErreurMetier("Fonds propres prudentiels non arrêtés : la direction les arrête d'abord dans Normes prudentielles (registre CR-2 ; Instr. BCC 002).");
   const risque = encoursDossier(groupeSignature(tid)) + mCdf, coopec = estCoopec();   // B16 : le client et les structures liées par le contrôle
@@ -3476,6 +3476,10 @@ function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: s
   } else if (risque * 20 > fp.montant) depasse.push("5 % des fonds propres prudentiels (Instr. BCC 002, art. 28)");
   if (depasse.length) noterIncident(`Plafond par emprunteur dépassé, client ${E.tiers.find((y) => y.id === tid)?.numero ?? ""} : ${depasse.join(" ; ")}${bcc ? `. Référence BCC : ${bcc}` : ""}`, risque, "CDF");   // B17
   if (depasse.length && !bcc) throw new ErreurMetier(`Plafond par emprunteur dépassé : ${depasse.join(" ; ")}. Il faut l'accord préalable ou la dérogation de la BCC, référence à noter.`);
+  // Registre T273 : la faîtière autorise les crédits au-delà du plafond et aux personnes apparentées de ses assujettis (Instr. BCC 0011, art. 8). Comme le serveur.
+  const faitiere = coopec ? (E.institution.faitiereAffiliation ?? "").trim() : "";
+  if (faitiereRef !== undefined && faitiere && (depasse.length || apparente) && !faitiereRef)
+    throw new ErreurMetier(`${apparente ? "Personne apparentée" : "Plafond par emprunteur dépassé"} : référence de l'autorisation de la faîtière (${faitiere}) (Instr. BCC 0011, art. 8).`);
   if (apparente) {
     const tot = encoursDossier(E.tiers.filter((y) => y.apparente).map((y) => y.id)) + mCdf;
     if (tot * 5 > fp.montant && !(coopec && bcc)) throw new ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).");
@@ -3490,7 +3494,7 @@ const vueDemande = (x: DemandeCredit) => { const t = E.tiers.find((y) => y.id ==
     nbHommes: x.nbHommes, nbFemmes: x.nbFemmes, montantHommes: x.montantHommes, montantFemmes: x.montantFemmes, nbGroupes: x.nbGroupes, montant: x.montant, duree: x.duree,
     montantApprouve: x.montantApprouve, province: lieu(x.provinceId), ville: lieu(x.villeId), commune: x.communeId ? lieu(x.communeId) : "", parts: x.parts, statut: x.statut, date: x.creeLe,
     saisiPar: nomUtilisateur(x.saisiPar), controlePar: nomUtilisateur(x.controlePar ?? undefined), approuvePar: nomUtilisateur(x.approuvePar ?? undefined),
-    consultationCrLe: x.consultationCrLe, consultationCrRef: x.consultationCrRef, accordConseilRef: x.accordConseilRef, accordBccRef: x.accordBccRef,
+    consultationCrLe: x.consultationCrLe, consultationCrRef: x.consultationCrRef, accordConseilRef: x.accordConseilRef, accordBccRef: x.accordBccRef, accordFaitiereRef: x.accordFaitiereRef ?? "",
     differe: x.differe ?? 0, objetId: x.objetId ?? null, objet: String(stockCredit("objets").find((o) => o.id === x.objetId)?.libelle ?? ""), usagePrecis: x.usagePrecis ?? "",
     compteEpargneId: x.compteEpargneId ?? null, compteSolidariteId: x.compteSolidariteId ?? null, assureurId: x.assureurId ?? null, ligneBudgetId: x.ligneBudgetId ?? null,
     refusNiveau: x.refusNiveau ?? "", motif: x.decisionMotif || x.verificationMotif || "", appel: x.appelDecision ?? "",
@@ -3516,7 +3520,7 @@ const dossiers = {
       villes: E.lieux.filter((l) => l.niveau === "ville" && l.actif).map((l) => ({ id: l.id, provinceId: l.parentId, nom: l.nom, nature: l.nature || "Ville" })).sort((a, b) => a.nom.localeCompare(b.nom)),
       // lieu de l'activité jusqu'à la commune, au secteur ou à la chefferie (registre T41)
       communes: E.lieux.filter((l) => l.niveau === "commune" && l.actif).map((l) => ({ id: l.id, villeId: l.parentId, nom: l.nom, nature: l.nature || "Commune" })).sort((a, b) => a.nom.localeCompare(b.nom)),   // nature : registre S20-8
-      fondsPropres: fondsPropresActuels(), coopec: estCoopec(),
+      fondsPropres: fondsPropresActuels(), coopec: estCoopec(), faitiere: estCoopec() ? (E.institution.faitiereAffiliation ?? "").trim() : "",   // Instr. BCC 0011, art. 8 (T273)
       // Plan d'allègement, point 6.1 : ce que la mise en place demandait se saisit à la demande
       objets: stockCredit("objets").filter((o) => o.actif !== false).map((o) => ({ id: o.id, libelle: String(o.libelle ?? "") })),
       assureurs: stockCredit("assureurs").map((a) => ({ id: a.id, nom: String(a.nom ?? ""), typeAssuranceId: (a.typeAssuranceId as number | null) ?? null })),
@@ -3567,6 +3571,7 @@ const dossiers = {
     controlerRetard(t.id);   // registre CR-15
     if (t.statut !== "actif") throw new ErreurMetier("Le client n'est pas actif (adhésion visée et payée).");
     if (!({ physique: p.clientPhysique, groupe: p.clientGroupe, morale: p.clientEntreprise } as Record<string, unknown>)[t.type]) throw new ErreurMetier("Ce produit n'est pas ouvert à ce type de client (Produits > Crédits, Type de client).");
+    if (E.institution.profil === "faitiere" && t.type !== "morale") throw new ErreurMetier("Une faîtière ne consent du crédit qu'à ses assujettis, des coopératives (Instr. BCC 0011, art. 18).");   // registre T273
     // Plan d'allègement, point 6.3 : un « Montant demandé » ; personne physique : une personne de son sexe ; groupe et personne morale : effectifs et montants
     // saisis, qui font le montant demandé ; plus de ressaisie (comme le serveur)
     const md = d.montant as unknown;
@@ -3663,10 +3668,10 @@ const dossiers = {
       throw new ErreurMetier("Pas de consentement écrit à la Centrale des risques en cours de validité (demande de crédit ; Instr. BCC 05, art. 13).");
     const txt = (k: string) => (typeof d[k] === "string" ? (d[k] as string).trim() : "");
     const t = E.tiers.find((y) => y.id === x.tiersId)!;
-    const conseil = txt("accordConseilRef"), bcc = txt("accordBccRef");
+    const conseil = txt("accordConseilRef"), bcc = txt("accordBccRef"), fref = txt("accordFaitiereRef");
     if (t.apparente && !conseil) throw new ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51 ; registre CR-3).");
-    controlerPlafonds(x.tiersId, Math.round(m * coursDe(x.devise, j)), !!t.apparente, bcc);
-    Object.assign(x, { statut: "approuvee", montantApprouve: m, approuvePar: u.id, approuveLe: jourDossier(), accordConseilRef: conseil, accordBccRef: bcc, decisionMembres: membres, decisionPv: pv });
+    controlerPlafonds(x.tiersId, Math.round(m * coursDe(x.devise, j)), !!t.apparente, bcc, fref);
+    Object.assign(x, { statut: "approuvee", montantApprouve: m, approuvePar: u.id, approuveLe: jourDossier(), accordConseilRef: conseil, accordBccRef: bcc, accordFaitiereRef: fref, decisionMembres: membres, decisionPv: pv });
     creerCreditDemande(x); enregistrer(); return vueDemande(x);
   },
   /** B29 : appel d'un refus de la Commission de crédit devant le Conseil d'administration, dans une COOPEC (Instr. BCC 007, art. 18). Comme dossiers.appel. */
@@ -8757,6 +8762,9 @@ function controlesFin(a: number, m: number | null) {
   const credits = E.credits.some((c) => c.statut === "debloque" && (c.debloqueLe ?? "") <= fin);
   ajouter(`Balance âgée et provisions ${quoi}`, !credits || E.balancesAgees.some((b) => b.date === fin), `Lancer la balance âgée au ${frDate(fin)}, puis provisionner (Crédit ; Instr. BCC 003, art. 12)`);
   const ba = E.balancesAgees.find((b) => b.date === fin);
+  // Registre T273 : les membres des organes n'ont pas le statut de personne politiquement exposée (Instr. BCC 41, art. 18). Comme le serveur.
+  const ppeOrganes = E.tiers.filter((t) => (t.apparente === "administrateur" || t.apparente === "dirigeant") && t.personneExposee).map((t) => t.numero).sort();
+  ajouter("Membres des organes sans statut de personne politiquement exposée", ppeOrganes.length === 0, `Personne politiquement exposée (Instr. BCC 41, art. 18 : démission immédiate) : ${ppeOrganes.join(", ")}`);
   if (ba) {
     // B2 : provision requise contre provision constatée (380) ; pénalité mensuelle de 1 % de l'insuffisance (Instr. BCC 003, art. 12 et 14). B3 : irrécupérables (art. 9 et 10)
     const bl = ba.lignes.filter((l) => E.credits.find((c) => c.id === l.creditId)?.statut !== "passe_en_perte");
@@ -10470,7 +10478,8 @@ const immobilisations = {
     const autorisation = (d.autorisationBcc ?? "").trim();
     if (d.type === "Cession" && !autorisation) {   // B28 : cession au-delà de 10 % des fonds propres de base : autorisation préalable de la BCC (Instr. BCC 41, art. 33)
       const { s, resultat, anterieurs } = soldesEf(j.date, Number(j.date.slice(0, 4)), true);
-      if (b.prixAcquisition * CENTIMES_IMMO * 10 > Math.max(fondsPropresNormes(s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Cession au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).");
+      const pc = typeof d.prixCession === "number" ? d.prixCession : 0;   // registre T273 : le montant de l'opération est aussi le prix de cession (art. 33, al. 1)
+      if (Math.max(b.prixAcquisition * CENTIMES_IMMO, pc) * 10 > Math.max(fondsPropresNormes(s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Cession au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).");
     }
     let prix = 0, contrepartie = "";
     if (d.type === "Cession") {
@@ -11127,7 +11136,8 @@ export const PROFILS_INSTITUTION: Record<string, string> = { coopec: "COOPEC", s
 export type InfoSociete = { code: string; denomination: string; typeBase: string; description: string; directeur: string; agrement: string; plaintesContact?: string; journeeMax: number;
   compteHorsBilan1: string | null; compteHorsBilan2: string | null; ifu: string; pays: string; province?: string; ville: string; commune: string; quartier: string; rue: string; numeroRue?: string; email: string; bp: string;
   telephoneFixe: string; adresse: string; logo: string | null; delegationAdmission?: string; membresAuxiliaires?: string; faitiereAffiliation?: string; nrc?: string;
-  assuranceAssureur?: string; assurancePolice?: string; assuranceEcheance?: string; valeurPart?: number | null; partEffet?: string };
+  assuranceAssureur?: string; assurancePolice?: string; assuranceEcheance?: string; valeurPart?: number | null; partEffet?: string;
+  autorisationModifReference?: string; autorisationModifLe?: string };   // registre T273 : Instr. BCC 41, art. 4, 5 et 31
 const societe = {
   lire() {
     exiger();
@@ -11138,7 +11148,8 @@ const societe = {
       numeroRue: i.numeroRue ?? "", email: i.email ?? "", bp: i.bp ?? "",
       telephoneFixe: i.telephoneFixe ?? "", adresse: i.adresse ?? "", logo: i.logo ?? null, delegationAdmission: i.delegationAdmission ?? "", membresAuxiliaires: i.membresAuxiliaires ?? "", faitiereAffiliation: i.faitiereAffiliation ?? "", nrc: i.nrc ?? "",
       assuranceAssureur: i.assuranceAssureur ?? "", assurancePolice: i.assurancePolice ?? "", assuranceEcheance: i.assuranceEcheance ?? "",
-      valeurPart: E.paramAdhesion.find((x) => estPart(x.compte) && (x.valeur ?? 0) > 0)?.valeur ?? null, partEffet: i.partEffet ?? "" };   // registre T134
+      valeurPart: E.paramAdhesion.find((x) => estPart(x.compte) && (x.valeur ?? 0) > 0)?.valeur ?? null, partEffet: i.partEffet ?? "",   // registre T134
+      autorisationModifReference: i.autorisationModifReference ?? "", autorisationModifLe: i.autorisationModifLe ?? "" };
     return { institution, types: Object.entries(PROFILS_INSTITUTION).map(([code, libelle]) => ({ code, libelle })), localites: localites(), arbreLieux: arbreLieux(),
       agences: E.agences.filter((a) => !a.supprime).sort((a, b) => a.code.localeCompare(b.code)).map(({ id, code, nom, autorisationReference, autorisationLe, fuseau, siege, ...x }) => ({ id, code, nom,
         autorisationReference: autorisationReference ?? "", autorisationLe: autorisationLe ?? "", fuseau: fuseau ?? FUSEAU_PAR_DEFAUT, siege: !!siege,   // A3 ; point 11.4 ; T233
@@ -11171,6 +11182,19 @@ const societe = {
       if (!Number.isInteger(vp) || vp <= 0) throw new ErreurMetier("Valeur nominale de la part : un montant supérieur à zéro.");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(pe)) throw new ErreurMetier("À remplir : date d'effet de la valeur de la part (statuts).");
     }
+    // Registre T273 : autorisation préalable de la BCC pour changer de catégorie (Instr. BCC 41, art. 4), modifier les statuts (art. 5 et 31) ou
+    // s'affilier à une faîtière (art. 5) ; rien quand la valeur se remplit pour la première fois. Comme le serveur.
+    const i0 = E.institution as unknown as Record<string, string | undefined>;
+    const modifie = (avant: string | undefined, apres: string) => !!avant && avant !== apres;
+    const motifs: string[] = [];
+    if (modifie(E.institution.profil, v.typeBase)) motifs.push("changement de catégorie");
+    if (modifie(E.institution.nom, v.denomination) || CHAMPS_ADRESSE.some((k) => modifie(i0[k], t((d as Record<string, unknown>)[k])))
+        || (vp !== undefined && vp !== null && actuelle !== null && vp !== actuelle)) motifs.push("modification des statuts");
+    if (t(d.faitiereAffiliation) && (E.institution.faitiereAffiliation ?? "") !== t(d.faitiereAffiliation)) motifs.push("affiliation à une faîtière");
+    const [aref, ale] = [t(d.autorisationModifReference), t(d.autorisationModifLe)];
+    if (motifs.length && (!aref || !/^\d{4}-\d{2}-\d{2}$/.test(ale) || (aref === (E.institution.autorisationModifReference ?? "") && ale === (E.institution.autorisationModifLe ?? ""))))
+      throw new ErreurMetier(`${motifs.join(", ").replace(/^./, (c) => c.toUpperCase())} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).`);
+    if (motifs.length) Object.assign(E.institution, { autorisationModifReference: aref, autorisationModifLe: ale });
     const logo = d.logo ?? null;
     if (logo) {
       if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo)) throw new ErreurMetier("Logo : une image PNG ou JPEG.");
@@ -11200,6 +11224,10 @@ const societe = {
     // A3 et B19 : autorisation préalable de la BCC (Instr. BCC 41, art. 35) ; COOPEC dans la province du siège (art. 66). Comme le serveur.
     const ref = d.autorisationReference?.trim() ?? "", le = d.autorisationLe?.trim() ?? "";
     if (!actuel && (!ref || !DATE.test(le))) throw new ErreurMetier("Autorisation préalable de la BCC : référence et date (Instr. BCC 41, art. 35).");
+    // Art. 35 : le transfert (l'adresse change) demande une nouvelle autorisation de la BCC (registre T273). Comme le serveur.
+    if (actuel && CHAMPS_ADRESSE.some((k) => (actuel[k] ?? "") !== adr[k])
+        && (!ref || !DATE.test(le) || (ref === (actuel.autorisationReference ?? "") && le === (actuel.autorisationLe ?? ""))))
+      throw new ErreurMetier("Transfert de l'agence : nouvelle autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 35).");
     controlerProvinceCoopec(adr.province, "Agence");
     // Fuseau horaire de l'agence : le jour et l'heure s'y calculent (plan d'allègement, point 11.4 ; registre T153). Comme le serveur.
     const fuseau = d.fuseau ?? "";
@@ -11216,7 +11244,7 @@ const societe = {
     enregistrer(); return societe.lire();
   },
   /** Supprimer (p. 12) : logique (T02) ; une agence qui sert ne se supprime pas */
-  supprimerAgence(id: number) {
+  supprimerAgence(id: number, d: { autorisationReference?: string; autorisationLe?: string } = {}) {
     exiger("chef_agence");
     const a = E.agences.find((x) => x.id === id && !x.supprime);
     if (!a) throw new ErreurMetier("Agence introuvable.");
@@ -11225,7 +11253,11 @@ const societe = {
     if ((E.transfertsAgence ?? []).some((t) => t.statut === "envoye" && (t.origineId === id || t.destinationId === id)))
       throw new ErreurMetier("Cette agence a des fonds en route (Caisse > Virements internes de trésorerie) : les recevoir ou les reprendre d'abord.");
     if (stockCredit("zones").some((z) => z.actif && z.agenceId === id)) throw new ErreurMetier("Cette agence a des zones (page Zone) : les retirer d'abord.");
-    a.supprime = true;
+    // Art. 35 : la fermeture demande l'autorisation préalable de la BCC, une autre que celle de l'ouverture (registre T273). Comme le serveur.
+    const ref = d.autorisationReference?.trim() ?? "", le = d.autorisationLe?.trim() ?? "";
+    if (!ref || !DATE.test(le) || (ref === (a.autorisationReference ?? "") && le === (a.autorisationLe ?? "")))
+      throw new ErreurMetier("Fermeture de l'agence : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 35).");
+    Object.assign(a, { supprime: true, fermetureReference: ref, fermetureLe: le });
     enregistrer(); return societe.lire();
   },
 };
@@ -11754,7 +11786,7 @@ const journalSecurite = {
   sauvegardes() {
     lectureAdmin(["SA01"]);
     return { derniereHeures: null as number | null, lignes: [] as { id: number; le: string; nature: string; natureLibelle: string; fichier: string; taille: number; empreinte: string;
-      chiffree: boolean; horsSite: string; resultat: string; par: string }[] };
+      chiffree: boolean; horsSite: string; resultat: string; par: string; duree?: number | null }[] };
   },
 };
 const comptesUtilisateurs = {

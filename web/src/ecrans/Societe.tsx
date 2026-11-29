@@ -62,6 +62,9 @@ function InformationSociete() {
             <Champ libelle="Description :">{(p) => <textarea {...p} className="saisie" rows={3} value={v.description} onChange={(e) => maj({ description: e.target.value })} />}</Champ>
             {texte("directeur", "Directeur :")}
             {texte("agrement", "N° Agrément", "saisie code")}
+            {/* Registre T273 : changer de catégorie, modifier les statuts ou s'affilier à une faîtière demande l'autorisation préalable de la BCC (Instr. BCC 41, art. 4, 5 et 31) */}
+            {texte("autorisationModifReference", "Autorisation BCC de la modification :", "saisie code")}
+            <ChampDate libelle="Date de l'autorisation :" valeur={String(v.autorisationModifLe ?? "")} onChange={(x) => maj({ autorisationModifLe: x })} />
             {/* Instr. BCC 40, art. 14 : coordonnées de l'Unité de traitement des plaintes, reprises dans le contrat de crédit (registre T216) */}
             {texte("plaintesContact", "Unité des plaintes (contact) :")}
             <Champ libelle="Journée Maxi ouvert : *">{(p) => <input {...p} className="saisie code" inputMode="numeric" value={String(v.journeeMax ?? "")}
@@ -73,7 +76,7 @@ function InformationSociete() {
             {texte("assurancePolice", "Assurance de la trésorerie : n° de police", "saisie code")}
             <ChampDate libelle="Assurance de la trésorerie : échéance" valeur={String(v.assuranceEcheance ?? "")} onChange={(x) => maj({ assuranceEcheance: x })} />
             {(v.typeBase === "coopec" || v.typeBase === "faitiere") && texte("delegationAdmission", "Délégation d'admission (décision du CA) :")}
-            {v.typeBase === "coopec" && texte("faitiereAffiliation", "Faîtière d'affiliation :")}
+            {(v.typeBase === "coopec" || v.typeBase === "faitiere") && texte("faitiereAffiliation", "Faîtière d'affiliation :")}   {/* une COOCEC affiliée à une Fédération est assujettie (Instr. BCC 0011, art. 1er ; registre T273) */}
             {(v.typeBase === "coopec" || v.typeBase === "faitiere") && texte("membresAuxiliaires", "Membres auxiliaires (article des statuts) :")}
             {/* Part sociale : valeur nominale des statuts et sa date d'effet (loi 002/2002, art. 20 ; plan d'allègement, point 2.18 ; registre T134) */}
             {(v.typeBase === "coopec" || v.typeBase === "faitiere") && <>
@@ -141,7 +144,7 @@ function Agences() {
         {/* Registre T233 : le siège choisit le compte de liaison des fonds entre agences (PCCI, compte 45 : 450 avec le siège, 451 entre agences) */}
         <label className="case"><input type="checkbox" checked={f.siege} onChange={(e) => setF({ ...f, siege: e.target.checked })} /><span>Siège</span></label>
       </div>
-      {/* A3 et B19 (confrontation du 21/11/2026) : autorisation préalable de la BCC pour ouvrir une agence (Instr. BCC 41, art. 35) */}
+      {/* A3 et B19 (confrontation du 21/11/2026) ; registre T273 : autorisation préalable de la BCC pour ouvrir, transférer ou fermer une agence (Instr. BCC 41, art. 35) */}
       <div className="ligne-champ">
         <Champ libelle="Autorisation de la BCC, référence : *">{(p) => <input {...p} className="saisie code" value={f.autorisationReference} onChange={(e) => setF({ ...f, autorisationReference: e.target.value })} />}</Champ>
         <ChampDate libelle="Date de l'autorisation : *" valeur={f.autorisationLe} onChange={(v) => setF({ ...f, autorisationLe: v })} />
@@ -154,7 +157,7 @@ function Agences() {
       <div className="actions-onglets">
         <button className="bouton" type="submit">Enregistrer</button>
         <button className="bouton secondaire" type="button" onClick={effacer}>Effacer</button>
-        <button className="bouton secondaire" type="button" disabled={choisi === null} onClick={() => confirmer("Voulez-vous vraiment supprimer ?", () => api.societe.supprimerAgence(choisi!))}>Supprimer</button>
+        <button className="bouton secondaire" type="button" disabled={choisi === null} onClick={() => confirmer("Voulez-vous vraiment supprimer ?", () => api.societe.supprimerAgence(choisi!, { autorisationReference: f.autorisationReference, autorisationLe: f.autorisationLe }))}>Supprimer</button>
       </div>
       <Paginee lignes={donnees.agences}>{(visibles) => (<table className="grille">
         <thead><tr><th scope="col">Code</th><th scope="col">Nom</th><th scope="col">Adresse</th><th scope="col">Siège</th></tr></thead>

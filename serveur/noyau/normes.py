@@ -6,7 +6,7 @@ en CDF, avec les comptes que nomme l'Instruction BCC 002 relative aux normes pru
 - risques d'une COOPEC, au plus le double des dépôts (art. 22 à 24 ; loi 002/2002, art. 59, 5°) ; apparentés (art. 25 et 26 ; loi 002/2002, art. 59, 4°) ;
   un seul client (art. 28 et 29 ; loi 002/2002, art. 59, 6°) ; participations (art. 30) ;
 - ressources stables (art. 31 à 33 ; loi 002/2002, art. 59, 2°) ; immobilisations (art. 34 à 36) ; produits connexes (art. 39) ; positions de change (art. 40 à 43).
-La loi 002/2002, art. 59, 3° (liquidité de 80 %) renvoie le calcul à une instruction de la BCC qui n'en définit pas les éléments : il n'est pas calculé.
+La loi 002/2002, art. 59, 3° (liquidité de 80 %) : l'Instr. BCC 0011, art. 14, liste les actifs liquides, mais aucun texte lu ne définit le passif exigible : il n'est pas calculé.
 Mêmes règles que web/src/donnees/api.ts (normes)."""
 from collections import defaultdict
 from datetime import date

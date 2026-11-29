@@ -51,6 +51,8 @@ const DECISION = { membres: ["Mbala", "Ilunga", "Kabeya"].map((nom) => ({ nom, a
 async function infosCredit(objet: number) {
   return { objetId: objet, compteEpargneId: (await api.tiers.comptes(1)).filter((c) => c.devise === "CDF").sort((a, b) => a.numero.localeCompare(b.numero))[0]!.id };
 }
+/** Autorisation préalable de la BCC d'un changement de catégorie, des statuts ou de l'affiliation (Instr. BCC 41, art. 4, 5 et 31 ; registre T273) */
+const autorisationBcc = (n: number) => ({ autorisationModifReference: `BCC/DSIF/2026/${n}`, autorisationModifLe: "2026-11-05" });
 /** Un arrêté des fonds propres posé pour éprouver les plafonds ; à l'écran, le montant se calcule sur la balance (registre T272) */
 function arreterFondsPropres(dateArrete: string, montant: number) {
   _etat().fondsPropres = [..._etat().fondsPropres.filter((f) => f.dateArrete !== dateArrete), { dateArrete, montant, saisiPar: 2 }];
@@ -222,7 +224,8 @@ describe("journée de guichet", () => {
     await expect(p.creerFrais({ typeOperation: "ADHESION", libelle: "Autre part", fondement: "part_sociale" })).rejects.toThrow("Info société");
     const s = (await api.societe.lire()).institution;
     await expect(api.societe.enregistrer({ ...s, valeurPart: 500000, partEffet: "" })).rejects.toThrow("date d'effet");
-    await api.societe.enregistrer({ ...s, valeurPart: 500000, partEffet: "2026-11-01" });
+    await expect(api.societe.enregistrer({ ...s, valeurPart: 500000, partEffet: "2026-11-01" })).rejects.toThrow("Modification des statuts");   // Instr. BCC 41, art. 31 (T273)
+    await api.societe.enregistrer({ ...s, valeurPart: 500000, partEffet: "2026-11-01", ...autorisationBcc(90) });
     expect([(await api.referentiel.contexte()).valeurPart, (await api.societe.lire()).institution.partEffet]).toEqual([500000, "2026-11-01"]);
   });
 
@@ -1877,7 +1880,7 @@ describe("journée de guichet", () => {
   it("profil IMF (S32) : pas de parts sociales (loi 11/020, art. 14 et 15) ; entreprise de micro-crédit sans épargne (art. 12)", async () => {
     await connecter("jpmukendi");
     const i = await api.societe.lire();
-    await api.societe.enregistrer({ ...i.institution, typeBase: "societe_microfinance" });
+    await api.societe.enregistrer({ ...i.institution, typeBase: "societe_microfinance", ...autorisationBcc(91) });
     await connecter("bkasongo");
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Ilunga", postnom: "Kasa", prenom: "Rose", naissance: "1991-03-01", pieceType: "Carte d'électeur", pieceNumero: "1-0412-0888", pieceExpire: "2031-01-01", adresse: "Matete" });
     await journeeOuverte();
@@ -1887,7 +1890,7 @@ describe("journée de guichet", () => {
     expect(await api.tiers.parts(t.id)).toBe(0);
     await expect(api.guichet.parts({ cle: cle(), tiersId: t.id, sens: "achat", nombre: 1, coupures: {} })).rejects.toThrow("Pas de parts sociales");
     await connecter("jpmukendi");
-    await api.societe.enregistrer({ ...(await api.societe.lire()).institution, typeBase: "entreprise_microcredit" });
+    await api.societe.enregistrer({ ...(await api.societe.lire()).institution, typeBase: "entreprise_microcredit", ...autorisationBcc(92) });
     const P = { numero: 7, code: "EPX", famille: "EPARGNE", libelle: "Epargne X", devise: "CDF", soldeMinimum: 0, nbMaxComptes: 1, operer: true, depotCheque: false, caution: false,
       nantissement: false, calculerInteret: false, soldeNegatif: false, repartitionGroupe: false, actif: true };
     await expect(api.produitsEpargne.enregistrer(P)).rejects.toThrow("micro-crédit ne collecte pas");
@@ -2213,7 +2216,8 @@ describe("journée de guichet", () => {
     const n = (await api.societe.enregistrerAgence({ ...lemba, fuseau: "Africa/Lubumbashi" })).agences.find((a) => a.code === "0413")!;
     expect(n.fuseau).toBe("Africa/Lubumbashi");
     await expect(api.societe.supprimerAgence(1)).rejects.toThrow("clients");
-    expect((await api.societe.supprimerAgence(n.id)).agences.some((a) => a.code === "0413")).toBe(false);
+    await expect(api.societe.supprimerAgence(n.id)).rejects.toThrow("Fermeture de l'agence");   // Instr. BCC 41, art. 35 (T273)
+    expect((await api.societe.supprimerAgence(n.id, { autorisationReference: "BCC/D.150/0413", autorisationLe: "2026-11-05" })).agences.some((a) => a.code === "0413")).toBe(false);
   });
 
   it("opérations diverses (S31, p. 42) : obligatoires, compte du plan ouvert et saisissable hors caisse, INACTIF au lieu de supprimer", async () => {
@@ -3740,7 +3744,7 @@ describe("journée de guichet", () => {
     await connecter("plumbala");
     expect((await api.etatsFinanciers.contexte()).reseau).toBe(false);
     await connecter("jpmukendi");
-    await api.societe.enregistrer({ ...(await api.societe.lire()).institution, faitiereAffiliation: "COOCEC Kinshasa" });
+    await api.societe.enregistrer({ ...(await api.societe.lire()).institution, faitiereAffiliation: "COOCEC Kinshasa", ...autorisationBcc(93) });
     await connecter("plumbala");
     expect((await api.etatsFinanciers.contexte()).reseau).toBe(true);
     expect(await co.etat(jour)).toEqual({ faitiere: false, sigle: "CTJ", affiliation: "COOCEC Kinshasa" });

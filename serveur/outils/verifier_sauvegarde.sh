@@ -1,5 +1,5 @@
 #!/bin/bash
-# Écart E23 (Instr. BCC 36, art. 34) : essai de restauration d'une sauvegarde dans une base vide.
+# Écart E23 (Instr. BCC 36, art. 34, 49 et 64) : essai de restauration d'une sauvegarde dans une base vide.
 # Usage : PG_HOTE=... PG_PORT=... PG_UTILISATEUR=... PG_BASE=... [PGPASSWORD=...] serveur/outils/verifier_sauvegarde.sh <dossier des sauvegardes> [fichier à essayer]
 # Sans fichier : le script sauvegarde la base, puis essaie cette sauvegarde. Avec un fichier (celui de la tâche du soir, chiffré ou non) :
 # il le déchiffre avec la clé privée de l'institution, présente dans le trousseau GnuPG de la personne qui fait l'essai, jamais sur le serveur.
@@ -13,9 +13,10 @@ mkdir -p "$DOSSIER"
 TEMP="verif_restauration_$$"
 C=(-h "$HOTE" -p "$PORT" -U "$UTIL")
 CLAIR=""
+DEBUT=$SECONDS   # Instr. BCC 36, art. 64 : la durée de l'essai mesure le délai de reprise (registre T273)
 noter() {   # résultat
-  psql "${C[@]}" -qAt -d "$BASE" -v ON_ERROR_STOP=1 -v f="$(basename "${DONNE:-$FICHIER}")" -v r="$1" -v p="$PAR" <<'SQL' >/dev/null || echo "Registre des sauvegardes injoignable."
-insert into sauvegarde (nature, fichier, resultat, par) values ('restauration', :'f', :'r', :'p');
+  psql "${C[@]}" -qAt -d "$BASE" -v ON_ERROR_STOP=1 -v f="$(basename "${DONNE:-$FICHIER}")" -v r="$1" -v p="$PAR" -v d="$((SECONDS - DEBUT))" <<'SQL' >/dev/null || echo "Registre des sauvegardes injoignable."
+insert into sauvegarde (nature, fichier, resultat, par, duree_secondes) values ('restauration', :'f', :'r', :'p', :'d');
 SQL
 }
 rater() { echo "ÉCHEC : $1"; noter "ÉCHEC : $1"; exit 1; }
@@ -47,4 +48,4 @@ DESEQ=$(psql "${C[@]}" -qAt -d "$TEMP" -c "select count(*) from (select ecriture
          having sum(case sens when 'D' then montant_cdf else -montant_cdf end) <> 0) x")
 [ "$DESEQ" = "0" ] && echo "Écritures : toutes équilibrées dans la copie restaurée" || rater "$DESEQ écriture(s) déséquilibrée(s)"
 noter "$NB tables restaurées, écritures équilibrées"
-echo "Restauration vérifiée le $(date -u +%Y-%m-%dT%H:%MZ)."
+echo "Restauration vérifiée le $(date -u +%Y-%m-%dT%H:%MZ), en $((SECONDS - DEBUT)) secondes."

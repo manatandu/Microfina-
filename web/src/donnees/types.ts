@@ -10,6 +10,7 @@ export interface Utilisateur { id: number; login: string; nom: string; roles: Ro
 export interface Institution {
   nom: string; sigle?: string; profil: string;
   partEffet?: string;   // date d'effet de la valeur de la part (statuts ; registre T134)
+  autorisationModifReference?: string; autorisationModifLe?: string;   // registre T273 : Instr. BCC 41, art. 4, 5 et 31
   inactiviteMinutes?: number;   // verrouillage de la session après inactivité, 5 à 60 minutes, 15 par défaut (registre T211)
   motDePasseJours?: number; motDePasseHistorique?: number;   // expiration (0 : jamais, 30 à 365 jours) et derniers mots de passe refusés (0 à 12), registre T218
   // S32 Info générale
@@ -24,7 +25,7 @@ export interface CriteresAtypiques { montantUsd: number | null; montantEleveUsd:
   fractionnementUsd?: number | null }   // P7 : fractionnement (Instr. BCC 15, art. 36)   // écart E05 : décision du Conseil qui délègue l'admission des membres
 /** Une seule adresse, la même partout (décision du porteur du 21/11/2026, registre T41) : « rue » est l'avenue, « numeroRue » le N° */
 export interface Adresse { pays?: string; province?: string; ville?: string; commune?: string; quartier?: string; rue?: string; numeroRue?: string }
-export interface Agence extends Adresse { id: number; code: string; nom: string; autorisationReference?: string; autorisationLe?: string; fuseau?: string; siege?: boolean }   // A3 : Instr. BCC 41, art. 35 ; fuseau : point 11.4
+export interface Agence extends Adresse { id: number; code: string; nom: string; autorisationReference?: string; autorisationLe?: string; fermetureReference?: string; fermetureLe?: string; fuseau?: string; siege?: boolean }   // A3 : Instr. BCC 41, art. 35 ; fuseau : point 11.4
 /** Guichet ; champs de « Gestion des guichets » (S08, manuel p. 18) */
 export interface Guichet {
   id: number; code: string; nom: string;
@@ -602,7 +603,7 @@ export interface DemandeCredit {
   nbHommes: number; nbFemmes: number; montantHommes: number; montantFemmes: number; nbGroupes: number; montant: number; duree: number;
   parts: { membre: string; montant: number }[]; statut: "saisie" | "controlee" | "approuvee" | "rejetee" | "mise_en_place"; creeLe: string; saisiPar: number;
   controlePar: number | null; approuvePar: number | null; approuveLe?: string; montantApprouve: number | null; consultationCrLe: string; consultationCrRef: string;
-  accordConseilRef: string; accordBccRef: string;
+  accordConseilRef: string; accordBccRef: string; accordFaitiereRef?: string;   // Instr. BCC 0011, art. 8 (T273)
   // Plan d'allègement, point 6.1 : ce que la mise en place demandait se saisit à la demande ; vérification et décision portent avis et motif
   differe?: number; objetId?: number | null; usagePrecis?: string; compteEpargneId?: number | null; compteSolidariteId?: number | null; assureurId?: number | null;
   ligneBudgetId?: number | null; controleLe?: string; verificationMotif?: string; decisionMembres?: { nom: string; avis: "accepte" | "refuse" }[]; decisionPv?: string;

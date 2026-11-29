@@ -1194,7 +1194,11 @@ const OUT = process.argv[2];
   if (await envoyes.getByRole('button', { name: /^Reprendre / }).count()) throw new Error('T233 : un envoi repris se reprend encore');
   await etape('14f4-envoi-repris');
   await login('J.-P. Mukendi'); await aller('/parametrage/s32'); await p.getByRole('tab', { name: 'Agence' }).click();
-  await pag.getByRole('cell', { name: '0413' }).click(); await pag.getByRole('button', { name: 'Supprimer' }).click(); await oui();
+  // Instr. BCC 41, art. 35 : la fermeture d'une agence demande une autorisation de la BCC, autre que celle de l'ouverture (registre T273)
+  await pag.getByRole('cell', { name: '0413' }).click(); await pag.getByRole('button', { name: 'Supprimer' }).click(); await p.getByRole('button', { name: 'Oui', exact: true }).click();
+  await p.getByRole('dialog', { name: 'Erreur' }).getByText(/Fermeture de l'agence/).waitFor(); await p.getByRole('button', { name: 'Ok' }).click();
+  await pag.getByLabel('Autorisation de la BCC, référence : *').fill('BCC/D.150/0413'); await pag.getByLabel("Date de l'autorisation : *").fill('05112026');
+  await pag.getByRole('button', { name: 'Supprimer' }).click(); await oui();
   await pag.getByRole('cell', { name: '0413' }).waitFor({ state: 'detached' });
   await login('Esther Ngalula');
   // Journal des opérations de caisse (S83, p. 95 ; registre S83-1 à S83-5) : le versement en banque sort de la caisse, au crédit
@@ -1611,6 +1615,7 @@ const OUT = process.argv[2];
   // 2. L'affiliée : sa faîtière déclarée dans Info société ouvre l'onglet « Réseau », d'où elle exporte sa balance
   if (await (async () => { await aller('/comptabilite/s122'); await p.getByRole('tab', { name: 'Bilan', exact: true }).waitFor(); return p.getByRole('tab', { name: 'Réseau' }).count(); })()) throw new Error('T235 : onglet « Réseau » sans réseau');
   await login('J.-P. Mukendi'); await aller('/parametrage/s32'); await p.getByLabel("Faîtière d'affiliation :").fill('COOCEC Kinshasa');
+  { const ia = p.getByRole('tabpanel', { name: 'Information Société' }); await ia.getByLabel('Autorisation BCC de la modification :').fill('BCC/DSIF/2026/101'); await ia.getByLabel("Date de l'autorisation :", { exact: true }).fill('05112026'); }   // Instr. BCC 41, art. 5 : affiliation sur autorisation (registre T273)
   await p.getByRole('tabpanel', { name: 'Information Société' }).getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   await login('Patrick Lumbala'); await aller('/comptabilite/s122'); await p.getByRole('tab', { name: 'Réseau' }).click(); await p.getByRole('heading', { name: 'Réseau' }).waitFor();
   await p.getByLabel("Date d'arrêté :").fill('05112026'); await p.getByLabel("Date d'arrêté :").press('Tab'); await etape('33b-reseau-affiliee');
@@ -1620,6 +1625,7 @@ const OUT = process.argv[2];
     throw new Error('T235 : fichier de balance inattendu : ' + tele.suggestedFilename());
   // 3. La faîtière : elle importe la balance d'une affiliée ; les comptes réciproques s'accordent, le bilan et le compte de résultat consolidés s'établissent
   await login('J.-P. Mukendi'); await aller('/parametrage/s32'); await p.getByLabel('Type base : *').selectOption('faitiere');
+  { const ia = p.getByRole('tabpanel', { name: 'Information Société' }); await ia.getByLabel('Autorisation BCC de la modification :').fill('BCC/DSIF/2026/102'); await ia.getByLabel("Date de l'autorisation :", { exact: true }).fill('05112026'); }   // Instr. BCC 41, art. 4 : changement de catégorie sur agrément (registre T273)
   await p.getByRole('tabpanel', { name: 'Information Société' }).getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   await login('Patrick Lumbala'); await aller('/comptabilite/s122'); await p.getByRole('tab', { name: 'Réseau' }).click(); await p.getByRole('heading', { name: 'Réseau' }).waitFor();
   await p.getByLabel("Date d'arrêté :").fill('05112026'); await p.getByLabel("Date d'arrêté :").press('Tab');
@@ -1670,6 +1676,7 @@ const OUT = process.argv[2];
   await p.getByRole('button', { name: 'Retirer la balance de KIN' }).click(); await oui(); await p.getByText(/^BILAN CONSOLIDÉ au/).waitFor();
   // l'institution redevient la COOPEC du parcours
   await login('J.-P. Mukendi'); await aller('/parametrage/s32'); await p.getByLabel('Type base : *').selectOption('coopec');
+  { const ia = p.getByRole('tabpanel', { name: 'Information Société' }); await ia.getByLabel('Autorisation BCC de la modification :').fill('BCC/DSIF/2026/103'); await ia.getByLabel("Date de l'autorisation :", { exact: true }).fill('05112026'); }
   await p.getByRole('tabpanel', { name: 'Information Société' }).getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   // Langue des libellés (manuel p. 14, article XX ; registre T118) : en anglais, les menus, l'écran, les données et l'aide ; puis retour au français
   await login('Patrick Lumbala'); await aller('/comptabilite/s115'); await p.getByRole('heading', { name: 'Journal comptables' }).waitFor();

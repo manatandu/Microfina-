@@ -53,6 +53,7 @@ def contexte(u) -> dict:
             # lieu de l'activité jusqu'à la commune, au secteur ou à la chefferie (registre T41)
             "communes": lignes("select id, parent_id as \"villeId\", nom, nature from localite where niveau = 'commune' and actif order by nom"),
             "fondsPropres": fonds_propres(u), "coopec": est_coopec(u),
+            "faitiere": (valeur("select faitiere_affiliation from institution where id = %s", (i,)) or "") if est_coopec(u) else "",   # Instr. BCC 0011, art. 8 (T273)
             # Plan d'allègement, point 6.1 : ce que la mise en place demandait se saisit à la demande
             "objets": lignes("select id, libelle from credit_objet where institution_id = %s and actif order by libelle", (i,)),
             "assureurs": lignes("select id, nom, type_assurance_id as \"typeAssuranceId\" from credit_assureur where institution_id = %s order by nom", (i,)),
@@ -114,7 +115,7 @@ def vue(x: dict) -> dict:
             "province": valeur("select nom from localite where id = %s", (x["province_id"],)) or "", "ville": valeur("select nom from localite where id = %s", (x["ville_id"],)) or "", "commune": valeur("select nom from localite where id = %s", (x["commune_id"],)) or "" if x.get("commune_id") else "",
             "parts": json_lu(x["parts"]) or [], "statut": x["statut"], "date": x["cree_le"].date().isoformat(), "saisiPar": nom(x["saisi_par"]),
             "controlePar": nom(x["controle_par"]), "approuvePar": nom(x["approuve_par"]), "consultationCrLe": x["consultation_cr_le"].isoformat() if x["consultation_cr_le"] else "",
-            "consultationCrRef": x["consultation_cr_ref"] or "", "accordConseilRef": x["accord_conseil_ref"] or "", "accordBccRef": x["accord_bcc_ref"] or "",
+            "consultationCrRef": x["consultation_cr_ref"] or "", "accordConseilRef": x["accord_conseil_ref"] or "", "accordBccRef": x["accord_bcc_ref"] or "", "accordFaitiereRef": x["accord_faitiere_ref"] or "",
             "differe": x["differe_mois"], "objetId": x["objet_id"], "objet": valeur("select libelle from credit_objet where id = %s", (x["objet_id"],)) or "",
             "usagePrecis": x["usage_precis"] or "", "compteEpargneId": x["compte_epargne_id"], "compteSolidariteId": x["compte_solidarite_id"],
             "assureurId": x["assureur_id"], "ligneBudgetId": x["ligne_budget_id"], "refusNiveau": x["refus_niveau"] or "",
@@ -155,6 +156,9 @@ def demander(u, d) -> dict:
         raise ErreurMetier("Le client n'est pas actif (adhésion visée et payée).")
     if not {"physique": p["client_physique"], "groupe": p["client_groupe"], "morale": p["client_entreprise"]}.get(t["type"]):
         raise ErreurMetier("Ce produit n'est pas ouvert à ce type de client (Produits > Crédits, Type de client).")
+    from .services import profil_institution
+    if profil_institution(u) == "faitiere" and t["type"] != "morale":       # registre T273
+        raise ErreurMetier("Une faîtière ne consent du crédit qu'à ses assujettis, des coopératives (Instr. BCC 0011, art. 18).")
     # Plan d'allègement, point 6.3 : un « Montant demandé » ; une personne physique compte pour une, de son sexe (fiche client) ; pour un groupe ou une
     # personne morale, les effectifs et les montants des hommes et des femmes se saisissent et font le montant demandé ; plus de ressaisie en page 2
     md = d.get("montant")
@@ -334,7 +338,7 @@ def groupe_signature(u, tid: int) -> list[int]:
     return sorted(groupe)
 
 
-def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None):
+def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, faitiere_ref: str | None = None):
     """Plafonds par client et des apparentés, crédits et engagements par signature confondus (CR-14 ; Instr. BCC 002, art. 23, 25 à 29 ;
     loi 002/2002, art. 59 et 60). Commun à l'approbation (S88) et à l'engagement par signature (S100)."""
     fp = fonds_propres(u)
@@ -356,6 +360,11 @@ def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None):
         noter(u, f"Plafond par emprunteur dépassé, client {numero} : " + " ; ".join(depasse) + (f". Référence BCC : {bcc}" if bcc else ""), risque, "CDF")
     if depasse and not bcc:
         raise ErreurMetier("Plafond par emprunteur dépassé : " + " ; ".join(depasse) + ". Il faut l'accord préalable ou la dérogation de la BCC, référence à noter.")
+    # Registre T273 : la faîtière autorise les crédits au-delà du plafond et aux personnes apparentées de ses assujettis (Instr. BCC 0011, art. 8)
+    faitiere = valeur("select faitiere_affiliation from institution where id = %s", (u["institution_id"],)) if coopec else None
+    if faitiere_ref is not None and faitiere and (depasse or apparente) and not faitiere_ref:
+        raise ErreurMetier(f"{'Personne apparentée' if apparente else 'Plafond par emprunteur dépassé'} : référence de l'autorisation de la faîtière ({faitiere}) "
+                           "(Instr. BCC 0011, art. 8).")
     if apparente:
         ids = [r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null", (u["institution_id"],))]
         tot = encours(u, ids) + m_cdf
@@ -425,13 +434,13 @@ def approuver(u, did: int, d) -> dict:
     if not une("""select 1 from consentement where tiers_id = %s and date_debut <= %s and (date_fin is null or date_fin >= %s)""", (x["tiers_id"], j, j)):
         raise ErreurMetier("Pas de consentement écrit à la Centrale des risques en cours de validité (demande de crédit ; Instr. BCC 05, art. 13).")
     t = une("select type, apparente from tiers where id = %s", (x["tiers_id"],))
-    conseil, bcc = texte(d, "accordConseilRef"), texte(d, "accordBccRef")
+    conseil, bcc, fref = texte(d, "accordConseilRef"), texte(d, "accordBccRef"), texte(d, "accordFaitiereRef")
     if t["apparente"] and not conseil:
         raise ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51 ; registre CR-3).")
-    controler_plafonds(u, x["tiers_id"], round(m * cours(x["devise"], j)), t["apparente"], bcc)
+    controler_plafonds(u, x["tiers_id"], round(m * cours(x["devise"], j)), t["apparente"], bcc, fref)
     executer("""update demande_credit set statut = 'approuvee', montant_approuve = %s, approuve_par = %s, approuve_le = %s, accord_conseil_ref = %s,
-                accord_bcc_ref = %s, decision_membres = %s, decision_pv = %s where id = %s""",
-             (m, u["id"], jour(u), conseil or None, bcc or None, Jsonb(membres), pv, x["id"]))
+                accord_bcc_ref = %s, accord_faitiere_ref = %s, decision_membres = %s, decision_pv = %s where id = %s""",
+             (m, u["id"], jour(u), conseil or None, bcc or None, fref or None, Jsonb(membres), pv, x["id"]))
     return vue(une("select * from demande_credit where id = %s", (creer_credit(u, x["id"]),)))
 
 

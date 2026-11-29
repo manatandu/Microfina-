@@ -17,5 +17,5 @@ def registre(u: dict) -> dict:
     d = derniere()
     return {"derniereHeures": None if d is None else round(d["heures"], 1),
             "lignes": [{"id": r["id"], "le": r["le"].isoformat(timespec="seconds"), "nature": r["nature"], "natureLibelle": NATURES[r["nature"]], "fichier": r["fichier"],
-                        "taille": r["taille"], "empreinte": r["empreinte"], "chiffree": r["chiffree"], "horsSite": r["hors_site"], "resultat": r["resultat"], "par": r["par"]}
+                        "taille": r["taille"], "empreinte": r["empreinte"], "chiffree": r["chiffree"], "horsSite": r["hors_site"], "resultat": r["resultat"], "par": r["par"], "duree": r["duree_secondes"]}
                        for r in lignes("select * from sauvegarde order by id desc limit 200")]}

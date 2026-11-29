@@ -38,6 +38,8 @@ def lire(u) -> dict:
     from .services import valeur_part_ou_rien                       # part sociale : valeur des statuts et date d'effet (plan 2.18 ; registre T134)
     r["valeurPart"] = valeur_part_ou_rien(i)
     r["partEffet"] = valeur("select coalesce(part_effet::text, '') from institution where id = %s", (i,))
+    r["autorisationModifReference"], r["autorisationModifLe"] = (lambda x: (x["autorisation_modif_reference"] or "", x["autorisation_modif_le"].isoformat() if x["autorisation_modif_le"] else ""))(
+        une("select autorisation_modif_reference, autorisation_modif_le from institution where id = %s", (i,)))
     from .adresse import arbre
     return {"institution": r, "types": [{"code": k, "libelle": v} for k, v in PROFILS.items()], "localites": localites(), "arbreLieux": arbre(),
             "agences": lignes(f"""select id, code, nom, coalesce(autorisation_bcc_reference, '') as "autorisationReference",
@@ -83,13 +85,33 @@ def enregistrer(u, d) -> dict:
             raise ErreurMetier("Logo : image trop lourde (200 Ko au plus).")
     vp, pe = d.get("valeurPart"), t("partEffet")
     from .services import valeur_part_ou_rien
-    if vp not in (None, "") and (vp != valeur_part_ou_rien(i) or pe != valeur("select coalesce(part_effet::text, '') from institution where id = %s", (i,))):
+    part_change = vp not in (None, "") and (vp != valeur_part_ou_rien(i) or pe != valeur("select coalesce(part_effet::text, '') from institution where id = %s", (i,)))
+    if part_change:
         if v["typeBase"] not in ("coopec", "faitiere"):
             raise ErreurMetier("Parts sociales : propres aux coopératives (loi 002/2002, art. 20).")
         if not isinstance(vp, int) or isinstance(vp, bool) or vp <= 0:
             raise ErreurMetier("Valeur nominale de la part : un montant supérieur à zéro.")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", pe):
             raise ErreurMetier("À remplir : date d'effet de la valeur de la part (statuts).")
+    # Registre T273 : autorisation préalable de la BCC pour changer de catégorie (Instr. BCC 41, art. 4), modifier les statuts : dénomination, siège,
+    # valeur de la part (art. 5 et 31), ou s'affilier à une faîtière (art. 5). Rien n'est demandé quand la valeur se remplit pour la première fois.
+    av = une("select * from institution where id = %s", (i,))
+    change = lambda col, nouveau: bool(av[col]) and (av[col] or "") != nouveau
+    motifs = []
+    if change("profil", v["typeBase"]):
+        motifs.append("changement de catégorie")
+    if change("nom", v["denomination"]) or any(change(c, v[k]) for k, c in ADRESSE.items()) \
+            or (vp not in (None, "") and valeur_part_ou_rien(i) not in (None, vp)):
+        motifs.append("modification des statuts")
+    if v["faitiereAffiliation"] and (av["faitiere_affiliation"] or "") != v["faitiereAffiliation"]:
+        motifs.append("affiliation à une faîtière")
+    aref, ale = t("autorisationModifReference"), t("autorisationModifLe")
+    if motifs:
+        if not aref or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ale) or (aref == (av["autorisation_modif_reference"] or "")
+                                                                    and ale == (av["autorisation_modif_le"].isoformat() if av["autorisation_modif_le"] else "")):
+            raise ErreurMetier(f"{', '.join(motifs).capitalize()} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).")
+        executer("update institution set autorisation_modif_reference = %s, autorisation_modif_le = %s where id = %s", (aref, ale, i))
+    if part_change:
         from .frais import fixer_valeur_part
         fixer_valeur_part(u, vp)
         executer("update institution set part_effet = %s where id = %s", (pe, i))
@@ -135,6 +157,11 @@ def enregistrer_agence(u, d, aid: int | None = None) -> dict:
     le = d.get("autorisationLe").strip() if isinstance(d.get("autorisationLe"), str) else ""
     if aid is None and (not ref or not re.match(r"^\d{4}-\d{2}-\d{2}$", le)):
         raise ErreurMetier("Autorisation préalable de la BCC : référence et date (Instr. BCC 41, art. 35).")
+    # Art. 35 : le transfert d'une agence (son adresse change) demande aussi l'autorisation préalable de la BCC, une nouvelle (registre T273)
+    if actuel and any((actuel[c] or "") != adr.get(k, "") for k, c in ADRESSE.items()):
+        if not ref or not re.match(r"^\d{4}-\d{2}-\d{2}$", le) or (ref == (actuel["autorisation_bcc_reference"] or "")
+                                                                   and le == (actuel["autorisation_bcc_le"].isoformat() if actuel["autorisation_bcc_le"] else "")):
+            raise ErreurMetier("Transfert de l'agence : nouvelle autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 35).")
     controler_province_coopec(u, adr.get("province", ""), "Agence")
     # Fuseau horaire de l'agence : le jour et l'heure s'y calculent (plan d'allègement, point 11.4 ; registre T153)
     fuseau = d.get("fuseau") if isinstance(d.get("fuseau"), str) else ""
@@ -156,10 +183,12 @@ def enregistrer_agence(u, d, aid: int | None = None) -> dict:
     return lire(u)
 
 
-def supprimer_agence(u, aid: int) -> dict:
-    """Supprimer (p. 12) : logique (T02) ; une agence qui a des clients, des guichets, des utilisateurs ou des zones ne se supprime pas"""
+def supprimer_agence(u, aid: int, d=None) -> dict:
+    """Supprimer (p. 12) : logique (T02) ; une agence qui a des clients, des guichets, des utilisateurs ou des zones ne se supprime pas.
+    La fermeture demande l'autorisation préalable de la BCC, une autre que celle de l'ouverture (Instr. BCC 41, art. 35 ; registre T273)"""
     exiger(u, "chef_agence")
-    if not une("select 1 from agence where id = %s and institution_id = %s and not supprime for update", (aid, u["institution_id"])):
+    a = une("select * from agence where id = %s and institution_id = %s and not supprime for update", (aid, u["institution_id"]))
+    if not a:
         raise ErreurMetier("Agence introuvable.")
     for table, quoi in (("tiers", "des clients"), ("guichet", "des guichets"), ("utilisateur", "des utilisateurs")):
         if valeur(f"select 1 from {table} where agence_id = %s limit 1", (aid,)):
@@ -169,5 +198,11 @@ def supprimer_agence(u, aid: int) -> dict:
         raise ErreurMetier("Cette agence a des fonds en route (Caisse > Virements internes de trésorerie) : les recevoir ou les reprendre d'abord.")
     if valeur("select 1 from zone where agence_id = %s and actif limit 1", (aid,)):
         raise ErreurMetier("Cette agence a des zones (page Zone) : les retirer d'abord.")
-    executer("update agence set supprime = true where id = %s", (aid,))
+    d = d if isinstance(d, dict) else {}
+    ref = d.get("autorisationReference").strip() if isinstance(d.get("autorisationReference"), str) else ""
+    le = d.get("autorisationLe").strip() if isinstance(d.get("autorisationLe"), str) else ""
+    if not ref or not re.match(r"^\d{4}-\d{2}-\d{2}$", le) or (ref == (a["autorisation_bcc_reference"] or "")
+                                                               and le == (a["autorisation_bcc_le"].isoformat() if a["autorisation_bcc_le"] else "")):
+        raise ErreurMetier("Fermeture de l'agence : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 35).")
+    executer("update agence set supprime = true, fermeture_bcc_reference = %s, fermeture_bcc_le = %s where id = %s", (ref, le, aid))
     return lire(u)

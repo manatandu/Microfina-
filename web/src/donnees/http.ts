@@ -804,7 +804,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       lire: () => get("/societe"),
       enregistrer: (d: object) => post("/societe", d),
       enregistrerAgence: (d: object, id?: number) => post(id === undefined ? "/societe/agences" : `/societe/agences/${id}`, d),
-      supprimerAgence: (id: number) => post(`/societe/agences/${id}/suppression`),
+      supprimerAgence: (id: number, d: object = {}) => post(`/societe/agences/${id}/suppression`, d),
     },
     edDivers: {
       lire: () => get("/operations-diverses"),

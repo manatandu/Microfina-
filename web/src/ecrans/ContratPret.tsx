@@ -34,8 +34,10 @@ export function ContratPret({ id, titre, fermer }: { id: number; titre: "Contrat
             Taux d'intérêt : {c.tauxInteret.replace(".", ",")} % par mois, calculé selon la méthode dégressive sur le capital restant dû.
             {d.tauxRegle ? " Taux réglementé ou bonifié : pas de taux effectif global (Instr. BCC 38, art. 5)." : ` Taux effectif global : ${pct(c.tegR)} l'an, frais, assurance et épargne obligatoire compris (Instr. BCC 38, art. 2 à 6).`}</p>
           <p><strong>Article 3 : frais et retenues.</strong> Sont retenus sur le montant du prêt : {d.retenues.frais.map((f) => `${f.libelle} ${montant(f.montant, dv)}`).join(", ") || "aucun frais"}
-            {d.retenues.assurance ? `, assurance ${montant(d.retenues.assurance, dv)}` : ""}{d.retenues.epargneObligatoire ? `, épargne obligatoire ${montant(d.retenues.epargneObligatoire, dv)}, bloquée en garantie jusqu'au remboursement et restituée ensuite` : ""}
-            {d.retenues.fondsSolidarite ? `, fonds de solidarité ${montant(d.retenues.fondsSolidarite, dv)}` : ""}. Montant remis à l'emprunteur : {montant(d.retenues.net, dv)}.</p>
+            {d.retenues.assurance ? `, assurance ${montant(d.retenues.assurance, dv)}` : ""}
+            {d.retenues.fondsSolidarite ? `, fonds de solidarité ${montant(d.retenues.fondsSolidarite, dv)}` : ""}. Montant remis à l'emprunteur : {montant(d.retenues.net, dv)}.
+            {/* Instr. BCC 40, art. 10, al. 2 : l'épargne obligatoire n'est pas déduite du crédit ; l'emprunteur la dépose (registres T136, T273) */}
+            {d.retenues.epargneObligatoire ? ` L'emprunteur dépose une épargne obligatoire de ${montant(d.retenues.epargneObligatoire, dv)}, qui n'est pas déduite du prêt ; elle est bloquée en garantie jusqu'au remboursement et restituée ensuite.` : ""}</p>
           <p><strong>Article 4 : remboursement.</strong> L'emprunteur rembourse selon l'échéancier ci-dessous. Tout paiement partiel s'impute selon l'ordre de remboursement du produit,
             à défaut d'abord sur les intérêts (Code civil, livre III, art. 152). Une échéance impayée porte une pénalité de retard de {String(d.penaliteRetard).replace(".", ",")} % par mois, au prorata des jours.</p>
           <p><strong>Article 5 : remboursement anticipé.</strong> L'emprunteur peut rembourser par anticipation, en tout ou en partie. La pénalité est de {String(d.penaliteAnticipation).replace(".", ",")} % des intérêts

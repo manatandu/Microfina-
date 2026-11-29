@@ -2868,8 +2868,8 @@ def so_modifier_agence(request, aid: int, corps: dict = Body(...)):
 
 
 @api.post("/societe/agences/{aid}/suppression")
-def so_supprimer_agence(request, aid: int):
-    return so.supprimer_agence(u(request), aid)
+def so_supprimer_agence(request, aid: int, corps: dict = Body(None)):
+    return so.supprimer_agence(u(request), aid, corps)
 
 
 # ---------- Comptabilité > ED DIVERS : paramétrage autres opérations (S31) ----------

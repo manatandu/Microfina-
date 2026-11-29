@@ -218,7 +218,7 @@ export function FormulaireVerification({ id, fini }: { id: number; fini: (msg?: 
   );
 }
 
-const VIDE_DECISION = { montant: "", conseil: "", bcc: "", pv: "", avis: "", motif: "", membres: [{ nom: "", avis: "" }, { nom: "", avis: "" }, { nom: "", avis: "" }] };
+const VIDE_DECISION = { montant: "", conseil: "", bcc: "", faitiere: "", pv: "", avis: "", motif: "", membres: [{ nom: "", avis: "" }, { nom: "", avis: "" }, { nom: "", avis: "" }] };
 /** S88, Décision (plan d'allègement, points 6.1 et 6.4) : l'approbation (2.13 à 2.15) et le visa du comité réunis, ouverts depuis la ligne du portefeuille ;
  * montant approuvé ressaisi, commission de crédit d'une COOPEC (trois membres, unanimité), plafonds et apparentés ; le crédit naît à la décision. */
 export function FormulaireDecision({ id, fini }: { id: number; fini: (msg?: string) => void }) {
@@ -232,7 +232,7 @@ export function FormulaireDecision({ id, fini }: { id: number; fini: (msg?: stri
   function decider() {
     if (!d) return;
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer la décision ?", oui: async () => {
-      try { const r = await api.dossiers.approuver(d.id, { montantApprouve: somme(f.montant), accordConseilRef: f.conseil, accordBccRef: f.bcc, referencePv: f.pv,
+      try { const r = await api.dossiers.approuver(d.id, { montantApprouve: somme(f.montant), accordConseilRef: f.conseil, accordBccRef: f.bcc, accordFaitiereRef: f.faitiere, referencePv: f.pv,
           avis: f.avis, motif: f.motif, membres: ctx.coopec ? f.membres : undefined });
         fini(r.statut === "rejetee" ? "Demande refusée." : "Crédit accordé : il attend le visa du service financier."); }
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
@@ -253,6 +253,8 @@ export function FormulaireDecision({ id, fini }: { id: number; fini: (msg?: stri
       <Champ libelle="N° du procès-verbal">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.pv} onChange={(e) => setF({ ...f, pv: e.target.value })} />}</Champ>
       <Champ libelle="Accord du Conseil d'administration (personne apparentée)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.conseil} onChange={(e) => setF({ ...f, conseil: e.target.value })} />}</Champ>
       <Champ libelle="Accord ou dérogation de la BCC (au-delà du plafond)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.bcc} onChange={(e) => setF({ ...f, bcc: e.target.value })} />}</Champ>
+      {/* Registre T273 : la faîtière autorise les crédits au-delà du plafond et aux personnes apparentées (Instr. BCC 0011, art. 8) */}
+      {ctx.faitiere && <Champ libelle={`Autorisation de la faîtière, ${ctx.faitiere} (apparenté ou au-delà du plafond)`}>{(p) => <input {...p} className="saisie" autoComplete="off" value={f.faitiere} onChange={(e) => setF({ ...f, faitiere: e.target.value })} />}</Champ>}
       <div className="actions-onglets"><button className="bouton" type="submit">Enregistrer</button>
         <button className="bouton secondaire" type="button" onClick={() => fini()}>Fermer</button></div>
       <Dialogue boite={boite} fermer={() => setBoite(null)} />

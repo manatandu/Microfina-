@@ -619,6 +619,11 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
         if not mois:
             irr = [valeur("select numero from credit where id = %s", (l["credit_id"],)) for l in bl if l["classe"] == "irrecuperable"]
             ajouter("Crédits irrécupérables passés en perte", not irr, "À passer en perte au 31 décembre (Instr. BCC 003, art. 9 et 10) : " + ", ".join(irr))
+    # Registre T273 : les membres des organes n'ont pas le statut de personne politiquement exposée ; s'ils l'acquièrent, ils démissionnent (Instr. BCC 41, art. 18)
+    ppe = [r["numero"] for r in lignes("""select numero from tiers where institution_id = %s and apparente in ('administrateur', 'dirigeant') and personne_exposee
+                                           order by numero""", (i,))]
+    ajouter("Membres des organes sans statut de personne politiquement exposée", not ppe,
+            "Personne politiquement exposée (Instr. BCC 41, art. 18 : démission immédiate) : " + ", ".join(ppe))
     # B4 : compte courant débiteur sans mouvement créditeur depuis plus de 30 jours, inclus dans les crédits douteux (Instr. BCC 003, art. 7, al. 2). Le seuil
     # du mouvement « significatif » n'étant défini par aucun texte lu, le dernier versement est montré pour que l'institution en juge
     deb = []

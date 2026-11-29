@@ -49,14 +49,15 @@ function Document({ e }: { e: Etat }) {
             <td>{p.categorie === "DAT" ? "Taux fixé au contrat, selon la durée" : p.calculInteret && p.tauxInteret ? `${pct(p.tauxInteret)} l'an` : "Aucun intérêt"}</td></tr>)}
         </tbody>
       </table>
+      {/* Instr. BCC 40, art. 4 et 6 : tarifs exacts, avec leur unité, comme au paramétrage du produit (registre T273) */}
       <h3>2. Produits de crédit</h3>
       <table className="releve-detail">
-        <thead><tr><th scope="col">Produit</th><th scope="col">Devise</th><th scope="col">Taux int.</th><th scope="col">Périodicité</th><th scope="col">Type, mode de calcul</th>
+        <thead><tr><th scope="col">Produit</th><th scope="col">Devise</th><th scope="col">Taux d'intérêt</th><th scope="col">Périodicité</th><th scope="col">Type, mode de calcul</th>
           <th scope="col">Pénalité de retard</th><th scope="col">Remboursement anticipé</th><th scope="col">Frais et commissions</th></tr></thead>
         <tbody>
           {e.credit.length === 0 && <tr><td colSpan={8}>Aucun produit actif.</td></tr>}
-          {e.credit.map((p) => <tr key={p.numero}><td>{p.nom}</td><td>{p.devise}</td><td className="chiffres">{pct(p.tauxInteret)}</td><td>{p.periodicite}</td>
-            <td>{[p.typeInteret, p.modeCalcul].filter(Boolean).join(", ")}</td><td className="chiffres">{pct(p.penaliteRetard)}</td><td className="chiffres">{pct(p.penaliteAnticipation)}</td>
+          {e.credit.map((p) => <tr key={p.numero}><td>{p.nom}</td><td>{p.devise}</td><td className="chiffres">{`${pct(p.tauxInteret)} par mois`}</td><td>{p.periodicite}</td>
+            <td>{[p.typeInteret, p.modeCalcul].filter(Boolean).join(", ")}</td><td className="chiffres">{`${pct(p.penaliteRetard)} par mois`}</td><td className="chiffres">{`${pct(p.penaliteAnticipation)} des intérêts restant dus`}</td>
             <td>{[...p.frais.map((f) => `${f.type} : ${valeurCredit(f.nature, f.valeur, p.devise)}`),
               p.epargne.valeur ? `Épargne obligatoire : ${valeurCredit(p.epargne.nature, p.epargne.valeur, p.devise)}` : "",
               p.assurance.valeur ? `Assurance : ${valeurCredit(p.assurance.nature, p.assurance.valeur, p.devise)}` : ""].filter(Boolean).join(" ; ")}</td></tr>)}

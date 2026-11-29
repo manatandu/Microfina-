@@ -34,9 +34,9 @@ function Sauvegardes() {
   const { donnees, erreur } = useDonnees(() => api.journalSecurite.sauvegardes());
   if (erreur) return <p role="alert" className="erreur-champ">{erreur}</p>;
   if (!donnees) return <Chargement />;
-  const titres = ["Date et heure", "Nature", "Fichier", "Taille (octets)", "Chiffrée", "Hors site", "Résultat", "Par"];
+  const titres = ["Date et heure", "Nature", "Fichier", "Taille (octets)", "Chiffrée", "Hors site", "Résultat", "Durée (s)", "Par"];   // durée de l'essai : Instr. BCC 36, art. 64 (T273)
   const ligne = (x: (typeof donnees.lignes)[number]) => [heure(x.le), x.natureLibelle, x.fichier, x.taille ? String(x.taille) : "", x.nature === "sauvegarde" ? (x.chiffree ? "Oui" : "Non") : "",
-    x.horsSite, x.resultat, x.par];
+    x.horsSite, x.resultat, x.duree === null || x.duree === undefined ? "" : String(x.duree), x.par];
   const h = donnees.derniereHeures;
   return (
     <section className="bloc pile" aria-label="Sauvegardes">
@@ -46,14 +46,14 @@ function Sauvegardes() {
       <Paginee lignes={donnees.lignes} colonnes={ligne}>{(visibles) => (<div className="defile-x"><table className="grille">
         <thead><tr>{titres.map((t) => <th key={t} scope="col">{t}</th>)}</tr><LigneFiltres titres={titres} /></thead>
         <tbody>
-          {visibles.length === 0 && <tr><td colSpan={8}>Aucune ligne.</td></tr>}
+          {visibles.length === 0 && <tr><td colSpan={9}>Aucune ligne.</td></tr>}
           {visibles.map((x) => { const c = ligne(x); return <tr key={x.id}><td className="chiffres">{c[0]}</td><td>{c[1]}</td><td className="code">{c[2]}</td><td className="num chiffres">{c[3]}</td>
-            <td>{c[4]}</td><td>{c[5]}</td><td>{c[6]}</td><td>{c[7]}</td></tr>; })}
+            <td>{c[4]}</td><td>{c[5]}</td><td>{c[6]}</td><td className="num chiffres">{c[7]}</td><td>{c[8]}</td></tr>; })}
         </tbody>
       </table></div>)}</Paginee>
       <div className="actions-onglets"><button className="bouton secondaire" type="button" disabled={donnees.lignes.length === 0}
         onClick={() => exporterExcel("sauvegardes", titres, donnees.lignes.map(ligne))}>Exporter</button></div>
-      <Textes sources={["Instr. BCC 36, art. 34 : stratégie de sauvegarde testée périodiquement ; docs/exploitation/CONTINUITE.md",
+      <Textes sources={["Instr. BCC 36, art. 34, 49 et 64 : stratégie de sauvegarde testée périodiquement, délai de reprise mesuré ; docs/exploitation/CONTINUITE.md",
         "Registre T220 : chaque sauvegarde du soir, chaque essai de restauration et chaque échec se note ; le registre se lit seulement"]} />
     </section>
   );
