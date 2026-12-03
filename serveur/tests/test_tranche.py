@@ -7745,6 +7745,42 @@ def test_normes_prudentielles_calcul():
     ap = {n["code"]: n for n in calculer("societe_microfinance", s, -1_000_000, 0, 0, {}, {}, 25_000_000, 2800.0, False)["normes"]}["apparentes"]
     assert (ap["denominateur"], ap["reference"]) == (avant["prudentiels"], "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13")
     assert {n["code"]: n for n in calculer("coopec", s, -1_000_000, 0, 0, {}, {}, 25_000_000, 2800.0, False)["normes"]}["apparentes"]["reference"] == "Instr. BCC 002, art. 25 et 27"
+    # Conformité F3 (V044-6) : les risques portés par les bailleurs de fonds, sur les ressources affectées, sortent du 5° et du 6° de l'art. 59, pas de
+    # l'Instr. BCC 002, art. 29 (loi 002/2002, art. 60, al. 2)
+    af = lambda **k: {n["code"]: n for n in calculer("coopec", s, -1_000_000, 0, 0, {}, {7: 12_000_000}, 0, 2800.0, False, **k)["normes"]}
+    sans, avec = af(), af(affectees=10_000_000, encours_hors={7: 2_000_000})
+    assert (sans["risques"]["numerateur"], sans["division_depots"]["numerateur"], sans["division_depots"]["respect"]) == (89_000_000, 12_000_000, False)
+    assert (avec["risques"]["numerateur"], avec["division_depots"]["numerateur"], avec["division_depots"]["respect"]) == (79_000_000, 2_000_000, True)
+    assert (avec["division"]["numerateur"], avec["division"]["respect"]) == (12_000_000, False)          # Instr. BCC 002, art. 29 : sans exclusion
+    assert avec["risques"]["reference"] == "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°, et art. 60"
+    assert af(encours_hors={})["division_depots"]["numerateur"] == 0
+
+
+def test_normes_ressources_affectees(clients, journee):
+    """Conformité F3 (V044-6) : un crédit sur une ligne de financement (ressources affectées, registre S89-3) sort des risques du 5° et du plus gros
+    risque du 6° de l'art. 59 ; il reste dans le plus gros risque de l'Instr. BCC 002, art. 29 (loi 002/2002, art. 60, al. 2)"""
+    from datetime import date as D
+    from noyau.bd import executer, valeur
+    from noyau.normes import elements
+    compta = clients["compta"]
+    cid = credit_debloque(clients, journee)
+    comptabiliser_journee(clients, journee)
+    i, tid = lignes_bd("select institution_id, tiers_id from credit where id = %s", (cid,))[0]
+    u = {"institution_id": i}
+    encours = ident("""select sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end) from ligne_ecriture l join compte c on c.id = l.compte_id
+                       where l.contrat_ref = %s and left(c.numero, 2) in ('30', '31', '32', '39')""", (f"credit:{cid}",))
+    sn = lambda: {n["code"]: n for n in compta.get("/api/comptabilite/normes-prudentielles?date=2026-11-05", **H).json()["normes"]}
+    avant, n0 = elements(u, D(2026, 11, 5), {}), sn()
+    assert encours > 0 and avant["affectees"] == 0 and avant["groupes"][tid] == avant["groupesHors"][tid] == encours
+    tc = valeur("insert into budget_type_centre (institution_id, code, libelle) values (%s, 'F3-TC', 'Bailleurs') returning id", (i,))
+    ce = valeur("insert into budget_centre (institution_id, code, libelle, type_id) values (%s, 'F3-C', 'Projet', %s) returning id", (i, tc))
+    pl = valeur("insert into budget_plan (institution_id, annee, code, libelle) values (%s, 2026, 'F3-P', 'Plan 2026') returning id", (i,))
+    lb = valeur("insert into budget_ligne (institution_id, numero, libelle, plan_id, centre_id) values (%s, 'F3-L', 'Fonds affectés', %s, %s) returning id", (i, pl, ce))
+    executer("update credit set ligne_budget_id = %s where id = %s", (lb, cid))
+    apres, n1 = elements(u, D(2026, 11, 5), {}), sn()
+    assert apres["affectees"] == encours and tid not in apres["groupesHors"] and apres["groupes"][tid] == encours
+    assert n1["risques"]["numerateur"] == n0["risques"]["numerateur"] - encours and n1["division"]["numerateur"] == n0["division"]["numerateur"]
+    assert n1["division_depots"]["numerateur"] == max(apres["groupesHors"].values(), default=0) <= n0["division_depots"]["numerateur"]
 
 
 def test_normes_correspondants_par_banque(clients):
@@ -8960,28 +8996,32 @@ def test_consolidation_du_reseau(clients, journee):
     assert "Date d'arrêté" in refus(compta.get(f"{CO}/export", **H))
     x = compta.get(f"{CO}/export", jour, **H).json()
     lg = x["contenu"].split("\r\n")
-    assert x["nom"] == "balance-consolidation-CTJ-2026-11-05.csv" and lg[:3] == ["Exofina;balance pour consolidation;3", "Institution;CTJ;COOPEC Tujenge;", "Arrêté;2026-11-05"]
+    assert x["nom"] == "balance-consolidation-CTJ-2026-11-05.csv" and lg[:3] == ["Exofina;balance pour consolidation;4", "Institution;CTJ;COOPEC Tujenge;", "Arrêté;2026-11-05"]
     # ce que la balance ne dit pas (normes sur une base consolidée, Instr. BCC 002, art. 2 ; cotisation sur l'actif productif, Instr. BCC 0011, art. 37)
-    # version 3 : dépôts de garantie sous convention de fusion de compte, avoirs non congolais, plus gros avoir chez un correspondant (Instr. BCC 002, art. 15, 28, 29 ; T318)
-    assert [l.split(";")[0] for l in lg[5:13]] == ["Crédits et engagements aux apparentés", "Plus gros risque sur un seul membre", "Décote des dettes subordonnées",
+    # version 3 : dépôts de garantie sous convention de fusion de compte, avoirs non congolais, plus gros avoir chez un correspondant (Instr. BCC 002, art. 15, 28, 29 ; T318) ;
+    # version 4 : crédits sur ressources affectées, plus gros risque sans eux (loi 002/2002, art. 60, al. 2)
+    assert [l.split(";")[0] for l in lg[5:15]] == ["Crédits et engagements aux apparentés", "Plus gros risque sur un seul membre", "Décote des dettes subordonnées",
                                                    "Encaisse couverte par une assurance", "Actif productif moyen", "Dépôts de garantie sous convention de fusion de compte",
-                                                   "Avoirs chez des correspondants non congolais", "Plus gros avoir chez un correspondant hors réseau"]
+                                                   "Avoirs chez des correspondants non congolais", "Plus gros avoir chez un correspondant hors réseau",
+                                                   "Crédits sur ressources affectées", "Plus gros risque sur un seul membre, hors ressources affectées"]
     assert lg[9] == "Actif productif moyen;0.00"                                    # il ne se calcule qu'à la fin de l'exercice
     tete = lg.index("Compte;PCCI;Libellé;Débit;Crédit;Réseau")
-    assert all(l.startswith("Position de change;") for l in lg[13:tete]) and any(l.startswith("Position de change;USD;") for l in lg[13:tete])
+    assert all(l.startswith("Position de change;") for l in lg[15:tete]) and any(l.startswith("Position de change;USD;") for l in lg[15:tete])
     assert lg[-2].startswith("Total;;;") and lg[-1] == ""
     assert "56220001;5622;COOPEC Bolingo, compte à vue;0.00;100000.00;O" in lg and "70400001;7040;Intérêts reçus de la COOPEC Bolingo;0.00;30000.00;O" in lg
     assert all(l.endswith(";N") for l in lg[tete + 1:-2] if not l.startswith(("56220001", "70400001")))
     # 4. La faîtière : sa balance se lit dans ses livres ; elle importe celle de chaque affiliée
     executer("update institution set profil = 'faitiere'")
     dec = lambda v: f"{v // 100}.{v % 100:02d}"
-    def fichier(sigle, nom, lignes, resultat=0, arrete="2026-11-05", version="3", apparentes=0, plus_gros=0, couverte=0, productif=0, change=(), fusion=0, etrangers=0, corresp=0):
+    def fichier(sigle, nom, lignes, resultat=0, arrete="2026-11-05", version="4", apparentes=0, plus_gros=0, couverte=0, productif=0, change=(), fusion=0, etrangers=0, corresp=0,
+                affectees=0, plus_gros_hors=None):
         corps = [f"{c};{p};{l};{dec(d)};{k and dec(k) or '0.00'};{r}" for c, p, l, d, k, r in lignes]
         return "\r\n".join([f"Exofina;balance pour consolidation;{version}", f"Institution;{sigle};{nom};A-{sigle}", f"Arrêté;{arrete}", f"Résultat en formation;{dec(resultat)}",
                             "Résultats antérieurs non clôturés;0.00", f"Crédits et engagements aux apparentés;{dec(apparentes)}", f"Plus gros risque sur un seul membre;{dec(plus_gros)}",
                             "Décote des dettes subordonnées;0.00", f"Encaisse couverte par une assurance;{dec(couverte)}", f"Actif productif moyen;{dec(productif)}",
                             f"Dépôts de garantie sous convention de fusion de compte;{dec(fusion)}", f"Avoirs chez des correspondants non congolais;{dec(etrangers)}",
-                            f"Plus gros avoir chez un correspondant hors réseau;{dec(corresp)}",
+                            f"Plus gros avoir chez un correspondant hors réseau;{dec(corresp)}", f"Crédits sur ressources affectées;{dec(affectees)}",
+                            f"Plus gros risque sur un seul membre, hors ressources affectées;{dec(plus_gros if plus_gros_hors is None else plus_gros_hors)}",
                             *[f"Position de change;{dv};{pos};{vol}" for dv, pos, vol in change], "Compte;PCCI;Libellé;Débit;Crédit;Réseau", *corps,
                             f"Total;;;{dec(sum(z[3] for z in lignes))};{dec(sum(z[4] for z in lignes))};{len(lignes)}", ""])
     bolingo = [("57000001", "570", "Caisse", 25_000_000, 0, "N"), ("56000001", "5600", "COOCEC, compte à vue", 10_000_000, 0, "O"),
@@ -8999,7 +9039,7 @@ def test_consolidation_du_reseau(clients, journee):
     assert "aucun compte du PCCI" in refus(imp(fichier("BOL", "COOPEC Bolingo", [("49000001", "4900", "x", 1, 0, "N"), ("57000001", "570", "Caisse", 0, 1, "N")])))
     assert "en double" in refus(imp(fichier("BOL", "COOPEC Bolingo", [("57000001", "570", "Caisse", 1, 0, "N"), ("57000001", "570", "Caisse", 0, 1, "N")])))
     assert "montant illisible" in refus(imp(bol.replace("250000.00", "=1+1", 1)))
-    assert "autre version du logiciel" in refus(imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, version="2")))
+    assert "autre version du logiciel" in refus(imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, version="3")))
     assert "pas une balance pour consolidation" in refus(imp(bol.replace("Actif productif moyen", "Actif moyen")))
     assert "position de change illisible" in refus(imp(bol.replace("Position de change;EUR", "Position de change;USD")))       # devise en double
     assert "position de change illisible" in refus(imp(bol.replace("Position de change;EUR", "Position de change;CDF")))
@@ -9065,6 +9105,16 @@ def test_consolidation_du_reseau(clients, journee):
     r2 = imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, couverte=25_000_000, fusion=2_000_000, etrangers=4_000_000, corresp=900_000_000)).json()
     n2 = {z["code"]: z for z in r2["normes"]["normes"]}
     assert n2["solvabilite"]["denominateur"] == avant - 5_000_000 - 2_000_000 + 3_000_000 and n2["correspondants"]["numerateur"] == 900_000_000
+    # Conformité F3 (V044-6) : les crédits sur ressources affectées s'additionnent et sortent des risques du 5° ; le plus gros risque du 6° est celui
+    # que chaque institution déclare sans eux ; l'art. 29 garde le plus gros risque entier (loi 002/2002, art. 60, al. 2)
+    assert nc["division_depots"]["numerateur"] == 900_000_000
+    n3 = {z["code"]: z for z in imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, apparentes=400_000, plus_gros=900_000_000, affectees=5_000_000,
+                                           plus_gros_hors=1_000_000)).json()["normes"]["normes"]}
+    assert (n3["risques"]["numerateur"], n3["division"]["numerateur"]) == (nc["risques"]["numerateur"] - 5_000_000, 900_000_000)
+    assert n3["division_depots"]["numerateur"] == max(1_000_000, ns["division_depots"]["numerateur"])
+    executer("update consolidation_balance set memo = memo - 'affectees' - 'plusGrosHorsAffectees'")      # balance enregistrée avant la version 4
+    n4 = {z["code"]: z for z in compta.get(CO, jour, **H).json()["normes"]["normes"]}
+    assert (n4["risques"]["numerateur"], n4["division_depots"]["numerateur"]) == (nc["risques"]["numerateur"], 900_000_000)
     ra = r["rapport"]
     assert [z["libelle"] for z in ra["depots"]] == ["Epargnes et comptes ordinaires", "Comptes sur livrets", "Dépôts à terme", "Dépôts à régime spécial",
                                                     "Autres comptes de la clientèle ou des membres", "TOTAL"]

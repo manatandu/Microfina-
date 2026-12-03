@@ -1652,7 +1652,7 @@ const OUT = process.argv[2];
   await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").fill('05112026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").press('Tab'); await etape('33b-reseau-affiliee');
   const [tele] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Exporter la balance' }).click()]);
   const propre = require('fs').readFileSync(await tele.path(), 'utf8').split('\r\n');
-  if (!/^balance-consolidation-.+-2026-11-05\.csv$/.test(tele.suggestedFilename()) || propre[0] !== 'Exofina;balance pour consolidation;3' || propre[9] !== 'Actif productif moyen;0.00' || !propre.at(-2).startsWith('Total;;;'))
+  if (!/^balance-consolidation-.+-2026-11-05\.csv$/.test(tele.suggestedFilename()) || propre[0] !== 'Exofina;balance pour consolidation;4' || propre[9] !== 'Actif productif moyen;0.00' || !propre.at(-2).startsWith('Total;;;'))
     throw new Error('T235 : fichier de balance inattendu : ' + tele.suggestedFilename());
   // 3. La faîtière : elle importe la balance d'une affiliée ; les comptes réciproques s'accordent, le bilan et le compte de résultat consolidés s'établissent
   await login('J.-P. Mukendi'); await aller('/parametrage/s32'); await p.getByLabel('Type base : *').selectOption('faitiere');
@@ -1663,10 +1663,11 @@ const OUT = process.argv[2];
   await p.getByRole('button', { name: 'Rechercher', exact: true }).click();
   const reunies = p.getByRole('table', { name: /^Balances réunies au 05\/11\/2026/ }); await reunies.getByRole('row').nth(1).waitFor();
   // le fichier porte aussi le hors bilan (classe 0) et ce que la balance ne dit pas : apparentés, plus gros risque, encaisse assurée, actif productif moyen, positions de change (registre T237)
-  const balance = (sigle, nom, resultat, lignes, totaux, arrete = '2026-11-05', productif = '0.00') => Buffer.from(['Exofina;balance pour consolidation;3', `Institution;${sigle};${nom};A-${sigle}`, `Arrêté;${arrete}`,
+  const balance = (sigle, nom, resultat, lignes, totaux, arrete = '2026-11-05', productif = '0.00') => Buffer.from(['Exofina;balance pour consolidation;4', `Institution;${sigle};${nom};A-${sigle}`, `Arrêté;${arrete}`,
     `Résultat en formation;${resultat}`, 'Résultats antérieurs non clôturés;0.00', 'Crédits et engagements aux apparentés;4000.00', 'Plus gros risque sur un seul membre;9000.00', 'Décote des dettes subordonnées;0.00',
     'Encaisse couverte par une assurance;0.00', `Actif productif moyen;${productif}`, 'Dépôts de garantie sous convention de fusion de compte;0.00',
-    'Avoirs chez des correspondants non congolais;0.00', 'Plus gros avoir chez un correspondant hors réseau;0.00', 'Position de change;USD;-1500.00;9000.00', 'Compte;PCCI;Libellé;Débit;Crédit;Réseau', ...lignes, `Total;;;${totaux};${lignes.length}`, ''].join('\r\n'), 'utf8');
+    'Avoirs chez des correspondants non congolais;0.00', 'Plus gros avoir chez un correspondant hors réseau;0.00',
+    'Crédits sur ressources affectées;0.00', 'Plus gros risque sur un seul membre, hors ressources affectées;9000.00', 'Position de change;USD;-1500.00;9000.00', 'Compte;PCCI;Libellé;Débit;Crédit;Réseau', ...lignes, `Total;;;${totaux};${lignes.length}`, ''].join('\r\n'), 'utf8');
   const importer = async (sigle, tampon, table = reunies) => { await p.locator('input[type=file]').setInputFiles({ name: `balance-consolidation-${sigle}.csv`, mimeType: 'text/csv', buffer: tampon });
     await p.getByRole('button', { name: 'Importer' }).click(); await oui(); await table.getByRole('cell', { name: sigle, exact: true }).waitFor(); };
   await importer('BOL', balance('BOL', 'COOPEC Bolingo', '50000.00', ['57000001;570;Caisse;350000.00;0.00;N', '33000001;330;Épargne des membres;0.00;300000.00;N', '71000001;7100;Intérêts sur crédits;0.00;50000.00;N',

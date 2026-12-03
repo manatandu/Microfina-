@@ -22,8 +22,8 @@ Suite (demande du porteur du 27/11/2026 ; registre T237), ce que les textes dema
 - Instr. BCC 002, art. 2 : « Lorsque les Coopératives d'Epargne et de Crédit sont constituées en réseau, les mêmes normes s'appliquent sur une base
   consolidée ». Les normes se recalculent sur la balance consolidée. Ce que la balance ne dit pas (apparentés, plus gros risque, décote des dettes
   subordonnées, encaisse assurée, positions de change ; version 3 : dépôts de garantie sous convention de fusion de compte, avoirs chez des correspondants
-  non congolais, plus gros avoir chez un correspondant hors réseau, Instr. BCC 002, art. 15, 28 et 29, registre T318) est calculé par chaque institution
-  et voyage dans le fichier.
+  non congolais, plus gros avoir chez un correspondant hors réseau, Instr. BCC 002, art. 15, 28 et 29, registre T318 ; version 4 : crédits sur ressources
+  affectées et plus gros risque sur un seul membre sans eux, loi 002/2002, art. 60, al. 2) est calculé par chaque institution et voyage dans le fichier.
 - Instr. BCC 0011, art. 29 : cotisation annuelle au fonds de sécurité, 1 % de l'encours de crédit net à la fin de l'exercice, reçue au plus tard six mois
   après la clôture ; art. 31 : dotation plafonnée à 10 % de l'actif total du réseau ; art. 37 : cotisation générale, 6 % de l'actif productif, « calculée
   sur base des moyennes mensuelles des 12 mois de l'année précédente », l'actif productif étant « les crédits sains, les placements sous forme de dépôts ».
@@ -45,13 +45,14 @@ from .bd import ErreurMetier, executer, lignes, une, valeur
 from .etats_compta import d_
 from .services import cours, exiger, nom_utilisateur, profil_institution
 
-ENTETE = ["Exofina", "balance pour consolidation", "3"]
+ENTETE = ["Exofina", "balance pour consolidation", "4"]
 COLONNES = ["Compte", "PCCI", "Libellé", "Débit", "Crédit", "Réseau"]
 # Ce que la balance ne dit pas et que les normes ou les cotisations demandent : calculé par l'institution, porté par le fichier
 MEMOS = [("apparentes", "Crédits et engagements aux apparentés"), ("plusGros", "Plus gros risque sur un seul membre"), ("decote", "Décote des dettes subordonnées"),
          ("caisseCouverte", "Encaisse couverte par une assurance"), ("actifProductif", "Actif productif moyen"),
          ("depotsFusion", "Dépôts de garantie sous convention de fusion de compte"), ("avoirsEtrangers", "Avoirs chez des correspondants non congolais"),
-         ("correspondant", "Plus gros avoir chez un correspondant hors réseau")]
+         ("correspondant", "Plus gros avoir chez un correspondant hors réseau"),
+         ("affectees", "Crédits sur ressources affectées"), ("plusGrosHorsAffectees", "Plus gros risque sur un seul membre, hors ressources affectées")]
 CHANGE = "Position de change"
 DEVISES_MAX = 30
 PRODUCTIFS = ("30", "31", "32", "530", "560")        # Instr. BCC 0011, art. 37 : crédits sains, placements sous forme de dépôts
@@ -117,7 +118,7 @@ def balance_propre(u, au: date) -> dict:
     memo = {"apparentes": e["apparentes"], "plusGros": max(e["groupes"].values(), default=0), "decote": e["decote"],
             "caisseCouverte": sum(v for k, v in s.items() if k.startswith("57") and v > 0) if normes.assurance(u, au)[0] else 0,
             "actifProductif": actif_productif(u, au), "depotsFusion": e["fusion"], "avoirsEtrangers": e["etrangers"], "correspondant": e["correspondantHorsReseau"],
-            "positions": e["positions"]}
+            "affectees": e["affectees"], "plusGrosHorsAffectees": max(e["groupesHors"].values(), default=0), "positions": e["positions"]}
     return {**identite(u), "date": au.isoformat(), "resultat": resultat, "anterieurs": anterieurs, "memo": memo, "lignes": lg}
 
 
@@ -298,6 +299,7 @@ def balances(u, au: date) -> list[dict]:
     for r in lignes("select * from consolidation_balance where institution_id = %s and date_arrete = %s order by sigle", (u["institution_id"], au)):
         lg = r["lignes"] if isinstance(r["lignes"], list) else json.loads(r["lignes"])
         memo = r["memo"] if isinstance(r["memo"], dict) else json.loads(r["memo"])
+        memo.setdefault("plusGrosHorsAffectees", memo.get("plusGros", 0))      # balance importée avant la version 4 : le plus gros risque déclaré
         out.append({"sigle": r["sigle"], "denomination": r["denomination"], "agrement": r["agrement"], "date": au.isoformat(), "resultat": r["resultat"],
                     "anterieurs": r["anterieurs"], "memo": {**{cle: 0 for cle, _ in MEMOS}, "positions": {}, **memo}, "lignes": lg, "id": r["id"], "propre": False,
                     "importeLe": r["importe_le"].isoformat(),
@@ -354,9 +356,10 @@ NON_CONSOLIDEES = ("ressources", "immobilisations")   # Instr. BCC 002, art. 31,
 def normes_consolidees(bs: list[dict], c: dict, c1: dict | None, usd: float) -> dict:
     """Instr. BCC 002, art. 2 : les normes sur une base consolidée. Même calcul que pour une institution (normes.calculer), sur la balance consolidée ;
     les soldes débiteurs et créditeurs d'un même compte restent chacun de leur côté (PCCI § 4.3.8). Ce que la balance ne dit pas vient des fichiers :
-    les apparentés, la décote, l'encaisse assurée, les positions de change, les dépôts de garantie sous convention de fusion de compte et les avoirs chez des
-    correspondants non congolais s'additionnent ; le plus gros risque et le plus gros avoir chez un correspondant hors réseau, additionné par correspondant,
-    sont les plus gros de ceux que déclarent les institutions (registres T237 et T318). La couverture des emplois stables par les ressources stables et celle
+    les apparentés, la décote, l'encaisse assurée, les positions de change, les dépôts de garantie sous convention de fusion de compte, les avoirs chez des
+    correspondants non congolais et les crédits sur ressources affectées s'additionnent ; le plus gros risque (avec et sans les ressources affectées,
+    loi 002/2002, art. 60, al. 2) et le plus gros avoir chez un correspondant hors réseau, additionné par correspondant, sont les plus gros de ceux que
+    déclarent les institutions (registres T237 et T318). La couverture des emplois stables par les ressources stables et celle
     des immobilisations ne se calculent pas sur la base consolidée : chaque institution les tient sur ses propres livres (Instr. BCC 002, art. 2, al. 2,
     art. 31, al. 2, et art. 36, al. 3 ; Instr. BCC 005, art. 4, al. 3 ; registre T322)."""
     s = {}
@@ -375,7 +378,8 @@ def normes_consolidees(bs: list[dict], c: dict, c1: dict | None, usd: float) -> 
     x = normes.calculer("faitiere", s, c["resultat"] + c["anterieurs"], produits(c, normes.CONNEXES), produits(c1, ("7",)) if c1 else 0, dict(positions),
                            {b["sigle"]: b["memo"]["plusGros"] for b in bs}, sum(b["memo"]["apparentes"] for b in bs), usd, False,
                            sum(b["memo"]["decote"] for b in bs), max((b["memo"]["correspondant"] for b in bs), default=0), sum(b["memo"]["caisseCouverte"] for b in bs),
-                           fusion=sum(b["memo"]["depotsFusion"] for b in bs), etrangers=sum(b["memo"]["avoirsEtrangers"] for b in bs))
+                           fusion=sum(b["memo"]["depotsFusion"] for b in bs), etrangers=sum(b["memo"]["avoirsEtrangers"] for b in bs),
+                           affectees=sum(b["memo"]["affectees"] for b in bs), encours_hors={b["sigle"]: b["memo"]["plusGrosHorsAffectees"] for b in bs})
     x["normes"] = [n for n in x["normes"] if n["code"] not in NON_CONSOLIDEES]
     return x
 

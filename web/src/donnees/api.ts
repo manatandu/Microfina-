@@ -10162,17 +10162,19 @@ function postesHorsBilan(sn: Map<string, number>, s1: Map<string, number>, noms:
 // marqués « Réseau » sont retirés. Les comptes réciproques doivent s'accorder ; sinon l'écart est montré et les états ne s'établissent pas. ----------
 type LigneBalanceReseau = { compte: string; pcci: string; libelle: string; debit: number; credit: number; reseau: boolean };
 type MemoReseau = { apparentes: number; plusGros: number; decote: number; caisseCouverte: number; actifProductif: number; depotsFusion: number; avoirsEtrangers: number; correspondant: number;
-  positions: Record<string, { position: number; volume: number }> };
+  affectees: number; plusGrosHorsAffectees: number; positions: Record<string, { position: number; volume: number }> };
 type BalanceReseau = { sigle: string; denomination: string; agrement: string; date: string; resultat: number; anterieurs: number; memo: MemoReseau; lignes: LigneBalanceReseau[] };
 type BalanceReunie = BalanceReseau & { id: number | null; propre: boolean; importeLe: string; importePar: string };
-const ENTETE_CONSO = ["Exofina", "balance pour consolidation", "3"], COLONNES_CONSO = ["Compte", "PCCI", "Libellé", "Débit", "Crédit", "Réseau"];
+const ENTETE_CONSO = ["Exofina", "balance pour consolidation", "4"], COLONNES_CONSO = ["Compte", "PCCI", "Libellé", "Débit", "Crédit", "Réseau"];
 // Suite (demande du porteur du 27/11/2026 ; registre T237) : hors bilan consolidé ; normes sur une base consolidée (Instr. BCC 002, art. 2) ; cotisations des
 // assujettis (Instr. BCC 0011, art. 29, 31 et 37 ; PCCI, compte 172) ; états du rapport annuel (art. 47). Ce que la balance ne dit pas voyage dans le fichier.
 const MEMOS_CONSO: [Exclude<keyof MemoReseau, "positions">, string][] = [["apparentes", "Crédits et engagements aux apparentés"], ["plusGros", "Plus gros risque sur un seul membre"],
   ["decote", "Décote des dettes subordonnées"], ["caisseCouverte", "Encaisse couverte par une assurance"], ["actifProductif", "Actif productif moyen"],
   // version 3 : Instr. BCC 002, art. 15, 28 et 29 (registre T318)
   ["depotsFusion", "Dépôts de garantie sous convention de fusion de compte"], ["avoirsEtrangers", "Avoirs chez des correspondants non congolais"],
-  ["correspondant", "Plus gros avoir chez un correspondant hors réseau"]];
+  ["correspondant", "Plus gros avoir chez un correspondant hors réseau"],
+  // version 4 : loi 002/2002, art. 60, al. 2
+  ["affectees", "Crédits sur ressources affectées"], ["plusGrosHorsAffectees", "Plus gros risque sur un seul membre, hors ressources affectées"]];
 const CHANGE_CONSO = "Position de change", DEVISES_MAX_CONSO = 30;
 const PRODUCTIFS_CONSO = ["30", "31", "32", "530", "560"], ENCOURS_NET_CONSO = ["30", "31", "32", "38", "39"], FONDS_SECURITE = "172";
 const FONDS_DECES = "1720";   // PCCI, compte 1720 : fonds de garantie « Décès », hors du fonds de sécurité (Instr. BCC 0011, art. 28 et 31 ; T369). Comme le serveur
@@ -10182,7 +10184,8 @@ const DEPOTS_RAPPORT: CategorieRapport[] = [["Epargnes et comptes ordinaires", [
 const CREDITS_RAPPORT: CategorieRapport[] = [["Crédits à long terme", ["30"], ["710"]], ["Crédits à moyen terme", ["31"], ["711"]], ["Crédits à court terme", ["32"], ["712"]],
   ["Créances litigieuses ou en retard", ["39"], ["717"]]];
 const PLACEMENTS_RAPPORT: CategorieRapport[] = [["Comptes NOSTRI et prêts à terme", ["530", "560"], ["702", "704"]], ["Titres à court terme", ["52"], ["732"]], ["Titres de participation", ["25"], ["730"]]];
-const MEMO_VIDE = (): MemoReseau => ({ apparentes: 0, plusGros: 0, decote: 0, caisseCouverte: 0, actifProductif: 0, depotsFusion: 0, avoirsEtrangers: 0, correspondant: 0, positions: {} });
+const MEMO_VIDE = (): MemoReseau => ({ apparentes: 0, plusGros: 0, decote: 0, caisseCouverte: 0, actifProductif: 0, depotsFusion: 0, avoirsEtrangers: 0, correspondant: 0,
+  affectees: 0, plusGrosHorsAffectees: 0, positions: {} });
 const MONTANT_MAX_CONSO = 9_000_000_000_000_000, LIGNES_MAX_CONSO = 20_000, TAILLE_MAX_CONSO = 2_000_000;
 const estFaitiere = () => E.institution.profil === "faitiere";
 const ENSEMBLE_PCCI = new Set(NUMEROS_PCCI);
@@ -10205,7 +10208,8 @@ function balancePropre(au: string): BalanceReseau {
   const i = E.institution, el = elementsNormes(au, s);
   const memo: MemoReseau = { apparentes: el.apparentes, plusGros: Math.max(0, ...el.groupes.values()), decote: el.decote,
     caisseCouverte: assuranceCourante(au) ? somme([...s].filter(([k, v]) => k.startsWith("57") && v > 0).map(([, v]) => v)) : 0, actifProductif: actifProductifMoyen(au),
-    depotsFusion: el.fusion, avoirsEtrangers: el.etrangers, correspondant: el.correspondantHorsReseau, positions: el.positions };
+    depotsFusion: el.fusion, avoirsEtrangers: el.etrangers, correspondant: el.correspondantHorsReseau, affectees: el.affectees, plusGrosHorsAffectees: Math.max(0, ...el.groupesHors.values()),
+    positions: el.positions };
   // Instr. BCC 41, art. 61, al. 2 : pendant la liquidation, l'agrément se donne avec la mention de la dissolution (registre T376). Comme le serveur.
   const agrement = i.enDissolution ? `${i.numeroAgrement ?? ""} (en phase de dissolution)` : i.numeroAgrement ?? "";
   return { sigle: (i.sigle ?? "").trim(), denomination: i.nom, agrement, date: au, resultat, anterieurs, memo, lignes };
@@ -10305,7 +10309,7 @@ function exigerFaitiere() { exiger(); if (!estFaitiere()) throw new ErreurMetier
 function balancesReunies(au: string): BalanceReunie[] {
   return [{ ...balancePropre(au), id: null, propre: true, importeLe: "", importePar: "" },
     ...(E.consolidationBalances ?? []).filter((x) => x.date === au).sort((a, b) => a.sigle.localeCompare(b.sigle))
-      .map((x) => ({ sigle: x.sigle, denomination: x.denomination, agrement: x.agrement, date: au, resultat: x.resultat, anterieurs: x.anterieurs, memo: { ...MEMO_VIDE(), ...x.memo }, lignes: x.lignes, id: x.id, propre: false,
+      .map((x) => ({ sigle: x.sigle, denomination: x.denomination, agrement: x.agrement, date: au, resultat: x.resultat, anterieurs: x.anterieurs, memo: { ...MEMO_VIDE(), plusGrosHorsAffectees: x.memo?.plusGros ?? 0, ...x.memo }, lignes: x.lignes, id: x.id, propre: false,
         importeLe: x.importeLe, importePar: nomUtilisateur(x.importePar) }))];
 }
 /** Addition des balances, compte du PCCI par compte du PCCI, puis retrait des comptes marqués « Réseau ». Comme le serveur (consolidation.consolider). */
@@ -10347,7 +10351,7 @@ function normesConsolidees(bs: BalanceReunie[], c: ReturnType<typeof consoliderB
   for (const b of bs) for (const [dv, x] of Object.entries(b.memo.positions)) { const t = (positions[dv] ??= { position: 0, volume: 0 }); t.position += x.position; t.volume += x.volume; }
   const x = calculerNormes("faitiere", s, c.resultat + c.anterieurs, produits(c, CONNEXES), c1 ? produits(c1, ["7"]) : 0, positions, new Map(bs.map((b) => [b.sigle, b.memo.plusGros])),
     somme(bs.map((b) => b.memo.apparentes)), usd, false, somme(bs.map((b) => b.memo.decote)), Math.max(0, ...bs.map((b) => b.memo.correspondant)), somme(bs.map((b) => b.memo.caisseCouverte)),
-    somme(bs.map((b) => b.memo.depotsFusion)), somme(bs.map((b) => b.memo.avoirsEtrangers)));
+    somme(bs.map((b) => b.memo.depotsFusion)), somme(bs.map((b) => b.memo.avoirsEtrangers)), somme(bs.map((b) => b.memo.affectees)), new Map(bs.map((b) => [b.sigle, b.memo.plusGrosHorsAffectees])));
   // Ressources stables et immobilisations : sur les livres de chaque institution, pas sur la base consolidée (Instr. BCC 002, art. 31, al. 2, et 36, al. 3 ;
   // Instr. BCC 005, art. 4, al. 3 ; registre T322). Comme le serveur.
   return { ...x, normes: x.normes.filter((n) => n.code !== "ressources" && n.code !== "immobilisations") };
@@ -10626,7 +10630,8 @@ function fondsPropresNormes(s: Map<string, number>, resultat: number, decote = 0
   return { ...(excedent ? calcul(avant.base - excedent) : avant), deductionApparentes: excedent, prudentielsAvantDeduction: avant.prudentiels };
 }
 function calculerNormes(profil: string, s: Map<string, number>, resultat: number, connexesN: number, produitsN1: number, positions: Record<string, { position: number; volume: number }>,
-  encours: Map<number | string, number>, apparentes: number, usd: number, tresorerieAssuree: boolean, decote = 0, correspondant = 0, caisseCouverte = 0, fusion = 0, etrangers = 0) {
+  encours: Map<number | string, number>, apparentes: number, usd: number, tresorerieAssuree: boolean, decote = 0, correspondant = 0, caisseCouverte = 0, fusion = 0, etrangers = 0,
+  affectees = 0, encoursHors?: Map<number | string, number>) {
   const coopec = profil === "coopec" || profil === "faitiere", emc = profil === "entreprise_microcredit";
   const fp = fondsPropresNormes(s, resultat, decote, profil, apparentes), fpp = fp.prudentiels, depots = creditNormes(s, ["33", "34", "35", "36", "373"]);
   const out: LigneNorme[] = [];
@@ -10643,15 +10648,17 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
     - fusion + Math.floor((etrangers * 75 + 50) / 100);   // art. 15 : dépôts de garantie sous convention de fusion déduits des crédits ; banques non congolaises à 100 % (T318)
   out.push(ligneNorme("solvabilite", "Solvabilité : fonds propres prudentiels / actifs pondérés", "Instr. BCC 002, art. 12 à 15", fpp, pondere, 10, "min", !emc));
   out.push(ligneNorme("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", debiteursNormes(s, ["56", "57"]), creditNormes(s, ["330", "331", "332"]), 20, "min", !emc));
-  if (coopec) out.push(ligneNorme("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°",
-    debitNormes(s, ["30", "31", "32", "39"]) + debitNormes(s, ["25"]) + debiteursNormes(s, ["53", "56"]) + debitNormes(s, ["00"]), depots, 200, "max"));
+  // loi 002/2002, art. 60, al. 2 : les crédits sur ressources affectées sortent des risques du 5° et du plus gros risque du 6°, pas de l'art. 29. Comme le serveur
+  if (coopec) out.push(ligneNorme("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°, et art. 60",
+    debitNormes(s, ["30", "31", "32", "39"]) + debitNormes(s, ["25"]) + debiteursNormes(s, ["53", "56"]) + debitNormes(s, ["00"]) - affectees, depots, 200, "max"));
   // le plafond se mesure sur les fonds propres d'avant la déduction de l'excédent (Instr. BCC 51, art. 13)
   out.push(ligneNorme("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", coopec ? "Instr. BCC 002, art. 25 et 27" : "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13",
     apparentes, fp.prudentielsAvantDeduction, 20, "max"));
   if (coopec) out.push(ligneNorme("apparentes_depots", "Crédits et engagements aux apparentés / dépôts des membres", "Instr. BCC 002, art. 26 ; loi 002/2002, art. 59, 4°", apparentes, depots, 20, "max"));
   const plusGros = Math.max(0, ...encours.values());
   out.push(ligneNorme("division", `Plus gros risque sur un seul ${coopec ? "membre" : "client"} / fonds propres prudentiels`, coopec ? "Instr. BCC 002, art. 29" : "Instr. BCC 002, art. 28", plusGros, fpp, coopec ? 10 : 5, "max"));
-  if (coopec) out.push(ligneNorme("division_depots", "Plus gros risque sur un seul membre / dépôts des membres", "Loi 002/2002, art. 59, 6°, et art. 60", plusGros, depots, 10, "max"));
+  if (coopec) out.push(ligneNorme("division_depots", "Plus gros risque sur un seul membre / dépôts des membres", "Loi 002/2002, art. 59, 6°, et art. 60",
+    Math.max(0, ...(encoursHors ?? encours).values()), depots, 10, "max"));
   out.push(ligneNorme("correspondants", "Plus gros avoir chez un correspondant / fonds propres prudentiels", coopec ? "Instr. BCC 002, art. 29, al. 2" : "Instr. BCC 002, art. 28, al. 4", correspondant, fpp, coopec ? 10 : 5, "max"));
   out.push(ligneNorme("participations", "Participations / fonds propres prudentiels", "Instr. BCC 002, art. 30", debitNormes(s, ["25"]) - (coopec ? debitNormes(s, ["252"]) : 0), fpp, 25, "max"));
   out.push(ligneNorme("ressources", "Ressources stables / emplois stables", `Instr. BCC 002, art. 31 à 33${coopec ? " ; loi 002/2002, art. 59, 2°" : ""}`,
@@ -10679,22 +10686,29 @@ const assuranceCourante = (au: string) => !!(E.institution.assurancePolice && (E
  *  balance remise à la faîtière les lisent ici (comme normes.elements). */
 function elementsNormes(au: string, s: Map<string, number>) {
   const net: Record<string, { net: number; volume: number }> = {}, encours = new Map<number, number>(), duCredit = new Map<number, number>();
+  // loi 002/2002, art. 60, al. 2 : la part des crédits sur ressources affectées (ligne de financement, S89-3), par client ; un engagement n'en a pas
+  const partAffectee = new Map<number, number>();
   for (const { e } of ecrituresDefinitives(null, au, true)) for (const l of e.lignes) {
     if (l.devise !== "CDF" && "1345".includes(l.compte[0]!) && !COMPTES_POSITION.some((p) => l.compte.startsWith(p))) { const x = (net[l.devise] ??= { net: 0, volume: 0 }); x.net += l.sens === "D" ? l.montant : -l.montant; x.volume += l.montant; }
     if (["30", "31", "32", "39", "00"].includes(l.compte.slice(0, 2)) && l.contrat) {
       const [genre, ref] = l.contrat.split(":");
       const tid = genre === "credit" ? E.credits.find((c) => c.id === Number(ref))?.tiersId : genre === "engagement" ? E.engagementsSignature.find((x) => x.reference === ref)?.tiersId : undefined;
       if (tid !== undefined) encours.set(tid, (encours.get(tid) ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf));
+      if (tid !== undefined && genre === "credit" && E.credits.find((c) => c.id === Number(ref))?.ligneBudgetId) partAffectee.set(tid, (partAffectee.get(tid) ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf));
       if (genre === "credit" && l.compte.slice(0, 2) !== "00") duCredit.set(Number(ref), (duCredit.get(Number(ref)) ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf));
     }
   }
+  const encoursHors = new Map<number, number>();
+  for (const [k, v] of encours) { const h = v - (partAffectee.get(k) ?? 0); if (h > 0) encoursHors.set(k, h); }
+  const affectees = [...partAffectee.values()].reduce((t, v) => t + Math.max(v, 0), 0);
   for (const [k, v] of encours) if (v <= 0) encours.delete(k);
   const positions = Object.fromEntries(Object.entries(net).map(([dv, x]) => [dv, { position: Math.round(x.net * coursDe(dv as Devise, au)), volume: Math.round(x.volume * coursDe(dv as Devise, au)) }]));
   // société de microfinance, entreprise de microcrédit : filiales et participations établissements de crédit hors du plafond (Instr. BCC 51, art. 2 et 13, al. 2)
   const apparentes = [...encours].reduce((t, [k, v]) => { const a = E.tiers.find((x) => x.id === k)?.apparente; return t + (a && !(a === "filiale_ec" && !estCoopec()) ? v : 0); }, 0);
   // B16 : risques des clients liés par le contrôle, additionnés ; B21 : décote des dettes subordonnées (art. 10) ; B15 : plus gros avoir chez un correspondant (53, 56)
-  const groupes = new Map<number, number>();
+  const groupes = new Map<number, number>(), groupesHors = new Map<number, number>();
   for (const [tid, v] of encours) { const g = groupeSignature(tid)[0]!; groupes.set(g, (groupes.get(g) ?? 0) + v); }
+  for (const [tid, v] of encoursHors) { const g = groupeSignature(tid)[0]!; groupesHors.set(g, (groupesHors.get(g) ?? 0) + v); }
   let decote = 0;
   for (const e of E.emprunts.filter((x) => x.compteEmprunt.startsWith("1622") && x.dateEmprunt <= au)) {
     const amorti = E.remboursementsEmprunt.filter((r) => r.empruntId === e.id && r.date <= au).reduce((t, r) => t + r.amortissement, 0);
@@ -10721,7 +10735,7 @@ function elementsNormes(au: string, s: Map<string, number>) {
     if (reste > 0 && c) engage.set(c.id, (engage.get(c.id) ?? 0) + Math.round(reste * coursDe(c.devise, au)));
   }
   const fusion = [...engage].reduce((t, [cid, v]) => t + Math.min(v, Math.max(duCredit.get(cid) ?? 0, 0)), 0);
-  return { positions, groupes, apparentes, decote, correspondant: Math.max(0, ...parBanque.values()), correspondantHorsReseau: Math.max(0, ...horsReseau.values()), fusion, etrangers };
+  return { positions, groupes, groupesHors, affectees, apparentes, decote, correspondant: Math.max(0, ...parBanque.values()), correspondantHorsReseau: Math.max(0, ...horsReseau.values()), fusion, etrangers };
 }
 /** Le calcul des normes à une date, sans contrôle du droit : l'écran SN01 et le rapport d'activités (B13) le font de la même façon */
 /** Fonds propres de l'institution à la date, comme dans SN01 : décote des subordonnés, déduction des apparentés au-delà de 20 % (Instr. BCC 51, art. 13).
@@ -10746,7 +10760,7 @@ function etatNormes(p: { date?: string }) {
     const el = elementsNormes(au, s);
     const ins = E.institution, assuree = assuranceCourante(au);   // police déclarée dans la fiche (S32), en cours à l'arrêté
     return { date: au, profil: ins.profil, ...calculerNormes(ins.profil, s, resultat + anterieurs, connexes, produitsN1, el.positions, el.groupes, el.apparentes,
-      coursDe("USD", au), assuree, el.decote, el.correspondant, 0, el.fusion, el.etrangers),
+      coursDe("USD", au), assuree, el.decote, el.correspondant, 0, el.fusion, el.etrangers, el.affectees, el.groupesHors),
       assuranceTresorerie: { couverte: assuree, assureur: ins.assuranceAssureur ?? "", police: ins.assurancePolice ?? "", echeance: ins.assuranceEcheance ?? "" } };
   }
 }
