@@ -7642,6 +7642,9 @@ def test_consolidation_du_reseau(clients, journee):
     assert donnes(r["etats"]["horsBilan"]) == donnes(compta.get(f"{EF}/hors-bilan", q, **H).json()) + 2_000_000
     seules = compta.get("/api/comptabilite/normes-prudentielles", {"date": "2026-11-05"}, **H).json()
     nc, ns = {z["code"]: z for z in r["normes"]["normes"]}, {z["code"]: z for z in seules["normes"]}
+    # ressources stables et immobilisations : sur les livres de chaque institution, pas sur la base consolidée (Instr. BCC 002, art. 31 et 36 ;
+    # Instr. BCC 005, art. 4, al. 3 ; registre T322)
+    assert ("ressources" in nc, "immobilisations" in nc, "ressources" in ns, "immobilisations" in ns) == (False, False, True, True)
     assert "capital" not in nc and r["normes"]["depots"] == seules["depots"] + 30_000_000
     # liquidité : la caisse de l'affiliée s'ajoute ; les comptes que les deux institutions tiennent l'une chez l'autre sont retirés ; le compte LORI créditeur
     # de la faîtière (5622) ne vient pas en moins de ses disponibilités (Instr. BCC 002, art. 17 ; registre T319)

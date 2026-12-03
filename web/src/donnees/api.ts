@@ -9921,9 +9921,12 @@ function normesConsolidees(bs: BalanceReunie[], c: ReturnType<typeof consoliderB
   const produits = (x: ReturnType<typeof consoliderBalances>, pref: string[]) => 0 - somme([...x.cumul].filter(([n]) => pref.some((q) => n.startsWith(q))).map(([, [d, k]]) => d - k));
   const positions: Record<string, { position: number; volume: number }> = {};
   for (const b of bs) for (const [dv, x] of Object.entries(b.memo.positions)) { const t = (positions[dv] ??= { position: 0, volume: 0 }); t.position += x.position; t.volume += x.volume; }
-  return calculerNormes("faitiere", s, c.resultat + c.anterieurs, produits(c, CONNEXES), c1 ? produits(c1, ["7"]) : 0, positions, new Map(bs.map((b) => [b.sigle, b.memo.plusGros])),
+  const x = calculerNormes("faitiere", s, c.resultat + c.anterieurs, produits(c, CONNEXES), c1 ? produits(c1, ["7"]) : 0, positions, new Map(bs.map((b) => [b.sigle, b.memo.plusGros])),
     somme(bs.map((b) => b.memo.apparentes)), usd, false, somme(bs.map((b) => b.memo.decote)), Math.max(0, ...bs.map((b) => b.memo.correspondant)), somme(bs.map((b) => b.memo.caisseCouverte)),
     somme(bs.map((b) => b.memo.depotsFusion)), somme(bs.map((b) => b.memo.avoirsEtrangers)));
+  // Ressources stables et immobilisations : sur les livres de chaque institution, pas sur la base consolidée (Instr. BCC 002, art. 31, al. 2, et 36, al. 3 ;
+  // Instr. BCC 005, art. 4, al. 3 ; registre T322). Comme le serveur.
+  return { ...x, normes: x.normes.filter((n) => n.code !== "ressources" && n.code !== "immobilisations") };
 }
 /** Instr. BCC 0011, art. 29, 31 et 37 : ce que chaque assujetti doit à la faîtière, sur sa balance de fin d'exercice. Comme le serveur (consolidation.cotisations). */
 function cotisationsReseau(bs: Pick<BalanceReunie, "propre" | "sigle" | "denomination" | "memo" | "lignes">[], actifReseau: number | null, au: string) {

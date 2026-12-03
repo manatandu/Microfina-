@@ -4874,6 +4874,8 @@ describe("journée de guichet", () => {
     expect(donnes(r.etats!.horsBilan!)).toBe(donnes(await api.etatsFinanciers.horsBilan(q)) + 2_000_000);
     const seules = await api.normes.etat({ date: "2026-11-05" });
     const nc = Object.fromEntries(r.normes!.normes.map((z) => [z.code, z])), ns = Object.fromEntries(seules.normes.map((z) => [z.code, z]));
+    // ressources stables et immobilisations : sur les livres de chaque institution, pas sur la base consolidée (Instr. BCC 002, art. 31 et 36 ; Instr. BCC 005, art. 4 ; T322)
+    expect(["ressources" in nc, "immobilisations" in nc, "ressources" in ns, "immobilisations" in ns]).toEqual([false, false, true, true]);
     expect(["capital" in nc, r.normes!.depots]).toEqual([false, seules.depots + 30_000_000]);
     // liquidité : la caisse de l'affiliée s'ajoute ; les comptes que les deux institutions tiennent l'une chez l'autre sont retirés ; le compte LORI créditeur
     // de la faîtière (5622) ne vient pas en moins de ses disponibilités (Instr. BCC 002, art. 17 ; T319)

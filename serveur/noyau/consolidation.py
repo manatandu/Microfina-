@@ -343,12 +343,17 @@ def etats_consolides(c: dict, c1: dict | None, noms: dict, au: date) -> dict:
                                                               "postes": ef.postes_hors_bilan(hors(c), hors(c1), noms, tout)}}
 
 
+NON_CONSOLIDEES = ("ressources", "immobilisations")   # Instr. BCC 002, art. 31, al. 2, et 36, al. 3 ; Instr. BCC 005, art. 4, al. 3
+
+
 def normes_consolidees(bs: list[dict], c: dict, c1: dict | None, usd: float) -> dict:
     """Instr. BCC 002, art. 2 : les normes sur une base consolidée. Même calcul que pour une institution (normes.calculer), sur la balance consolidée ;
     les soldes débiteurs et créditeurs d'un même compte restent chacun de leur côté (PCCI § 4.3.8). Ce que la balance ne dit pas vient des fichiers :
     les apparentés, la décote, l'encaisse assurée, les positions de change, les dépôts de garantie sous convention de fusion de compte et les avoirs chez des
     correspondants non congolais s'additionnent ; le plus gros risque et le plus gros avoir chez un correspondant hors réseau, additionné par correspondant,
-    sont les plus gros de ceux que déclarent les institutions (registres T237 et T318)."""
+    sont les plus gros de ceux que déclarent les institutions (registres T237 et T318). La couverture des emplois stables par les ressources stables et celle
+    des immobilisations ne se calculent pas sur la base consolidée : chaque institution les tient sur ses propres livres (Instr. BCC 002, art. 2, al. 2,
+    art. 31, al. 2, et art. 36, al. 3 ; Instr. BCC 005, art. 4, al. 3 ; registre T322)."""
     s = {}
     for n, (d, k) in c["cumul"].items():
         if n[0] in "012345":
@@ -362,10 +367,12 @@ def normes_consolidees(bs: list[dict], c: dict, c1: dict | None, usd: float) -> 
         for dv, x in b["memo"]["positions"].items():
             positions[dv]["position"] += x["position"]
             positions[dv]["volume"] += x["volume"]
-    return normes.calculer("faitiere", s, c["resultat"] + c["anterieurs"], produits(c, normes.CONNEXES), produits(c1, ("7",)) if c1 else 0, dict(positions),
+    x = normes.calculer("faitiere", s, c["resultat"] + c["anterieurs"], produits(c, normes.CONNEXES), produits(c1, ("7",)) if c1 else 0, dict(positions),
                            {b["sigle"]: b["memo"]["plusGros"] for b in bs}, sum(b["memo"]["apparentes"] for b in bs), usd, False,
                            sum(b["memo"]["decote"] for b in bs), max((b["memo"]["correspondant"] for b in bs), default=0), sum(b["memo"]["caisseCouverte"] for b in bs),
                            fusion=sum(b["memo"]["depotsFusion"] for b in bs), etrangers=sum(b["memo"]["avoirsEtrangers"] for b in bs))
+    x["normes"] = [n for n in x["normes"] if n["code"] not in NON_CONSOLIDEES]
+    return x
 
 
 def cotisations(bs: list[dict], actif_reseau, au: date):
