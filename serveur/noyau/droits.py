@@ -24,8 +24,9 @@ def codes() -> set[str]:
 
 
 # Droits des quatre profils de départ (registre S04-2) : les écrans que chaque rôle tenait déjà
-DROITS_DEPART = {"chef_agence": ["S08", "S09", "S10", "S11", "S11b", "S11c", "S12", "S121", "S13", "S14", "S15", "S16", "S19", "S20", "S21", "S22", "S23", "S26", "S27", "S30", "S31", "S32", "S33", "S34", "S35", "S36", "S40", "S43", "S44", "S47", "S48", "S49", "S51", "S57", "S58", "S59", "S66", "S67", "S68", "S69", "S70", "S71", "S72", "S80", "S88", "S91", "S92", "S93", "S95", "SC02", "SC03", "SE01", "SC04", "SC06", "SL01", "SP01", "S83", "S111", "S113", "S142", "S143", "S135", "SA02"], "caissier": ["SC03", "S09", "S43", "S64", "S73", "S74", "S75", "S76", "S77", "S78", "S79", "S81", "S82", "S83"], "agent_credit": ["SC02", "SC03", "SC04", "SL01", "S100", "S101", "S37", "S43", "S44", "S46", "S47", "S49", "S51", "S63", "S64", "S65", "S68", "S69", "S72", "S84", "S85", "S86", "S89", "S91", "S92", "S93", "S94", "S95", "S96", "S97", "S98", "S99"], "comptable": ["SF01", "S68", "SE02", "SE03", "S91", "S92", "S93", "S95", "S99", "S102", "S103", "S104", "S105", "S106", "S142", "S107", "S108", "S109", "S110", "S111", "S112", "S115", "S116", "S117", "S118", "S119", "S120", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "S143", "S128", "SN01", "S52", "S53", "S54", "S55", "S56", "S58", "S59", "S60", "S61", "S62", "S131", "S132", "S133", "S134", "S135", "S136", "S137", "S138", "S139", "S140"], "administrateur": ["S03", "S04", "S05", "S06", "S07", "SA01", "SA02"], "chef_comptable": ["S114", "S57", "S90", "S91", "S92", "S93"], "raf": ["S114", "S90", "S93", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "SA02"], "responsable_operations": ["S43", "S51", "SC04", "S64", "S72", "S87", "S91", "S92", "S93", "S95", "S96", "S101"], "agent_recouvrement": ["SL01", "S93", "S95"], "auditeur": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "controle_permanent": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "conformite": ["SC01", "S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "gestion_risques": ["SC06", "S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"]}
-# auditeur : lecture seule (demande du porteur du 25/11/2026 ; capture p. 15) ; seuls des écrans qu'aucune route d'écriture ne cite (registre T209)
+DROITS_DEPART = {"chef_agence": ["S08", "S09", "S10", "S11", "S11b", "S11c", "S12", "S121", "S13", "S14", "S15", "S16", "S19", "S20", "S21", "S22", "S23", "S26", "S27", "S30", "S31", "S32", "S33", "S34", "S35", "S36", "S40", "S43", "S44", "S47", "S48", "S49", "S51", "S57", "S58", "S59", "S66", "S67", "S68", "S69", "S70", "S71", "S72", "S80", "S88", "S91", "S92", "S93", "S95", "SC02", "SC03", "SE01", "SC04", "SC06", "SL01", "SP01", "S83", "S111", "S113", "S142", "S143", "S135", "SA02"], "caissier": ["SC03", "S09", "S43", "S64", "S73", "S74", "S75", "S76", "S77", "S78", "S79", "S81", "S82", "S83"], "agent_credit": ["SC02", "SC03", "SC04", "SL01", "S100", "S101", "S37", "S43", "S44", "S46", "S47", "S49", "S51", "S63", "S64", "S65", "S68", "S69", "S72", "S84", "S85", "S86", "S89", "S91", "S92", "S93", "S94", "S95", "S96", "S97", "S98", "S99"], "comptable": ["SF01", "S68", "SE02", "SE03", "S91", "S92", "S93", "S95", "S99", "S102", "S103", "S104", "S105", "S106", "S142", "S107", "S108", "S109", "S110", "S111", "S112", "S115", "S116", "S117", "S118", "S119", "S120", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "S143", "S128", "SN01", "S52", "S53", "S54", "S55", "S56", "S58", "S59", "S60", "S61", "S62", "S131", "S132", "S133", "S134", "S135", "S136", "S137", "S138", "S139", "S140"], "administrateur": ["S03", "S04", "S05", "S06", "S07", "SA01", "SA02"], "chef_comptable": ["S114", "S57", "S90", "S91", "S92", "S93"], "raf": ["S114", "S90", "S93", "S121", "S122", "S123", "S124", "S125", "S126", "S127", "SA02"], "responsable_operations": ["S43", "S51", "SC04", "S64", "S72", "S87", "S91", "S92", "S93", "S95", "S96", "S101"], "agent_recouvrement": ["SL01", "S93", "S95"], "auditeur": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01", "S86", "S87", "S88", "S89", "SC06", "SN01", "SC03", "S99", "S100", "SL01", "S64", "SC01"], "controle_permanent": ["S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "conformite": ["SC01", "S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"], "gestion_risques": ["SC06", "S13", "SP01", "S43", "S51", "SC04", "S68", "S72", "S83", "S91", "S92", "S93", "S101", "S112", "S115", "S118", "S120", "S121", "S122", "S123", "S126", "S140", "SA02", "S143", "SA01"]}
+# auditeur : lecture seule (demande du porteur du 25/11/2026 ; capture p. 15 ; registre T209) ; il lit aussi les dossiers et données de LECTURES_AUDIT,
+# dont les écrans ont des routes d'écriture, sans pouvoir les modifier (Instr. BCC 008, art. 56 ; registre T372)
 # raf, responsable_operations, agent_recouvrement : plan d'allègement, point 8.9 (décision du porteur du 25/11/2026), profils tirés de l'organigramme courant
 # d'une COOPEC ; aucun ne saisit ce qu'il valide (Instr. BCC 008, art. 66)
 # Instr. BCC 008, art. 66 (demande du porteur du 28/11/2026, registre T271) : enregistrement, autorisation, vérification et manipulation des valeurs sur
@@ -43,7 +44,10 @@ SECURITE = GESTION_ACCES | {"SA01", "SA02"}   # SA02, journal des activités : l
 
 
 # Profils de contrôle (reconnus par leur code) et le seul droit d'écriture que chacun tient (Instr. BCC 008, art. 17, 18, 28, 49 ; registre T272)
-CONTROLE = {"auditeur": set(), "controle_permanent": set(), "conformite": {"SC01"}, "gestion_risques": {"SC06"}}
+# L'audit interne « accède, pour les besoins de sa mission, aux archives, dossiers et données » (Instr. BCC 008, art. 56 ; Instr. BCC 15, art. 81 ; loi 22/068,
+# art. 44, 4°) : le profil auditeur lit ces écrans, qui ont des routes d'écriture, et n'en écrit aucune (verifier_route ; registres T209, T272, T372)
+LECTURES_AUDIT = {"S86", "S87", "S88", "S89", "SC06", "SN01", "SC03", "S99", "S100", "SL01", "S64", "SC01"}
+CONTROLE = {"auditeur": LECTURES_AUDIT, "controle_permanent": set(), "conformite": {"SC01"}, "gestion_risques": {"SC06"}}
 
 
 def controler_separation(voulus, code: str | None = None) -> None:
@@ -57,6 +61,7 @@ def controler_separation(voulus, code: str | None = None) -> None:
     if code in CONTROLE and (v & ecrits) - CONTROLE[code] - GESTION_ACCES:
         raise ErreurMetier("Un profil de contrôle (contrôle permanent, conformité, gestion des risques, audit interne) ne porte aucun droit d'opération : "
                            "le contrôle de premier niveau ne se fusionne avec aucun autre niveau (Instr. BCC 008, art. 17 et 18).")
+    v = v - LECTURES_AUDIT if code == "auditeur" else v                # l'auditeur lit la conformité sans la tenir (art. 56)
     if v & CONFORMITE and v & ecrits - CONFORMITE:
         raise ErreurMetier("Un profil qui tient la conformité ne porte aucun droit d'opération : le contrôle de deuxième niveau n'exerce pas de "
                            "fonctions opérationnelles (Instr. BCC 008, art. 17 et 18).")
@@ -267,6 +272,14 @@ def droits_utilisateur(uid: int) -> set[str]:
                                                 join profil_droit pd on pd.profil_id = p.id where up.utilisateur_id = %s and not p.supprime""", (uid,))}
 
 
+def droits_ecriture(uid: int) -> set[str]:
+    """Droits qui ouvrent une écriture : ceux des profils de l'utilisateur, sans les lectures de l'audit interne tenues par le profil auditeur
+    (Instr. BCC 008, art. 56 ; registre T372). Un second profil de l'utilisateur garde les siens."""
+    return {r["droit_code"] for r in lignes("""select pd.droit_code, p.code from utilisateur_profil up join profil p on p.id = up.profil_id
+                                                join profil_droit pd on pd.profil_id = p.id where up.utilisateur_id = %s and not p.supprime""", (uid,))
+            if not (r["code"] == "auditeur" and r["droit_code"] in LECTURES_AUDIT)}
+
+
 # Lectures des routes d'administration (registre T27) : comptes utilisateurs, profils, droits, connexions ne se lisent qu'avec le droit de l'écran.
 # Les autres lectures restent ouvertes à tout utilisateur connecté (listes partagées par plusieurs écrans).
 LECTURES_ADMIN = [(re.compile(m), e) for m, e in [
@@ -441,7 +454,9 @@ def verifier_route(u: dict, methode: str, chemin: str) -> None:
     e = ecrans_de_route(chemin.removeprefix("/api"))
     if e is None:
         return
-    if not droits_utilisateur(u["id"]) & set(e):
+    if not droits_ecriture(u["id"]) & set(e):
+        if droits_utilisateur(u["id"]) & set(e):
+            raise ErreurMetier("Lecture seule : l'audit interne accède aux dossiers et données sans les modifier (Instr. BCC 008, art. 56).", 403)
         noms = {x["id"]: x["nom"] for x in ecrans()}
         raise ErreurMetier(f"Droit manquant : {noms.get(e[0], e[0])} (Administration > Sécurité > Profils et droits).", 403)
     u["droit_route"] = True

@@ -104,8 +104,17 @@ function verifierDroit(cle: string) {
   if (!u) throw new SessionFermee();
   const d = droitsDe(u);
   if (!e.some((x) => d.includes(x))) { noterSecurite("acces_refuse", u.login, u.id, `${cle} : droit manquant`); throw new ErreurMetier(`Droit manquant : ${NOMS_ECRANS[e[0]!] ?? e[0]} (Administration > Sécurité > Profils et droits).`); }
+  // L'audit interne lit les dossiers et données de LECTURES_AUDIT sans les modifier (Instr. BCC 008, art. 56 ; registre T372). Comme droits.droits_ecriture
+  const auditeur = E.profils.find((p) => p.id === u.profilId && !p.supprime)?.code === "auditeur";
+  if (cle in DROITS_METHODES && auditeur && !e.some((x) => d.includes(x) && !LECTURES_AUDIT.has(x))) {
+    noterSecurite("acces_refuse", u.login, u.id, `${cle} : lecture seule`);
+    throw new ErreurMetier("Lecture seule : l'audit interne accède aux dossiers et données sans les modifier (Instr. BCC 008, art. 56).");
+  }
   return cle in DROITS_METHODES;
 }
+/** L'audit interne « accède, pour les besoins de sa mission, aux archives, dossiers et données » (Instr. BCC 008, art. 56 ; Instr. BCC 15, art. 81 ;
+ *  loi 22/068, art. 44, 4°) : le profil auditeur lit ces écrans, qui ont des écritures, et n'en écrit aucune (registres T209, T372). Comme droits.LECTURES_AUDIT */
+const LECTURES_AUDIT = new Set(["S86", "S87", "S88", "S89", "SC06", "SN01", "SC03", "S99", "S100", "SL01", "S64", "SC01"]);
 // Écart E17 : journal de sécurité (Instr. BCC 008, art. 16). Le serveur note aussi les refus de mot de passe, les blocages et la limite de requêtes (noyau/securite.py).
 const EVENEMENTS_SECURITE: Record<string, string> = { connexion: "Connexion", connexion_refusee: "Connexion refusée (mot de passe)", connexion_impossible: "Connexion impossible",
   connexion_bloquee: "Connexion bloquée (trop d'essais)", acces_refuse: "Accès refusé (droit manquant)", limite_requetes: "Limite de requêtes dépassée",
@@ -12694,7 +12703,7 @@ const profils = {
 // ---------- Administration > Profil > Assigner droit ; Modifier droit d'un profil (S04, manuel p. 15 et 16). Règles identiques côté serveur (noyau/droits.py). ----------
 const GESTION_ACCES = new Set(["S03", "S04", "S05", "S06", "S07"]);
 /** Profils de contrôle et le seul droit d'écriture de chacun (Instr. BCC 008, art. 17, 18, 28, 49 ; registre T272), comme droits.CONTROLE */
-const CONTROLE: Record<string, string[]> = { auditeur: [], controle_permanent: [], conformite: ["SC01"], gestion_risques: ["SC06"] };
+const CONTROLE: Record<string, string[]> = { auditeur: [...LECTURES_AUDIT], controle_permanent: [], conformite: ["SC01"], gestion_risques: ["SC06"] };
 const droits = {
   lire(profil?: number) {
     lectureAdmin(["S04"]);
@@ -12723,7 +12732,8 @@ const droits = {
     const permis = CONTROLE[p.code ?? ""];
     if (permis && d.droits.some((x) => ecrits.has(x) && !permis.includes(x) && !GESTION_ACCES.has(x)))
       throw new ErreurMetier("Un profil de contrôle (contrôle permanent, conformité, gestion des risques, audit interne) ne porte aucun droit d'opération : le contrôle de premier niveau ne se fusionne avec aucun autre niveau (Instr. BCC 008, art. 17 et 18).");
-    if (d.droits.includes("SC01") && d.droits.some((x) => x !== "SC01" && ecrits.has(x)))
+    const v = p.code === "auditeur" ? d.droits.filter((x) => !LECTURES_AUDIT.has(x)) : d.droits;   // l'auditeur lit la conformité sans la tenir (art. 56)
+    if (v.includes("SC01") && v.some((x) => x !== "SC01" && ecrits.has(x)))
       throw new ErreurMetier("Un profil qui tient la conformité ne porte aucun droit d'opération : le contrôle de deuxième niveau n'exerce pas de fonctions opérationnelles (Instr. BCC 008, art. 17 et 18).");
     p.droits = [...new Set(d.droits)].sort();
     enregistrer(); return droits.lire(pid!);

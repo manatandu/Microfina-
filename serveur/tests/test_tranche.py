@@ -2642,9 +2642,10 @@ def test_profils_instruction_008(clients):
     """Instr. BCC 008, art. 66 : enregistrement, autorisation, vérification et manipulation des valeurs sur des profils distincts ; art. 17, 18 et 22 :
     contrôle permanent, conformité et gestion des risques, sans fonction opérationnelle (demande du porteur du 28/11/2026, registre T271)"""
     from noyau.bd import lignes
-    from noyau.droits import ROUTES
+    from noyau.droits import LECTURES_AUDIT, ROUTES
     d = {r["code"]: set(r["d"].split(",")) for r in lignes("""select p.code, string_agg(x.droit_code, ',') as d from profil p
               join profil_droit x on x.profil_id = p.id group by p.code""")}
+    d["auditeur"] -= LECTURES_AUDIT          # l'audit interne les lit sans les écrire (Instr. BCC 008, art. 56 ; registre T372)
     saisies = {"S37", "S46", "S52", "S53", "S56", "S86", "S105", "S106", "S107", "S109", "S116", "S117"}
     controles = {"S40", "S57", "S87", "S88", "S90", "S113", "S114"}
     valeurs = {"S73", "S74", "S75", "S76", "S77", "S78", "S82"}
@@ -2660,7 +2661,7 @@ def test_profils_instruction_008(clients):
     connecter(clients["chef"], "gmbuyi")
     pid = lambda code: ident("select id from profil where code = %s", (code,))
     for code in ("conformite", "controle_permanent", "gestion_risques", "auditeur"):
-        r = clients["chef"].post(f"/api/droits/{pid(code)}", {"droits": sorted(d[code] | {"S74"})}, **H)
+        r = clients["chef"].post(f"/api/droits/{pid(code)}", {"droits": sorted(d[code] | {"S74"} | (LECTURES_AUDIT if code == "auditeur" else set()))}, **H)
         assert r.status_code == 422 and "art. 17 et 18" in r.json()["message"], code
     # Art. 16 : sans responsable attitré, la gestion des risques assume la sécurité informatique ; un profil d'opération, jamais
     r = clients["chef"].post(f"/api/droits/{pid('gestion_risques')}", {"droits": sorted(d["gestion_risques"] | {"S03", "S04", "S05"})}, **H)
@@ -3427,6 +3428,12 @@ def test_droits_profils(clients):
     assert r.status_code == 403 and "Frais et opérations" in r.json()["message"]
     chef.post(f"/api/droits/{pr[CHEF]}", {"droits": l["octroyes"]}, **H)
     assert jp.post("/api/parametrage/frais", {"typeOperation": "DEPOT", "libelle": "X"}, **H).status_code != 403
+    # V038-4 : le profil auditeur tient ses lectures des dossiers et données ; un droit d'opération lui reste refusé (Instr. BCC 008, art. 17, 18 et 56)
+    aud = ident("select id from profil where code = 'auditeur'")
+    la = chef.get(f"/api/droits?profil={aud}", **H).json()["octroyes"]
+    assert {"S86", "S88", "SC01", "SC06", "SN01"} <= set(la)
+    assert chef.post(f"/api/droits/{aud}", {"droits": la}, **H).json()["octroyes"] == la
+    assert "Un profil de contrôle" in chef.post(f"/api/droits/{aud}", {"droits": la + ["S73"]}, **H).json()["message"]
 
 
 def test_utilisateurs_creation(clients):
@@ -6061,12 +6068,12 @@ def test_centrale_impayes_suretes(clients, journee):
 
 
 def test_profil_auditeur(clients):
-    """Profil de départ AUDITEUR en lecture seule (demande du porteur du 25/11/2026 ; capture p. 15) : ses écrans ne figurent dans aucune route d'écriture,
-    toute écriture lui est refusée, la lecture lui est ouverte (registre T209)"""
+    """Profil de départ AUDITEUR en lecture seule (demande du porteur du 25/11/2026 ; capture p. 15) : hors LECTURES_AUDIT, ses écrans ne figurent dans aucune
+    route d'écriture ; il lit les dossiers et données (Instr. BCC 008, art. 56 ; V038-4) sans les modifier ; toute écriture lui est refusée (registres T209, T372)"""
     from django.db import connection
-    from noyau.droits import DROITS_DEPART, ROUTES
+    from noyau.droits import DROITS_DEPART, LECTURES_AUDIT, ROUTES
     lus = set(DROITS_DEPART["auditeur"])
-    assert lus and not lus & {e for _, l in ROUTES for e in l}
+    assert LECTURES_AUDIT <= lus and not (lus - LECTURES_AUDIT) & {e for _, l in ROUTES for e in l}
     assert ident("""select string_agg(d.droit_code, ',' order by d.droit_code) from profil p join profil_droit d on d.profil_id = p.id
                     where p.code = 'auditeur'""") == ",".join(sorted(lus))
     connection.cursor().execute("""update utilisateur_profil set profil_id = (select id from profil where code = 'auditeur')
@@ -6076,6 +6083,25 @@ def test_profil_auditeur(clients):
     r = a.post("/api/credit-referentiels/demarches", {"libelle": "Essai"}, **H)
     assert r.status_code == 403 and "Droit manquant" in r.json()["message"]
     assert a.get("/api/referentiel", **H).status_code == 200
+    # V038-4 : il lit les dossiers de crédit, les incidents, les normes, les plaintes, les provisions, les engagements, le litigieux, la conformité, le relevé
+    for route in ("/api/credit/dossiers?statut=controlee", "/api/conformite/incidents", "/api/comptabilite/normes-prudentielles?date=2026-11-05", "/api/plaintes",
+                  "/api/credit/engagements", "/api/conformite/apparentes", f"/api/epargne/releve?compteId={C('0412-000318-01')}&du=2026-01-01&au=2026-12-31"):
+        r = a.get(route, **H)
+        assert r.status_code == 200, (route, r.content)
+    for route in ("/api/credit/provisions?date=2026-12-31", "/api/credit/litigieux/retards"):   # le droit passe ; il faut une journée
+        assert "Aucune journée ouverte" in a.get(route, **H).json()["message"], route
+    # ... sans rien modifier
+    lecture_seule = "Lecture seule : l'audit interne accède aux dossiers et données sans les modifier (Instr. BCC 008, art. 56)."
+    for route, corps in ((f"/api/credit/dossiers/1/approbation", {"montantApprouve": 1}), ("/api/conformite/incidents/1/traitement", {"traitement": "x"}),
+                         (f"/api/conformite/apparentes/{T('0412-000318')}", {"lien": "personnel"}), ("/api/plaintes", {})):
+        r = a.post(route, corps, **H)
+        assert (r.status_code, r.json()["message"]) == (403, lecture_seule), route
+    # un second profil garde ses écritures : auditeur et agent de crédit, la demande de crédit (S86) s'écrit par l'agent
+    connection.cursor().execute("""insert into utilisateur_profil (utilisateur_id, profil_id) select u.id, p.id from utilisateur u, profil p
+                                   where u.login = 'bkasongo' and p.code = 'agent_credit'""")
+    r = a.post("/api/credit/dossiers", {}, **H)
+    assert r.status_code == 422 and "Lecture seule" not in r.json()["message"]
+    assert a.post("/api/conformite/incidents/1/traitement", {"traitement": "x"}, **H).json()["message"] == lecture_seule   # SC06 : le seul auditeur
 
 
 def test_journal_audit(clients):

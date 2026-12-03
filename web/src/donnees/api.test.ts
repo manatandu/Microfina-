@@ -5465,6 +5465,22 @@ describe("journée de guichet", () => {
     expect((await api.journees.fermer(j3.id)).statut).toBe("fermee");
   });
 
+  it("audit interne (Instr. BCC 008, art. 56 ; registre T372) : l'auditeur lit les dossiers et données sans pouvoir les modifier", async () => {
+    await journeeOuverte(); await connecter("jpmukendi");
+    const x = (await api.incidents.declarer({ type: "incident_operationnel", description: "Écart de caisse du 05/11" })).incidents[0]!;
+    const aud = _etat().profils.find((p) => p.code === "auditeur")!;
+    _etat().utilisateurs.find((v) => v.login === "bkasongo")!.profilId = aud.id;
+    await connecter("bkasongo");
+    expect((await api.incidents.lister()).incidents.some((y) => y.id === x.id)).toBe(true);
+    await expect(api.incidents.traiter(x.id, { traitement: "Revu" })).rejects.toThrow("Lecture seule : l'audit interne accède aux dossiers et données sans les modifier (Instr. BCC 008, art. 56).");
+    await expect(api.incidents.declarer({ type: "incident_operationnel", description: "Contrôle" })).rejects.toThrow("Lecture seule");
+    await connecter("gmbuyi");
+    const l = await api.droits.lire(aud.id);
+    expect(["S86", "SC06", "SN01", "SC01"].every((c) => l.octroyes.includes(c))).toBe(true);
+    await api.droits.enregistrer(aud.id, { droits: l.octroyes });
+    await expect(api.droits.enregistrer(aud.id, { droits: [...l.octroyes, "S73"] })).rejects.toThrow("Un profil de contrôle");
+  });
+
   it("incidents et dépassements (B17 ; Instr. BCC 008, art. 43 et 49) : déclaration, traitement tracé, régularisation", async () => {
     await journeeOuverte(); await connecter("jpmukendi");
     await expect(api.incidents.declarer({ type: "incident_operationnel", description: " " })).rejects.toThrow("Description");
