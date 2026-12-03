@@ -10099,6 +10099,7 @@ const MEMOS_CONSO: [Exclude<keyof MemoReseau, "positions">, string][] = [["appar
   ["correspondant", "Plus gros avoir chez un correspondant hors réseau"]];
 const CHANGE_CONSO = "Position de change", DEVISES_MAX_CONSO = 30;
 const PRODUCTIFS_CONSO = ["30", "31", "32", "530", "560"], ENCOURS_NET_CONSO = ["30", "31", "32", "38", "39"], FONDS_SECURITE = "172";
+const FONDS_DECES = "1720";   // PCCI, compte 1720 : fonds de garantie « Décès », hors du fonds de sécurité (Instr. BCC 0011, art. 28 et 31 ; T369). Comme le serveur
 type CategorieRapport = [string, string[], string[]];
 const DEPOTS_RAPPORT: CategorieRapport[] = [["Epargnes et comptes ordinaires", ["330", "331", "334"], ["610"]], ["Comptes sur livrets", ["332"], ["611"]], ["Dépôts à terme", ["34"], ["612"]],
   ["Dépôts à régime spécial", ["35"], ["613"]], ["Autres comptes de la clientèle ou des membres", ["36"], ["615"]]];
@@ -10279,7 +10280,7 @@ function cotisationsReseau(bs: Pick<BalanceReunie, "propre" | "sigle" | "denomin
   const an = Number(au.slice(0, 4));
   const lignes = bs.filter((b) => !b.propre).map((b) => { const net = Math.max(somme(b.lignes.filter((l) => ENCOURS_NET_CONSO.some((x) => l.pcci.startsWith(x))).map((l) => l.debit - l.credit)), 0), ap = b.memo.actifProductif;
     return { sigle: b.sigle, denomination: b.denomination, encoursNet: net, securite: Math.floor((net + 50) / 100), actifProductif: ap, generale: Math.floor((ap * 6 + 50) / 100) }; });
-  const dotation = somme(bs.find((b) => b.propre)!.lignes.filter((l) => l.pcci.startsWith(FONDS_SECURITE)).map((l) => l.credit - l.debit));
+  const dotation = somme(bs.find((b) => b.propre)!.lignes.filter((l) => l.pcci.startsWith(FONDS_SECURITE) && !l.pcci.startsWith(FONDS_DECES)).map((l) => l.credit - l.debit));
   const plafond = actifReseau === null ? null : Math.floor((actifReseau + 5) / 10);
   return { exercice: an, echeance: `${an + 1}-06-30`, lignes, securite: somme(lignes.map((x) => x.securite)), generale: somme(lignes.map((x) => x.generale)),
     fonds: { dotation, actifReseau, plafond, obligatoire: plafond === null ? null : dotation < plafond } };

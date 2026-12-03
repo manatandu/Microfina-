@@ -27,7 +27,8 @@ Suite (demande du porteur du 27/11/2026 ; registre T237), ce que les textes dema
 - Instr. BCC 0011, art. 29 : cotisation annuelle au fonds de sécurité, 1 % de l'encours de crédit net à la fin de l'exercice, reçue au plus tard six mois
   après la clôture ; art. 31 : dotation plafonnée à 10 % de l'actif total du réseau ; art. 37 : cotisation générale, 6 % de l'actif productif, « calculée
   sur base des moyennes mensuelles des 12 mois de l'année précédente », l'actif productif étant « les crédits sains, les placements sous forme de dépôts ».
-  PCCI, compte 17 : le compte 172 reçoit « le montant des participations aux fonds de garantie mutuels ».
+  PCCI, compte 17 : le compte 172 reçoit « le montant des participations aux fonds de garantie mutuels » ; le 1720, fonds de garantie « Décès »,
+  n'est pas le fonds de sécurité et ne compte pas dans sa dotation (registre T369).
 - Instr. BCC 0011, art. 47 : état des sommes déposées par les assujettis et état des crédits consentis et des placements, par catégories, avec le « taux
   de rendement annuel moyen obtenu par chacune des catégories ». Encours moyen : moyenne du début et de la fin de la période (Instr. BCC 004, annexe)."""
 import csv
@@ -56,6 +57,7 @@ DEVISES_MAX = 30
 PRODUCTIFS = ("30", "31", "32", "530", "560")        # Instr. BCC 0011, art. 37 : crédits sains, placements sous forme de dépôts
 ENCOURS_NET = ("30", "31", "32", "38", "39")         # art. 29 : encours de crédit, net des provisions (PCCI, compte 38)
 FONDS_SECURITE = "172"                               # PCCI, compte 17 : participations aux fonds de garantie mutuels
+FONDS_DECES = "1720"                                 # PCCI, compte 1720 : fonds de garantie « Décès », hors du fonds de sécurité (Instr. BCC 0011, art. 28 et 31 ; T369)
 # Instr. BCC 0011, art. 47 : catégories du PCCI, avec les comptes d'intérêts que le PCCI leur donne (comptes 61, 70, 71 et 73)
 DEPOTS = [("Epargnes et comptes ordinaires", ("330", "331", "334"), ("610",)), ("Comptes sur livrets", ("332",), ("611",)), ("Dépôts à terme", ("34",), ("612",)),
           ("Dépôts à régime spécial", ("35",), ("613",)), ("Autres comptes de la clientèle ou des membres", ("36",), ("615",))]
@@ -388,7 +390,7 @@ def cotisations(bs: list[dict], actif_reseau, au: date):
         lg.append({"sigle": b["sigle"], "denomination": b["denomination"], "encoursNet": net, "securite": (net + 50) // 100, "actifProductif": ap,
                    "generale": (ap * 6 + 50) // 100})
     propre = next(b for b in bs if b["propre"])
-    dotation = sum(l["credit"] - l["debit"] for l in propre["lignes"] if l["pcci"].startswith(FONDS_SECURITE))
+    dotation = sum(l["credit"] - l["debit"] for l in propre["lignes"] if l["pcci"].startswith(FONDS_SECURITE) and not l["pcci"].startswith(FONDS_DECES))
     plafond = None if actif_reseau is None else (actif_reseau + 5) // 10
     return {"exercice": au.year, "echeance": date(au.year + 1, 6, 30).isoformat(), "lignes": lg, "securite": sum(x["securite"] for x in lg),
             "generale": sum(x["generale"] for x in lg),

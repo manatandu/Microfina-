@@ -5773,6 +5773,13 @@ describe("journée de guichet", () => {
     expect([ra.depots.at(-1)!.fin, ra.placements[0]!.interets]).toEqual([seules.depots, 3_000_000]);     // les dépôts des membres ; les intérêts reçus de l'affiliée (compte 704)
     // 6 ter. Cotisations des assujettis (Instr. BCC 0011, art. 29, 31 et 37) : à la fin de l'exercice seulement
     expect(r.cotisations).toBeNull();
+    // V030-3 : la dotation du fonds de sécurité se lit au 172, sans le 1720, fonds de garantie « Décès » (Instr. BCC 0011, art. 28 et 31 ; T369)
+    await api.comptes.enregistrer({ parent: "172", suite: "10001", libelle: "Fonds de sécurité du réseau", ouvert: true, saisissable: true });
+    const jf = _etat().journees.find((x) => x.id === j.id)!;
+    jf.statut = "ouverte";
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Fonds de garantie", piece: "ESSAI-172", saisiPar: 1, validePar: 2, lignes: [{ compte: "570", sens: "D", devise: "CDF", montant: 550, montantCdf: 550 },
+      { compte: "1720", sens: "C", devise: "CDF", montant: 400, montantCdf: 400 }, { compte: "17210001", sens: "C", devise: "CDF", montant: 150, montantCdf: 150 }] });
+    jf.statut = "fermee";
     const fin = { au: "2026-12-31" };
     const bol31 = fichier("BOL", "COOPEC Bolingo", [["57000001", "570", "Caisse", 6_000_000, 0, "N"], ["32000001", "320", "Crédits de trésorerie", 20_000_000, 0, "N"],
       ["38000001", "380", "Provisions sur créances en retard", 0, 1_000_000, "N"], ["56000001", "5600", "COOCEC, compte à vue", 10_000_000, 0, "O"], ["33000001", "330", "Épargne des membres", 0, 38_000_000, "N"],
@@ -5782,7 +5789,7 @@ describe("journée de guichet", () => {
     expect([cot.exercice, cot.echeance, cot.securite, cot.generale]).toEqual([2026, "2027-06-30", 190_000, 720_000]);
     // 1 % de l'encours de crédit net (20 000 000 moins 1 000 000 de provisions) ; 6 % de l'actif productif moyen
     expect(cot.lignes).toEqual([{ sigle: "BOL", denomination: "COOPEC Bolingo", encoursNet: 19_000_000, securite: 190_000, actifProductif: 12_000_000, generale: 720_000 }]);
-    expect(cot.fonds).toEqual({ dotation: 0, actifReseau: actif, plafond: Math.floor((actif + 5) / 10), obligatoire: true });
+    expect(cot.fonds).toEqual({ dotation: 150, actifReseau: actif, plafond: Math.floor((actif + 5) / 10), obligatoire: true });
     // l'actif productif moyen de l'institution : moyenne des douze fins de mois de l'exercice (art. 37) ; ici, deux fins de mois portent les soldes de novembre
     const lg31 = (await co.exporter(fin)).contenu.split("\r\n"), t31 = lg31.indexOf("Compte;PCCI;Libellé;Débit;Crédit;Réseau");
     const productif = lg31.slice(t31 + 1, -2).map((l) => l.split(";")).filter((c) => ["30", "31", "32", "530", "560"].some((x) => c[0]!.startsWith(x)))

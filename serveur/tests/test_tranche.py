@@ -8882,7 +8882,9 @@ def test_consolidation_du_reseau(clients, journee):
     from noyau import consolidation as conso
     from datetime import date as jour_
     vide = {"apparentes": 0, "plusGros": 0, "decote": 0, "caisseCouverte": 0, "actifProductif": 0, "positions": {}}
-    bs = [{"propre": True, "sigle": "F", "denomination": "F", "memo": vide, "lignes": [{"pcci": "1720", "debit": 0, "credit": 150, "reseau": False}]},
+    # V030-3 : le 1720, fonds de garantie « Décès », n'est pas le fonds de sécurité ; un autre sous-compte du 172 en est (PCCI, compte 172 ; T369)
+    bs = [{"propre": True, "sigle": "F", "denomination": "F", "memo": vide, "lignes": [{"pcci": "1720", "debit": 0, "credit": 400, "reseau": False},
+                                                                                      {"pcci": "172", "debit": 0, "credit": 150, "reseau": False}]},
           {"propre": False, "sigle": "A", "denomination": "A", "memo": {**vide, "actifProductif": 1_049}, "lignes": [{"pcci": "320", "debit": 1_050, "credit": 0, "reseau": False}]}]
     x = conso.cotisations(bs, 1_000, jour_(2026, 12, 31))
     assert x["fonds"] == {"dotation": 150, "actifReseau": 1_000, "plafond": 100, "obligatoire": False}          # art. 31 : au-delà de 10 % de l'actif du réseau
