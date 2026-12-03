@@ -281,12 +281,14 @@ def contrat(u, cid: int) -> dict:
     c = une("select * from credit where id = %s and institution_id = %s", (cid, u["institution_id"]))
     if not c:
         raise ErreurMetier("Crédit introuvable.")
-    p = une("select penalite_retard, penalite_anticipation, taux_regle from produit_credit where id = %s", (c["produit_id"],))
+    taux_regle = valeur("select taux_regle from produit_credit where id = %s", (c["produit_id"],))
     v = vue(c)
     if c["statut"] == "vise":
         v["echeancier"] = echeancier_recale(u, c, jour(u))
     return {"entete": entete(u["institution_id"]), "client": client(c["tiers_id"]), "coopec": est_coopec(u), "credit": v, "retenues": retenues(c),
-            "penaliteRetard": float(p["penalite_retard"] or 0), "penaliteAnticipation": float(p["penalite_anticipation"] or 0), "tauxRegle": bool(p["taux_regle"]),
+            # conditions de pénalité figées sur le crédit ; l'anticipation, celle que le calcul applique (Code civil, livre III, art. 33 et 50 ; registre T380)
+            "penaliteRetard": float(c["penalite_retard"]),
+            "penaliteAnticipation": float(min(c["penalite_anticipation"], 50)) if c["interet_anticipation"] else 0.0, "tauxRegle": bool(taux_regle),
             "garanties": [{"type": g["type"], "montant": g["montant"], "caution": titulaire(g["caution_id"]) if g["caution_id"] else ""}
                           for g in lignes("select * from garantie where credit_id = %s and liberee_le is null order by id", (c["id"],))]
             # A4 : nantissement du matériel professionnel, avec les mentions de la loi 11/020, art. 50

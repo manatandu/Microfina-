@@ -69,6 +69,12 @@ def entier_ou_rien(d, k):
     return v
 
 
+def penalites(p: dict) -> tuple:
+    """Conditions de pénalité du produit, figées sur le crédit à sa mise en place : la convention tient lieu de loi et la modification du produit ne la
+    révoque pas (Code civil, livre III, art. 33 et 50 ; registre T380)"""
+    return p["penalite_retard"], p["penalite_anticipation"], p["interet_anticipation"]
+
+
 def creer_depuis_demande(u, x: dict) -> int:
     """Plan d'allègement, point 6.1 : le crédit naît à la décision, avec ce que la demande a recueilli (différé, objet, comptes, assureur, ligne de
     financement) ; la zone est celle du membre, l'agent celui qui a saisi la demande. Mêmes contrôles qu'à l'ancienne mise en place (S89)."""
@@ -84,15 +90,16 @@ def creer_depuis_demande(u, x: dict) -> int:
     cid = valeur("""insert into credit (institution_id, demande_id, numero, tiers_id, produit_id, montant, devise, duree_mois, date_effet, date_debut, nb_echeances,
                     zone_id, agent_id, ligne_financement, statut, cycle_id, periodicite, taux_interet, taux_differe, differe_mois, ligne_budget_id, bailleur, structure,
                     compte_epargne_id, compte_solidarite_id, epargne_obligatoire, fonds_solidarite, frais, assurance, assureur_id, objet_id, teg_r, teg_a, parts,
-                    mis_en_place_par, mis_en_place_le, usage_precis, frais_detail)
+                    mis_en_place_par, mis_en_place_le, usage_precis, frais_detail, penalite_retard, penalite_anticipation, interet_anticipation)
                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'mis_en_place', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s) returning id""",
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], x["id"], numero, x["tiers_id"], p["id"], x["montant_approuve"], p["devise"], x["duree_mois"], s["dateEffet"], s["dateDebut"],
                   s["nombreTraites"], zone, x["agent_id"] or x["saisi_par"], f"{lb['numero']} {lb['libelle']}" if lb else None, x["cycle_id"], s["periodicite"],
                   p["taux_interet"], p["taux_differe"], s["differe"], x["ligne_budget_id"], bailleur, STRUCTURES[0],
                   x["compte_epargne_id"] if s["epargneObligatoire"] else None, x["compte_solidarite_id"] if fonds and p["solidarite_destination"] == "membre" else None, s["epargneObligatoire"], fonds,
                   s["frais"], s["assurance"], x["assureur_id"] if p["type_assurance_id"] else None, x["objet_id"], s["tegR"], s["tegA"],
-                  Jsonb(json_lu(x["parts"]) or []), x["saisi_par"], jour(u), x["usage_precis"] or "", Jsonb(s["fraisLignes"])))
+                  Jsonb(json_lu(x["parts"]) or []), x["saisi_par"], jour(u), x["usage_precis"] or "", Jsonb(s["fraisLignes"]),
+                  *penalites(p)))
     for l in s["echeancier"]:
         executer("insert into echeance (credit_id, rang, date_due, capital, interet) values (%s, %s, %s, %s, %s)", (cid, l["rang"], l["date"], l["capital"], l["interet"]))
     executer("update demande_credit set statut = 'mise_en_place' where id = %s", (x["id"],))
@@ -172,13 +179,13 @@ def mettre_en_place(u, did: int, d) -> dict:
     cid = valeur("""insert into credit (institution_id, demande_id, numero, tiers_id, produit_id, montant, devise, duree_mois, date_effet, date_debut, nb_echeances,
                     zone_id, agent_id, ligne_financement, statut, cycle_id, periodicite, taux_interet, taux_differe, differe_mois, ligne_budget_id, bailleur, structure,
                     compte_epargne_id, compte_solidarite_id, epargne_obligatoire, fonds_solidarite, frais, assurance, assureur_id, objet_id, teg_r, teg_a, parts,
-                    mis_en_place_par, mis_en_place_le, usage_precis, frais_detail)
+                    mis_en_place_par, mis_en_place_le, usage_precis, frais_detail, penalite_retard, penalite_anticipation, interet_anticipation)
                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'mis_en_place', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s) returning id""",
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], x["id"], numero, x["tiers_id"], p["id"], x["montant_approuve"], p["devise"], x["duree_mois"], s["dateEffet"], s["dateDebut"],
                   s["nombreTraites"], zone, agent, f"{lb['numero']} {lb['libelle']}" if lb else None, x["cycle_id"], s["periodicite"], p["taux_interet"], p["taux_differe"],
                   s["differe"], ligne, bailleur, structure, ce if s["epargneObligatoire"] else None, cs if a["fondsSolidarite"] and not a["fondsCommun"] else None, s["epargneObligatoire"],
-                  a["fondsSolidarite"], s["frais"], s["assurance"], assureur, objet, s["tegR"], s["tegA"], Jsonb(json_lu(x["parts"]) or []), u["id"], jour(u), usage, Jsonb(s["fraisLignes"])))
+                  a["fondsSolidarite"], s["frais"], s["assurance"], assureur, objet, s["tegR"], s["tegA"], Jsonb(json_lu(x["parts"]) or []), u["id"], jour(u), usage, Jsonb(s["fraisLignes"]), *penalites(p)))
     for l in s["echeancier"]:
         executer("insert into echeance (credit_id, rang, date_due, capital, interet) values (%s, %s, %s, %s, %s)", (cid, l["rang"], l["date"], l["capital"], l["interet"]))
     executer("update demande_credit set statut = 'mise_en_place' where id = %s", (x["id"],))

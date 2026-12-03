@@ -3626,6 +3626,38 @@ describe("journée de guichet", () => {
     expect((await api.remboursementsCredit.ajouterMemo(cid, { texte: "Client prévenu" }))[0]!.texte).toBe("Client prévenu");
   });
 
+  it("V054-1, V054-4 : conditions de pénalité figées sur le crédit à la mise en place ; la modification du produit vaut pour les crédits établis après (Code civil, livre III, art. 33 et 50 ; registre T380), comme le serveur", async () => {
+    const cid = await creditDebloque({ ...PRODUIT_CREDIT, penaliteRetard: 3, penaliteAnticipation: 10, interetAnticipation: true });
+    const c = _etat().credits.find((x) => x.id === cid)!, pid = c.produitId;
+    await connecter("jpmukendi");
+    await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, penaliteRetard: 5, penaliteAnticipation: 20, interetAnticipation: false }, pid);
+    // un crédit établi après la modification prend les nouvelles conditions
+    const objet = c.objetId;
+    await connecter("bkasongo");
+    const ctx = await api.dossiers.contexte();
+    const pr = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, vi = ctx.villes.find((x) => x.provinceId === pr)!.id;
+    const e = { nbHommes: 0, nbFemmes: 1, montantHommes: 0, montantFemmes: 100000000, nbGroupes: 0 };
+    const x = await api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1", ...(await infosCredit(objet)) });
+    await connecter("stshibanda");
+    await api.dossiers.controler(x.id, VERIF);
+    await connecter("jpmukendi");
+    const n = (await api.dossiers.approuver(x.id, { montantApprouve: 100000000, ...DECISION })).creditId!;
+    const nc = _etat().credits.find((y) => y.id === n)!;
+    expect([nc.penaliteRetard, nc.penaliteAnticipation, nc.interetAnticipation]).toEqual([5, 20, false]);
+    expect((await api.deblocage.contrat(n)).penaliteAnticipation).toBe(0);   // case NON : 0, comme le calcul
+    for (const e of c.echeancier) { const [a, m, j] = e.date.split("-").map(Number) as [number, number, number]; e.date = new Date(Date.UTC(a, m - 3, j)).toISOString().slice(0, 10); }
+    await connecter("engalula");
+    const d = await api.remboursementsCredit.detail(cid);
+    expect(d.du.penalite).toBe(Math.round(d.echeancier[0]!.capital * 0.03 * 31 / 30));   // 3 %, pas 5 %
+    const r = await api.remboursementsCredit.proposer(cid, { montant: d.toutSurLeCredit });
+    expect(r.anticipation).toBe(Math.round((d.interetRestant - d.du.interet!) * 0.1));    // 10 % des intérêts restant dus, pas 0
+    expect(r.anticipation).toBeGreaterThan(0);
+    const k = await api.deblocage.contrat(cid);
+    expect([k.penaliteRetard, k.penaliteAnticipation]).toEqual([3, 10]);
+    await connecter("bkasongo");
+    expect((await api.remboursementsCredit.consultation(cid)).interetAnticipation).toBe(true);
+  });
+
   it("déblocage en espèces au seuil (Instr. BCC 15 bis, art. 4, 6 et 7 ; registre E01-5) : transmis à l'examen renforcé, autorisé, puis débloqué", async () => {
     const cid = await creditVise();
     await connecter("engalula");

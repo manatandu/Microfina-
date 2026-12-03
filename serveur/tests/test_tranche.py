@@ -2408,7 +2408,8 @@ def test_deblocage_caisse(clients, journee):
                     where l.contrat_ref = %s""", (f"credit:{cid}",)) == 100000000
     assert balance_equilibree(caisse)
     c = chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()
-    assert c["credit"]["numero"] == "0412/L001/00001" and c["retenues"]["net"] == 99000000 and c["penaliteAnticipation"] <= 50
+    assert c["credit"]["numero"] == "0412/L001/00001" and c["retenues"]["net"] == 99000000
+    assert c["penaliteAnticipation"] == 0       # case « Percevoir int. par anticipation » à NON : le contrat dit ce que le calcul applique (T380)
 
 
 def test_frais_credit_figes(clients, journee):
@@ -2581,6 +2582,40 @@ def test_remboursement_caisse(clients, journee):
     # plan 6.4 : le chef d'agence ouvre la fiche du crédit depuis le portefeuille, et peut y noter un mémo
     assert chef.post(f"/api/credit/credits/{cid}/memos", {"texte": "Client prévenu par téléphone"}, **H).status_code == 200
     assert "Client prévenu" in [x["texte"] for x in caisse.post(f"/api/credit/credits/{cid}/memos", {"texte": "Client prévenu"}, **H).json()]
+
+
+def test_penalites_figees(clients, journee):
+    """V054-1, V054-4 : les conditions de pénalité du contrat sont figées sur le crédit à sa mise en place ; une modification du produit ensuite ne
+    les change pas, elle vaut pour les crédits établis après (Code civil, livre III, art. 33 et 50 ; registre T380)"""
+    from django.db import connection
+    caisse, chef, agent = clients["caisse"], clients["chef"], clients["agent"]
+    ancien = {**PRODUIT, "penaliteRetard": 3, "penaliteAnticipation": 10, "interetAnticipation": True}
+    cid = credit_debloque(clients, journee, ancien)
+    pid = ident("select produit_id from credit where id = %s", (cid,))
+    assert chef.post(f"/api/produits-credit/{pid}", {**PRODUIT, "penaliteRetard": 5, "penaliteAnticipation": 20, "interetAnticipation": False}, **H).status_code == 200
+    # un crédit établi après la modification prend les nouvelles conditions
+    ctx = agent.get("/api/credit/dossiers/contexte", **H).json()
+    pr = next(x for x in ctx["provinces"] if x["nom"] == "Kinshasa")["id"]; vi = next(x for x in ctx["villes"] if x["provinceId"] == pr)["id"]
+    t = T("0412-000318"); e = {"nbHommes": 0, "nbFemmes": 1, "montantHommes": 0, "montantFemmes": 100000000, "nbGroupes": 0}
+    x = agent.post("/api/credit/dossiers", {"produitId": pid, "tiersId": t, "duree": 12, "provinceId": pr, "villeId": vi, **e, "ressaisie": e, "consentementLe": "2026-11-01",
+                                            "consentementRef": "CR-1", **infos_credit(chef, t)}, **H)
+    assert x.status_code == 200, x.content
+    assert clients["resp"].post(f"/api/credit/dossiers/{x.json()['id']}/controle", VERIF, **H).status_code == 200
+    assert chef.post(f"/api/credit/dossiers/{x.json()['id']}/approbation", {"montantApprouve": 100000000, **DECISION}, **H).status_code == 200
+    n = ident("select id from credit where demande_id = %s", (x.json()["id"],))
+    assert ident("select array[penalite_retard, penalite_anticipation, interet_anticipation::int] from credit where id = %s", (n,)) == [5, 20, 0]
+    assert chef.get(f"/api/credit/credits/{n}/contrat", **H).json()["penaliteAnticipation"] == 0    # case NON : 0, comme le calcul
+    with connection.cursor() as cur:                                     # première échéance en retard de 31 jours
+        cur.execute("update echeance set date_due = (date_due - interval '2 months')::date where credit_id = %s", (cid,))
+    d = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()
+    assert d["du"]["penalite"] == round(d["echeancier"][0]["capital"] * 0.03 * 31 / 30)          # 3 %, pas 5 %
+    nonechu = d["interetRestant"] - d["du"]["interet"]
+    r = caisse.post(f"/api/credit/remboursement/{cid}/repartition", {"montant": d["toutSurLeCredit"]}, **H).json()
+    assert r["anticipation"] == round(nonechu * 0.10) > 0                                           # 10 % des intérêts restant dus, pas 0
+    k = chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()
+    assert (k["penaliteRetard"], k["penaliteAnticipation"]) == (3, 10)
+    assert agent.get(f"/api/credit/consultation/{cid}", **H).json()["interetAnticipation"] is True
+    assert ident("select array[penalite_retard, penalite_anticipation] from credit where id = %s", (cid,)) == [3, 10]
 
 
 def test_remboursement_banque(clients, journee):

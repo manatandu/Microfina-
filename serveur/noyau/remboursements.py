@@ -77,7 +77,7 @@ def charger_etats(ids: list[int]) -> dict:
         ech.setdefault(x["credit_id"], []).append(x)
     for x in lignes("select * from remboursement where credit_id = any(%s) order by credit_id, date_reglement, id", (ids,)):
         rb.setdefault(x["credit_id"], []).append(x)
-    pen = {x["id"]: x["penalite_retard"] for x in lignes("select id, penalite_retard from produit_credit where id in (select produit_id from credit where id = any(%s))", (ids,))}
+    pen = {x["id"]: x["penalite_retard"] for x in lignes("select id, penalite_retard from credit where id = any(%s)", (ids,))}   # figée sur le crédit (T380)
     return {"echeances": ech, "remboursements": rb, "penalites": pen}
 
 
@@ -106,8 +106,9 @@ def etat(c: dict, d: date, charge: dict | None = None) -> dict:
     # Pénalité de retard (CR-7) : au jour le jour, sur le capital échu impayé, entre les échéances et les paiements. Pas sur les intérêts échus : ils ne
     # produisent d'intérêts que par convention spéciale ou demande en justice, pour des intérêts dus au moins pour une année entière (Code civil, livre III,
     # art. 52 ; confrontation du 21/11/2026, T2 ; registre T74)
-    taux = Decimal((valeur("select penalite_retard from produit_credit where id = %s", (c["produit_id"],)) if charge is None
-                    else charge["penalites"].get(c["produit_id"])) or 0)
+    # Taux du contrat, figé sur le crédit à sa mise en place (Code civil, livre III, art. 33 et 50 ; registre T380)
+    taux = Decimal((valeur("select penalite_retard from credit where id = %s", (c["id"],)) if charge is None
+                    else charge["penalites"].get(c["id"])) or 0)
     points = sorted({e["date_due"] for e in echu} | {r["date_reglement"] for r in rb if r["date_reglement"] <= d} | {d})
     accrue = Decimal(0)
     for a, b in zip(points, points[1:]):
@@ -156,7 +157,7 @@ def recalcul(c: dict, non_echu: list[dict], capital: int) -> list[dict]:
 
 def anticipation(c: dict, s: dict, x: int) -> tuple[int, list[dict]]:
     """Pénalité d'anticipation pour x de capital non échu remboursé d'avance, et les échéances restantes recalculées (Instr. BCC 38, art. 14)"""
-    p = une("select penalite_anticipation, interet_anticipation from produit_credit where id = %s", (c["produit_id"],))
+    p = une("select penalite_anticipation, interet_anticipation from credit where id = %s", (c["id"],))   # figées sur le crédit (T380)
     nouv = recalcul(c, s["nonEchu"], s["capitalNonEchu"] - x)
     supprimes = s["interetNonEchu"] - sum(e["interet"] for e in nouv)
     taux = min(Decimal(p["penalite_anticipation"] or 0), Decimal(50)) if p["interet_anticipation"] else Decimal(0)
@@ -489,7 +490,7 @@ def consultation(u, cid: int, d: str | None = None) -> dict:
     exiger(u)
     c = credit_en_cours(u, cid)
     v = vue(u, c, date_reglement(u, d))
-    p = une("select interet_anticipation from produit_credit where id = %s", (c["produit_id"],))
+    p = une("select interet_anticipation from credit where id = %s", (c["id"],))      # figée sur le crédit (T380)
     return {**v, "rang": valeur("select count(*) from credit where tiers_id = %s and id <= %s and statut <> 'refuse'", (c["tiers_id"], c["id"])),
             "terme": FIXES["termes"][terme(c["duree_mois"]) - 1]["libelle"], "tauxAnnuel": float(Decimal(c["taux_interet"]) * 12),
             "periodiciteLibelle": PERIODICITES[c["periodicite"] or "M"]["libelle"], "differeMois": c["differe_mois"] or 0,   # le différé en mois, comme ailleurs (plan d'allègement, point 6.5)

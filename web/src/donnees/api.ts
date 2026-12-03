@@ -4029,6 +4029,13 @@ function recalculerCredit(x: DemandeCredit) {
     epargneObligatoire: s.epargneObligatoire, fondsSolidarite: fonds, frais: s.frais, assurance: s.assurance, tegR: s.tegR, tegA: s.tegA, fraisDetail: s.fraisLignes,
     echeancier: s.echeancier.map((l) => ({ rang: l.rang, date: l.date, capital: l.capital, interet: l.interet })) });
 }
+/** Conditions de pénalité du produit, figées sur le crédit à sa mise en place (Code civil, livre III, art. 33 et 50 ; registre T380). Comme mise_en_place.penalites */
+const penalitesProduit = (p: Etat["produitsCredit"][number]) => ({ penaliteRetard: Number(String(p.penaliteRetard ?? 0).replace(",", ".")),
+  penaliteAnticipation: Number(String(p.penaliteAnticipation ?? 0).replace(",", ".")), interetAnticipation: !!p.interetAnticipation });
+/** Celles d'un crédit ; un crédit enregistré avant la règle les prend de son produit, comme la reprise du serveur (0268_penalites_figees) */
+const penalitesCredit = (c: CreditPret) => c.penaliteRetard !== undefined && c.penaliteAnticipation !== undefined && c.interetAnticipation !== undefined
+  ? { penaliteRetard: c.penaliteRetard, penaliteAnticipation: c.penaliteAnticipation, interetAnticipation: c.interetAnticipation }
+  : penalitesProduit(E.produitsCredit.find((p) => p.id === c.produitId)!);
 /** Le crédit naît à la décision ; la vérification et la décision tiennent les deux premiers visas (plan d'allègement, point 6.1). Comme dossiers.creer_credit. */
 function creerCreditDemande(x: DemandeCredit) {
   const p = E.produitsCredit.find((y) => y.id === x.produitId)!, t = E.tiers.find((y) => y.id === x.tiersId)!;
@@ -4041,7 +4048,7 @@ function creerCreditDemande(x: DemandeCredit) {
     agentId: x.saisiPar, ligneBudgetId: lb?.id ?? null, ligneFinancement: lb ? `${String(lb.numero ?? "")} ${String(lb.libelle ?? "")}` : "", bailleur: "", structure: STRUCTURES[0]!,
     compteEpargneId: s.epargneObligatoire ? x.compteEpargneId ?? null : null, compteSolidariteId: fonds && p.solidariteDestination !== "commun" ? x.compteSolidariteId ?? null : null, epargneObligatoire: s.epargneObligatoire,
     fondsSolidarite: fonds, frais: s.frais, assurance: s.assurance, assureurId: p.typeAssuranceId ? x.assureurId ?? null : null, objetId: x.objetId!, usagePrecis: x.usagePrecis ?? "",
-    tegR: s.tegR, tegA: s.tegA, parts: x.parts, fraisDetail: s.fraisLignes, statut: "mis_en_place", misEnPlacePar: x.saisiPar, misEnPlaceLe: jourDossier(), debloqueLe: "",
+    tegR: s.tegR, tegA: s.tegA, parts: x.parts, fraisDetail: s.fraisLignes, ...penalitesProduit(p), statut: "mis_en_place", misEnPlacePar: x.saisiPar, misEnPlaceLe: jourDossier(), debloqueLe: "",
     echeancier: s.echeancier.map((l) => ({ rang: l.rang, date: l.date, capital: l.capital, interet: l.interet })) };
   E.credits.push(c); x.statut = "mise_en_place";
   E.visasCredit.push({ creditId: c.id, niveau: "responsable_credit", avis: "accepte", par: x.controlePar!, le: x.controleLe || jourDossier(), motif: "", referencePv: "", membres: [] },
@@ -4118,7 +4125,7 @@ const miseEnPlace = {
       ligneBudgetId: lb?.id ?? null, ligneFinancement: lb ? `${String(lb.numero ?? "")} ${String(lb.libelle ?? "")}` : "", bailleur: "", structure,
       compteEpargneId: s.epargneObligatoire ? d.compteEpargneId! : null, compteSolidariteId: a.fondsSolidarite && !a.fondsCommun ? d.compteSolidariteId! : null, epargneObligatoire: s.epargneObligatoire,
       fondsSolidarite: a.fondsSolidarite, frais: s.frais, assurance: s.assurance, assureurId: assureur, objetId: d.objetId!, usagePrecis: String(d.usagePrecis ?? "").trim().slice(0, 200), tegR: s.tegR, tegA: s.tegA, parts: x.parts,
-      fraisDetail: s.fraisLignes, statut: "mis_en_place", misEnPlacePar: u.id, misEnPlaceLe: jourDossier(), debloqueLe: "",
+      fraisDetail: s.fraisLignes, ...penalitesProduit(p), statut: "mis_en_place", misEnPlacePar: u.id, misEnPlaceLe: jourDossier(), debloqueLe: "",
       echeancier: s.echeancier.map((l) => ({ rang: l.rang, date: l.date, capital: l.capital, interet: l.interet })) };
     E.credits.push(c); x.statut = "mise_en_place"; enregistrer(); return vueCredit(c);
   },
@@ -4789,10 +4796,11 @@ const deblocage = {
     exiger();
     const c = E.credits.find((x) => x.id === id);
     if (!c) throw new ErreurMetier("Crédit introuvable.");
-    const p = E.produitsCredit.find((x) => x.id === c.produitId)!;
+    const p = E.produitsCredit.find((x) => x.id === c.produitId)!, k = penalitesCredit(c);
     const v = vueCredit(c);
     return { entete: enteteDocument(), client: ficheClient(c.tiersId), coopec: estCoopec(), credit: c.statut === "vise" ? { ...v, echeancier: echeancierRecale(c, jourDeblocage().date) } : v,
-      retenues: retenuesCredit(c), penaliteRetard: Number(String(p.penaliteRetard ?? 0).replace(",", ".")), penaliteAnticipation: Number(String(p.penaliteAnticipation ?? 0).replace(",", ".")),
+      // conditions figées sur le crédit ; l'anticipation, celle que le calcul applique (registre T380)
+      retenues: retenuesCredit(c), penaliteRetard: k.penaliteRetard, penaliteAnticipation: k.interetAnticipation ? Math.min(k.penaliteAnticipation, 50) : 0,
       tauxRegle: !!p.tauxRegle, garanties: E.garanties.filter((g) => g.creditId === c.id && !g.libereeLe)
         .map((g) => ({ type: g.type as string, montant: g.montant, caution: g.cautionId ? titulaire(E.tiers.find((t) => t.id === g.cautionId)!) : "", description: "", emplacement: "" }))
         // A4 : nantissement du matériel professionnel, avec les mentions de la loi 11/020, art. 50
@@ -5468,7 +5476,7 @@ function etatCredit(c: CreditPret, d: string) {
   let cumul = 0, depuis: string | null = null;
   for (const e of ech) { cumul += e.capital + e.interet; if (cumul > reg) { depuis = e.date < d ? e.date : null; break; } }
   const jr = depuis ? joursRemb(depuis, d) : 0;
-  const taux = Number(String(E.produitsCredit.find((x) => x.id === c.produitId)?.penaliteRetard ?? 0).replace(",", "."));
+  const taux = penalitesCredit(c).penaliteRetard;   // figée sur le crédit (T380)
   const points = [...new Set([...echu.map((e) => e.date), ...rb.filter((r) => r.date <= d).map((r) => r.date), d])].sort();
   let accrue = 0;
   for (let k = 0; k + 1 < points.length; k++) {
@@ -5503,10 +5511,10 @@ function recalculCredit(c: CreditPret, nonEchu: EcheanceCredit[], capital: numbe
   return out;
 }
 function anticipationCredit(c: CreditPret, s: EtatCredit, x: number): [number, EcheanceCredit[]] {
-  const p = E.produitsCredit.find((y) => y.id === c.produitId)!;
+  const p = penalitesCredit(c);   // figées sur le crédit (T380)
   const nouv = recalculCredit(c, s.nonEchu, s.capitalNonEchu - x);
   const supprimes = s.interetNonEchu - nouv.reduce((t, e) => t + e.interet, 0);
-  const taux = p.interetAnticipation ? Math.min(Number(String(p.penaliteAnticipation ?? 0).replace(",", ".")), 50) : 0;
+  const taux = p.interetAnticipation ? Math.min(p.penaliteAnticipation, 50) : 0;
   return [Math.round(Math.max(0, supprimes) * taux / 100), nouv];
 }
 const sommeDu = (s: EtatCredit) => Object.values(s.du).reduce((a, b) => a + b, 0);
@@ -5605,7 +5613,7 @@ const remboursementsCredit = {
   /** S95 : Consulter prêt (capture p. 119) : la situation du remboursement et les champs de la capture (registre S95-1 à S95-3) */
   consultation(id: number, date?: string) {
     lectureAdmin(["S95"]);
-    const c = creditEnCours(id), d = dateReglement(date), s = etatCredit(c, d), p = E.produitsCredit.find((x) => x.id === c.produitId)!;
+    const c = creditEnCours(id), d = dateReglement(date), s = etatCredit(c, d), p = penalitesCredit(c);
     const g = E.membresGroupes.filter((m) => m.tiersId === c.tiersId).map((m) => E.groupesSolidaires.find((x) => x.id === m.groupeId)).filter(Boolean).sort((a, b) => a!.id - b!.id)[0];
     return { ...vueCredit(c), client: titulaire(E.tiers.find((t) => t.id === c.tiersId)!), dateReglement: d, joursRetard: s.joursRetard, degre: s.degreLibelle,
       capitalRestant: s.capitalRestant, resteAPayer: s.resteAPayer, interetTotal: s.interetTotal, interetRestant: s.interetNonEchu + s.du.interet!, dernierPaiement: s.dernierPaiement,
