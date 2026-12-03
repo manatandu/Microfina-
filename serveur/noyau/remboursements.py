@@ -13,12 +13,13 @@
 - Crédit soldé : statut « solde », garanties sur l'épargne libérées, remboursement total à déclarer à la Centrale des risques (CR-6, CR-10)."""
 import json
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from . import conformite
 from .bd import ErreurMetier, executer, lignes, une, valeur
 from .deblocage import comptes_credit, jour
+from .depots_terme import ajouter_mois
 from .modeles_credit import DEGRES
 from .plans_epargne import PERIODICITES
 from .services import (compte_du_produit, controler_coupures, total_comptage, creer_operation, exiger, journee_courante, nettoyer, nouvelle_piece,
@@ -41,12 +42,13 @@ def credit_en_cours(u, cid) -> dict:
     return c
 
 
-def degre_de(jours: int) -> tuple[int, str]:
-    """Degré du crédit selon les jours de retard (S21-1 ; Instr. BCC 003, art. 3 à 9)"""
-    for n, d in enumerate(DEGRES, start=1):
-        if int(d["debut"]) <= jours <= int(d["fin"]):
-            return n, d["libelle"]
-    return len(DEGRES), DEGRES[-1]["libelle"]
+def degre_de(jours: int, d: date | None = None) -> tuple[int, str]:
+    """Degré du crédit selon les jours de retard (S21-1 ; Instr. BCC 003, art. 3 à 9). Irrécupérables : plus de 12 mois de date à date (art. 9) ;
+    avec la date du calcul, un retard de 366 jours qui ne dépasse pas 12 mois (période qui contient un 29 février) reste au degré précédent"""
+    rang = next((n for n, x in enumerate(DEGRES, start=1) if int(x["debut"]) <= jours <= int(x["fin"])), len(DEGRES))
+    if rang == len(DEGRES) and d is not None and ajouter_mois(d - timedelta(days=jours), 12) >= d:
+        rang -= 1
+    return rang, DEGRES[rang - 1]["libelle"]
 
 
 def ordre(c: dict, degre: int) -> list[str]:
@@ -115,7 +117,7 @@ def etat(c: dict, d: date, charge: dict | None = None) -> dict:
     penalite = max(0, arrondi(accrue) - p["penalite"])
     non_echu = [e for e in ech if e["date_due"] > d]
     restant = c["montant"] - p["capital"]
-    rang, libelle = degre_de(jours)
+    rang, libelle = degre_de(jours, d)
     return {"echeances": ech, "remboursements": rb, "payes": p, "du": {**du, "penalite": penalite}, "joursRetard": jours, "degre": rang, "degreLibelle": libelle,
             "capitalRestant": restant, "capitalNonEchu": sum(e["capital"] for e in non_echu), "interetNonEchu": sum(e["interet"] for e in non_echu),
             "interetTotal": sum(e["interet"] for e in ech), "nonEchu": non_echu,

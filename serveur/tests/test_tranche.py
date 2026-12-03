@@ -4864,6 +4864,17 @@ def test_balance_agee(clients, journee):
     assert caisse.post("/api/credit/balance-agee", {"date": "2026-11-05"}, **H).status_code == 403
 
 
+def test_irrecuperable_date_a_date():
+    """Conformité C2 (V033-3) : irrécupérable au-delà de 12 mois de retard, comptés de date à date (Instr. BCC 003, art. 9)"""
+    from datetime import date as D
+    from noyau.remboursements import degre_de
+    assert degre_de(366, D(2028, 12, 31)) == (6, "Douteux")              # échéance du 31/12/2027 : 12 mois tout juste (2028 a un 29 février)
+    assert degre_de(367, D(2029, 1, 1)) == (7, "Irrécupérables")         # un jour de plus
+    assert degre_de(366, D(2027, 12, 31)) == (7, "Irrécupérables")       # échéance du 30/12/2026 : 12 mois et un jour
+    assert degre_de(365, D(2027, 12, 31)) == (6, "Douteux")
+    assert degre_de(366) == (7, "Irrécupérables")                        # sans date : la table des degrés (S21-1)
+
+
 def test_provisions(clients, journee):
     """S99 (p. 121) : Charger crédits (balance âgée de la date, S98) ; Provisionner : capital déclassé en 390 et provision au taux de la tranche en 380
     (Instr. BCC 003, art. 12 ; PCCI 38, 39, 6902, 7902) ; remboursement porté au compte déclassé ; Radier par anticipation seulement pour un

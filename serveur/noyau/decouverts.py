@@ -25,7 +25,7 @@ def candidats(u, d: date) -> list[dict]:
                        group by k.id, k.numero, k.tiers_id, k.devise order by k.numero""", (u["institution_id"], d)):
         depuis = k["dernier_credit"] or k["premier"]
         if int(k["solde"]) > 0 and (d - depuis).days > 30:
-            g, lib = degre_de((d - depuis).days)
+            g, lib = degre_de((d - depuis).days, d)
             out.append({"compteId": k["id"], "numero": k["numero"], "client": titulaire(k["tiers_id"]), "devise": k["devise"].strip(), "solde": int(k["solde"]),
                         "dernierVersement": k["dernier_credit"].isoformat() if k["dernier_credit"] else "", "retardDepuis": depuis.isoformat(),
                         "joursRetard": (d - depuis).days, "degre": lib, "tranche": g - 1, "taux": taux(g)})
@@ -35,7 +35,7 @@ def candidats(u, d: date) -> list[dict]:
 def vue(x: dict, d: date) -> dict:
     k = une("select numero, tiers_id from compte_depot where id = %s", (x["compte_id"],))
     jours = (d - x["retard_depuis"]).days
-    g, lib = degre_de(jours)
+    g, lib = degre_de(jours, d)
     return {"id": x["id"], "compteId": x["compte_id"], "numero": k["numero"], "client": titulaire(k["tiers_id"]), "devise": x["devise"].strip(), "montant": x["montant"],
             "restant": x["restant"], "retardDepuis": x["retard_depuis"].isoformat(), "joursRetard": jours, "degre": lib, "tranche": g - 1, "taux": taux(g),
             "provisionRequise": x["restant"] * taux(g) // 100, "provision": x["provision"], "classeLe": x["classe_le"].isoformat()}
@@ -56,7 +56,7 @@ def ecrire(u, d: date, libelle: str, evenement: str, lg: list[dict]):
 
 def ajuster(u, x: dict, d: date, restant: int):
     """Tranche et provision de la créance à la date : le capital passe d'un compte 390 à l'autre, la provision suit (dotation 6902, reprise 7902)"""
-    g = degre_de((d - x["retard_depuis"]).days)[0] if restant else x["degre"]
+    g = degre_de((d - x["retard_depuis"]).days, d)[0] if restant else x["degre"]
     k, dv, lg = f"decouvert:{x['id']}", x["devise"].strip(), []
     if restant and g != x["degre"]:
         lg += [{"compte": RETARD[g][0], "contrat": k, "sens": "D", "devise": dv, "montant": restant}, {"compte": RETARD[x["degre"]][0], "contrat": k, "sens": "C", "devise": dv, "montant": restant}]
@@ -81,7 +81,7 @@ def classer(u) -> dict:
         m = -solde_contrat(f"depot:{kd['id']}", kd["devise"], "C")
         if m <= 0:
             continue
-        g = degre_de(c["joursRetard"])[0]
+        g = degre_de(c["joursRetard"], d)[0]
         did = valeur("""insert into decouvert_douteux (institution_id, compte_id, devise, montant, restant, retard_depuis, degre, classe_le, classe_par)
                         values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""", (u["institution_id"], kd["id"], kd["devise"], m, m, c["retardDepuis"], g, d, u["id"]))
         ecrire(u, d, f"Compte courant débiteur {kd['numero']} viré en créances douteuses", "provision_credit",

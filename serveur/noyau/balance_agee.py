@@ -60,7 +60,7 @@ def ligne_de(c: dict, d: date) -> dict | None:
     if pr:
         pr["echeancier_initial"] = json_lu(pr["echeancier_initial"])
         jours = max(jours, jours_initiaux(pr, s, d))
-        degre, classe = max(2, degre_de(jours)[0]), "proroge"
+        degre, classe = max(2, degre_de(jours, d)[0]), "proroge"
     if valeur("select 1 from credit_contentieux where credit_id = %s and ouvert_le <= %s and (clos_le is null or clos_le > %s)", (c["id"], d, d)):
         degre, classe = max(2, degre), "contentieux"
     return {"credit_id": c["id"], "tiers_id": c["tiers_id"], "produit_id": c["produit_id"], "agent_id": c["agent_id"], "devise": c["devise"].strip(),

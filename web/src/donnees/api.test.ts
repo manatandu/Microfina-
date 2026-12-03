@@ -3501,6 +3501,17 @@ describe("journée de guichet", () => {
     expect(b()[0]!.lignes.find((x) => x.creditId === c1)!.classe).toBe("douteux");
   });
 
+  it("irrécupérable au-delà de 12 mois de retard, comptés de date à date (Conformité C2, V033-3 ; Instr. BCC 003, art. 9), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const c = _etat().credits.find((x) => x.id === cid)!, j = (await api.journees.courante())!;
+    c.echeancier.forEach((e, i) => { e.date = i ? "2030-01-01" : "2027-12-31"; });   // la première échéance, du 31/12/2027, reste impayée
+    _etat().journees.find((x) => x.id === j.id)!.date = "2029-01-01";
+    await connecter("bkasongo");
+    const classe = async (d: string) => { await api.balanceAgee.lancer({ date: d }); return _etat().balancesAgees.find((b) => b.date === d)!.lignes.find((x) => x.creditId === cid)!.classe; };
+    expect(await classe("2028-12-31")).toBe("douteux");                    // 366 jours, 12 mois tout juste : 2028 a un 29 février
+    expect(await classe("2029-01-01")).toBe("irrecuperable");
+  });
+
   it("déclassement et provisions (S99, p. 121) : capital en 390, provision en 380 au taux de la tranche (Instr. BCC 003, art. 12), radiation au 31 décembre (art. 10)", async () => {
     const cid = await creditDebloque({ ...PRODUIT_CREDIT, epargneValeur: 0 });   // sans épargne obligatoire : pas de dépôt nanti à compenser (CR-21b)
     const j = (await api.journees.courante())!.date;

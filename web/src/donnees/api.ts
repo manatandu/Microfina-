@@ -4663,7 +4663,7 @@ function ligneBalance(c: CreditPret, d: string): BalanceAgee["lignes"][number] |
   if (pr) {
     const reg = s.payes.capital! - s.payes.capitalAnticipe! + s.payes.interet!; let cumul = 0, ji = 0;
     for (const e of [...pr.echeancierInitial].sort((x, y) => x.rang - y.rang)) { cumul += e.capital + e.interet; if (cumul > reg) { ji = e.date < d ? joursRemb(e.date, d) : 0; break; } }
-    jours = Math.max(jours, ji); degre = Math.max(2, degreDe(jours)[0]); classe = "proroge";
+    jours = Math.max(jours, ji); degre = Math.max(2, degreDe(jours, d)[0]); classe = "proroge";
   }
   if (E.contentieux.some((x) => x.creditId === c.id && x.ouvertLe <= d && (!x.closLe || x.closLe > d))) { degre = Math.max(2, degre); classe = "contentieux"; }
   return { creditId: c.id, tiersId: c.tiersId, produitId: c.produitId, agentId: c.agentId ?? null, devise: c.devise, montant: c.montant, capitalRestant: s.capitalRestant,
@@ -4861,13 +4861,13 @@ function candidatsDecouvert(d: string) {
         if (l.sens === "C" && j.date > dernier) dernier = j.date; if (!premier || j.date < premier) premier = j.date; } }
     const depuis = dernier || premier;
     if (solde <= 0 || !depuis || joursEntre(depuis, d) <= 30) return [];
-    const jours = joursEntre(depuis, d), [g, lib] = degreDe(jours);
+    const jours = joursEntre(depuis, d), [g, lib] = degreDe(jours, d);
     return [{ compteId: k.id, numero: k.numero, client: titulaire(E.tiers.find((t) => t.id === k.tiersId)!), devise: k.devise as string, solde, dernierVersement: dernier,
       retardDepuis: depuis, joursRetard: jours, degre: lib, tranche: g - 1, taux: tauxProvision(g) }];
   }).sort((a, b) => a.numero.localeCompare(b.numero));
 }
 function vueDecouvert(x: DecouvertDouteux, d: string) {
-  const k = E.comptes.find((c) => c.id === x.compteId)!, jours = joursEntre(x.retardDepuis, d), [g, lib] = degreDe(jours);
+  const k = E.comptes.find((c) => c.id === x.compteId)!, jours = joursEntre(x.retardDepuis, d), [g, lib] = degreDe(jours, d);
   return { id: x.id, compteId: x.compteId, numero: k.numero, client: titulaire(E.tiers.find((t) => t.id === k.tiersId)!), devise: x.devise, montant: x.montant, restant: x.restant,
     retardDepuis: x.retardDepuis, joursRetard: jours, degre: lib, tranche: g - 1, taux: tauxProvision(g), provisionRequise: Math.floor(x.restant * tauxProvision(g) / 100), provision: x.provision, classeLe: x.classeLe };
 }
@@ -4877,7 +4877,7 @@ function ecrireDecouvert(u: number, libelle: string, evenement: string, lg: Omit
 }
 /** Tranche et provision de la créance à la date (comme decouverts.ajuster) */
 function ajusterDecouvert(u: number, x: DecouvertDouteux, d: string, restant: number) {
-  const g = restant ? degreDe(joursEntre(x.retardDepuis, d))[0] : x.degre, k = `decouvert:${x.id}`, dv = x.devise as Devise, lg: Omit<Ligne, "montantCdf">[] = [];
+  const g = restant ? degreDe(joursEntre(x.retardDepuis, d), d)[0] : x.degre, k = `decouvert:${x.id}`, dv = x.devise as Devise, lg: Omit<Ligne, "montantCdf">[] = [];
   if (restant && g !== x.degre) lg.push({ compte: COMPTE_RETARD[g]!, contrat: k, sens: "D", devise: dv, montant: restant }, { compte: COMPTE_RETARD[x.degre]!, contrat: k, sens: "C", devise: dv, montant: restant });
   const cible = Math.floor(restant * tauxProvision(g) / 100); let ancien = x.provision;
   if (ancien && (g !== x.degre || cible < ancien)) { const repris = g !== x.degre ? ancien : ancien - cible;
@@ -4898,7 +4898,7 @@ const decouverts = {
     for (const c of candidatsDecouvert(d)) {
       const k = E.comptes.find((x) => x.id === c.compteId)!, m = -soldeContrat(`depot:${k.id}`, k.devise, "C");
       if (m <= 0) continue;
-      const g = degreDe(c.joursRetard)[0], x: DecouvertDouteux = { id: prochain(l), compteId: k.id, devise: k.devise, montant: m, restant: m, retardDepuis: c.retardDepuis, degre: g, provision: 0,
+      const g = degreDe(c.joursRetard, d)[0], x: DecouvertDouteux = { id: prochain(l), compteId: k.id, devise: k.devise, montant: m, restant: m, retardDepuis: c.retardDepuis, degre: g, provision: 0,
         classeLe: d, classePar: u.id, soldeLe: "" };
       l.push(x);
       ecrireDecouvert(u.id, `Compte courant débiteur ${k.numero} viré en créances douteuses`, "provision_credit", [{ compte: COMPTE_RETARD[g]!, contrat: `decouvert:${x.id}`, sens: "D", devise: k.devise as Devise, montant: m },
@@ -5218,10 +5218,13 @@ const rapportsCreditApi = {
 };
 const joursRemb = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
 const champ = (e: EcheanceCredit, k: string) => Number((e as Record<string, unknown>)[k] ?? 0);
-function degreDe(j: number): [number, string] {
-  const d = fixeCredit("degres");
-  const n = d.findIndex((x) => Number(x.debut) <= j && j <= Number(x.fin));
-  return n < 0 ? [d.length, String(d[d.length - 1]!.libelle)] : [n + 1, String(d[n]!.libelle)];
+/** Degré selon les jours de retard (S21-1). Irrécupérables : plus de 12 mois de date à date (Instr. BCC 003, art. 9) ; avec la date du calcul, un retard
+ * de 366 jours qui ne dépasse pas 12 mois (période qui contient un 29 février) reste au degré précédent. Comme remboursements.degre_de */
+function degreDe(j: number, d?: string): [number, string] {
+  const t = fixeCredit("degres"), n = t.findIndex((x) => Number(x.debut) <= j && j <= Number(x.fin));
+  let rang = n < 0 ? t.length : n + 1;
+  if (rang === t.length && d && ajouterMois(new Date(Date.parse(`${d}T00:00:00Z`) - j * 86400000).toISOString().slice(0, 10), 12) >= d) rang -= 1;
+  return [rang, String(t[rang - 1]!.libelle)];
 }
 function ordreRemb(c: CreditPret, degre: number) {
   const oid = (E.produitsCredit.find((p) => p.id === c.produitId)?.ordreId as number | null | undefined) ?? E.degreOrdres[degre];
@@ -5252,7 +5255,7 @@ function etatCredit(c: CreditPret, d: string) {
   du.penalite = Math.max(0, Math.round(accrue) - p.penalite!);
   const nonEchu = ech.filter((e) => e.date > d);
   const restant = c.montant - p.capital!;
-  const [degre, degreLibelle] = degreDe(jr);
+  const [degre, degreLibelle] = degreDe(jr, d);
   return { echeances: ech, remboursements: rb, payes: p, du, joursRetard: jr, degre, degreLibelle, capitalRestant: restant,
     capitalNonEchu: nonEchu.reduce((s, e) => s + e.capital, 0), interetNonEchu: nonEchu.reduce((s, e) => s + e.interet, 0),
     interetTotal: ech.reduce((s, e) => s + e.interet, 0), nonEchu,
