@@ -16,6 +16,7 @@ const ASBL = "Association sans but lucratif à caractère culturel, social, édu
 const PARTIES = { donneurOrdre: { nom: "Entreprise Lukaku SARL", compte: "RAW-0001-USD", identification: "Gombe, avenue du Port 4", institution: "Rawbank" },
   beneficiaire: { nom: "Kalala Mbuyi Josée", compte: "TMB-778-USD" } };
 import { aujourdhui } from "../lib/dates";
+import { liasseClasseur } from "../lib/liasse";
 import { graine } from "./graine";
 import type { Representant, Tiers } from "./types";
 import { totalComptage, type Comptage, type Devise } from "@design/montant.js";
@@ -3182,6 +3183,17 @@ describe("journée de guichet", () => {
     const r = await etat();
     expect([r.titre, r.colonnes.map((x) => x.titre), r.lignes.map((x) => [x.libelle.endsWith("(compte 180)"), x.valeurs])])
       .toEqual(["RISQUES FINANCIERS GENERAUX (PCCI 14.4.2, point 6)", ["Exercice", "Exercice précédent"], [[true, [750000, 0]]]]);
+  });
+
+  it("date d'arrêté avec la date de clôture dans la liasse (PCCI § 3.5, al. 3 ; registre T344) : page de garde et cartouche de chaque état ; sans date d'arrêté ou avant la clôture, refusée", () => {
+    const e = { institution: "COOPEC Exemple", sigle: "CE", agrement: "A-1", adresse: "Kinshasa", du: "2026-01-01", au: "2026-12-31", exercice: 2026 };
+    const d = { bilan: { actif: [], passif: [], totalActif: { n: 0, n1: 0 }, totalPassif: { n: 0, n1: 0 } }, horsBilan: { postes: [] }, resultat: { lignes: [] }, flux: { lignes: [] },
+      annexes: [{ titre: "Crédits", sections: [] }] };
+    expect(() => liasseClasseur(e, d)).toThrow("À remplir : Date d'arrêté.");
+    expect(() => liasseClasseur({ ...e, arrete: "2026-12-30" }, d)).toThrow("Date d'arrêté : pas avant la date de clôture.");
+    const f = liasseClasseur({ ...e, arrete: "2027-03-15" }, d), mention = "date de clôture : 31/12/2026 ; date d'arrêté : 15/03/2027";
+    expect(f.map((x) => [x.nom, x.lignes.some((l) => l.cellules.some((c) => typeof c === "string" && c.includes(mention)))]))
+      .toEqual(["Garde", "Bilan-Actif", "Bilan-Passif", "Hors-Bilan", "Résultat", "TFT", "Note 1"].map((nom) => [nom, true]));
   });
 
   it("transactions avec les parties liées (PCCI 14.4.2, point 8 ; registre T342) : montant des apparentés, total de l'institution et pourcentage, comme le serveur", async () => {

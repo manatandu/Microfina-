@@ -22,7 +22,7 @@ describe("classeurs Excel (registre S122-13, T31)", () => {
     const v = Object.fromEntries(r.map((x) => [x.code, x.n]));
     expect([v["80"], v["82"], v["83"], v["76"], v["84"], v["85"], v["87"]]).toEqual([500000, 200000, 200000, 40000, 45000, 245000, 245000]);
     expect(r.findIndex((x) => x.code === "76")).toBeGreaterThan(r.findIndex((x) => x.code === "83"));      // après le résultat courant d'exploitation
-    const x = lire(liasseClasseur({ institution: "COOPEC Exemple", sigle: "CE", agrement: "A-1", adresse: "Kinshasa", du: E.du, au: E.au, exercice: 2026 }, { bilan, horsBilan: { postes: [] },
+    const x = lire(liasseClasseur({ institution: "COOPEC Exemple", sigle: "CE", agrement: "A-1", adresse: "Kinshasa", du: E.du, au: E.au, exercice: 2026, arrete: "2027-03-15" }, { bilan, horsBilan: { postes: [] },
       resultat: { lignes: [l("+", "710", 500000)] }, flux: { lignes: [{ libelle: "LIQUIDITES ET EQUIVALENTS DE LIQUIDITES EN FIN D'EXERCICE", titre: false, total: true, n: 900000, n1: 0 }] },
       annexes: [{ titre: "Crédits", sections: [] }] }));
     for (const f of ["Garde", "Bilan-Actif", "Bilan-Passif", "Hors-Bilan", "Résultat", "TFT", "Note 1"]) expect(x).toContain(`<sheet name="${f}"`);

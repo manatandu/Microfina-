@@ -9,7 +9,7 @@ import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, frInstant, texteEdition, aujourdhui } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";
-import { liasseClasseur, livreInventaireClasseur, telecharger } from "../lib/liasse";
+import { controleArrete, liasseClasseur, livreInventaireClasseur, telecharger } from "../lib/liasse";
 import NormesPrudentielles, { TableauxNormes, lignesNormes, TITRES_NORMES } from "./NormesPrudentielles";
 import { decimal } from "@design/montant.js";
 import { Attention, Champ, ChampDate, Chargement, Dialogue, Lecture, Textes, type Boite, Recherche, Paginee } from "../composants";
@@ -33,14 +33,15 @@ function useCadre() {
   return donnees;
 }
 const finDeMois = (annee: string, mois: number) => `${annee}-${String(mois).padStart(2, "0")}-${String(new Date(Date.UTC(Number(annee), mois, 0)).getUTCDate()).padStart(2, "0")}`;
-type Criteres = { du: string; au: string; type: string; agence: string; sansVidage: boolean; parJour?: boolean };
+type Criteres = { du: string; au: string; arrete: string; type: string; agence: string; sansVidage: boolean; parJour?: boolean };
 
 /** Les champs des trois fenêtres « Edition du bilan », « Edition de l'état hors bilan », « Compte de résultat » : mêmes champs, libellés propres */
 function Edition({ ctx, f, setF, libelleType, types }: { ctx: Ctx; f: Criteres; setF: (x: Criteres) => void; libelleType: string; types: { code: string; libelle: string }[] }) {
   return <div className="deux-colonnes">
     <fieldset className="cadre-champs formulaire"><legend className="sr-only">Période</legend>
       <ChampDate libelle="Date de début :" valeur={f.du} onChange={(v) => setF({ ...f, du: v })} />
-      <ChampDate libelle="Date d'arrêté :" valeur={f.au} onChange={(v) => setF({ ...f, au: v })} />
+      <ChampDate libelle="Date de clôture :" valeur={f.au} onChange={(v) => setF({ ...f, au: v })} />
+      <ChampDate libelle="Date d'arrêté :" valeur={f.arrete} onChange={(v) => setF({ ...f, arrete: v })} />
     </fieldset>
     <fieldset className="cadre-champs formulaire"><legend className="sr-only">État</legend>
       <Champ libelle={libelleType}>{(p) => <select {...p} className="saisie" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
@@ -55,12 +56,17 @@ function Edition({ ctx, f, setF, libelleType, types }: { ctx: Ctx; f: Criteres; 
 
 const envoi = (f: Criteres) => ({ du: f.du, au: f.au, type: f.type, agenceId: f.agence ? Number(f.agence) : null, sansVidage: f.sansVidage, ...(f.parJour ? { parJour: true } : {}) });
 /** Les mêmes mentions, pour le classeur exporté d'un état (PCCI 14.1 à 14.3 ; relecture du 27/11/2026, registre T250) */
-async function cartouchePcci(date: string) {
+async function cartouchePcci(date: string, arrete?: string) {
   const i = (await api.referentiel.contexte()).institution;
-  return [`Dénomination ou raison sociale : ${i.nom}`, `N° Agrément : ${i.numeroAgrement ?? ""}`, `Sigle : ${i.sigle ?? ""}`, `Date : ${fr(date)}`, `NRC : ${i.nrc ?? ""}`];
+  return [`Dénomination ou raison sociale : ${i.nom}`, `N° Agrément : ${i.numeroAgrement ?? ""}`, `Sigle : ${i.sigle ?? ""}`, `Date de clôture : ${fr(date)}`,
+    ...(arrete ? [`Date d'arrêté : ${fr(arrete)}`] : []), `NRC : ${i.nrc ?? ""}`];
 }
-/** En-tête des modèles du PCCI (14.1 à 14.3) : dénomination ou raison sociale, n° d'agrément, sigle, date, NRC */
-function EnteteEtat({ date }: { date: string }) {
+/** PCCI § 3.5, al. 3 : pas d'export d'un état sans sa date d'arrêté, au plus tôt la date de clôture */
+function arreteOk(cloture: string, arrete: string, setBoite: (b: Boite) => void) {
+  try { controleArrete(cloture, arrete); return true; } catch (x) { setBoite({ type: "erreur", message: message(x) }); return false; }
+}
+/** En-tête des modèles du PCCI (14.1 à 14.3) : dénomination ou raison sociale, n° d'agrément, sigle, date de clôture et date d'arrêté (PCCI § 3.5), NRC */
+function EnteteEtat({ date, arrete }: { date: string; arrete?: string }) {
   const { donnees } = useDonnees(() => api.referentiel.contexte());
   const i = donnees?.institution;
   if (!i) return null;
@@ -69,7 +75,8 @@ function EnteteEtat({ date }: { date: string }) {
       <div className="info-ligne"><dt>Dénomination ou raison sociale</dt><dd>{i.nom}</dd></div>
       <div className="info-ligne"><dt>N° Agrément</dt><dd>{i.numeroAgrement ?? ""}</dd></div>
       <div className="info-ligne"><dt>Sigle</dt><dd>{i.sigle ?? ""}</dd></div>
-      <div className="info-ligne"><dt>Date</dt><dd className="chiffres">{fr(date)}</dd></div>
+      <div className="info-ligne"><dt>Date de clôture</dt><dd className="chiffres">{fr(date)}</dd></div>
+      {arrete && <div className="info-ligne"><dt>Date d'arrêté</dt><dd className="chiffres">{fr(arrete)}</dd></div>}
       <div className="info-ligne"><dt>NRC</dt><dd>{i.nrc ?? ""}</dd></div>
     </dl>
   );
@@ -88,7 +95,7 @@ const lignesDetail = (comptes: Detail[], cle: string) => comptes.map((c, i) => <
   <td className="num chiffres">{z(c.n)}</td><td className="num chiffres">{z(c.n1)}</td></tr>);
 
 function EditionBilan({ ctx, jour }: { ctx: Ctx; jour: string }) {
-  const vide: Criteres = { du: `${jour.slice(0, 4)}-01-01`, au: jour, type: "developpe", agence: "", sansVidage: true };
+  const vide: Criteres = { du: `${jour.slice(0, 4)}-01-01`, au: jour, arrete: "", type: "developpe", agence: "", sansVidage: true };
   const [f, setF] = useState(vide);
   const [r, setR] = useState<Bilan | null>(null);
   const [boite, setBoite] = useState<Boite | null>(null);
@@ -100,15 +107,15 @@ function EditionBilan({ ctx, jour }: { ctx: Ctx; jour: string }) {
       ...(r?.type === "masses" ? x.comptes.map((c, i) => <tr key={`${x.libelle}-${i}`} className="muet"><td className="chiffres">{c.compte}</td><td>{c.intitule}</td>
         <td className="num chiffres">{z(c.n)}</td><td className="num chiffres">{z(c.n1)}</td></tr>) : detail ? lignesDetail(x.comptes, x.code) : [])])}</tbody>
     <tfoot><tr><td></td><th scope="row">TOTAL {titre}</th><td className="num chiffres"><strong>{n(total.n)}</strong></td><td className="num chiffres"><strong>{n(total.n1)}</strong></td></tr></tfoot></table>;
-  const exporter = async () => r && exporterExcel("Bilan", ["Côté", "N°", "Poste", "Compte", "N", "N - 1"], (["actif", "passif"] as const).flatMap((c) => r[c].flatMap((x) => [
-    [c === "actif" ? "ACTIF" : "PASSIF", x.code, x.libelle, "", x.n / 100, x.n1 / 100], ...(detail ? x.comptes.map((k) => ["", "", k.intitule, k.compte, k.n / 100, k.n1 / 100]) : [])])), await cartouchePcci(r.au));
+  const exporter = async () => r && arreteOk(r.au, f.arrete, setBoite) && exporterExcel("Bilan", ["Côté", "N°", "Poste", "Compte", "N", "N - 1"], (["actif", "passif"] as const).flatMap((c) => r[c].flatMap((x) => [
+    [c === "actif" ? "ACTIF" : "PASSIF", x.code, x.libelle, "", x.n / 100, x.n1 / 100], ...(detail ? x.comptes.map((k) => ["", "", k.intitule, k.compte, k.n / 100, k.n1 / 100]) : [])])), await cartouchePcci(r.au, f.arrete));
   return (
     <section className="bloc pile" aria-label="Edition du bilan">
       <h2>Edition du bilan</h2>
       <Recherche className="pile" label="Critères" envoyer={rechercher}><Edition ctx={ctx} f={f} setF={setF} libelleType="Type de bilan :" types={ctx.typesBilan} />
       <Actions vider={() => { setF(vide); setR(null); }} exporter={r ? exporter : null} /></Recherche>
       {r && <div className="pile">
-        <EnteteEtat date={r.au} />
+        <EnteteEtat date={r.au} arrete={f.arrete} />
         <p>BILAN au <strong className="chiffres">{fr(r.au)}</strong> (N), comparé au <span className="chiffres">{fr(r.precedent)}</span> (N - 1), en CDF{texteEdition(r.edition)}</p>
         {!r.equilibre && <Attention>Le total de l'actif diffère du total du passif : la plage de comptes choisie ne couvre pas tout le bilan.</Attention>}
         <div className="defile-x">{table("ACTIF", r.actif, r.totalActif)}</div>
@@ -123,20 +130,20 @@ function EditionBilan({ ctx, jour }: { ctx: Ctx; jour: string }) {
 }
 
 function EditionHorsBilan({ ctx, jour }: { ctx: Ctx; jour: string }) {
-  const vide: Criteres = { du: `${jour.slice(0, 4)}-01-01`, au: jour, type: "developpe", agence: "", sansVidage: false };
+  const vide: Criteres = { du: `${jour.slice(0, 4)}-01-01`, au: jour, arrete: "", type: "developpe", agence: "", sansVidage: false };
   const [f, setF] = useState(vide);
   const [r, setR] = useState<HorsBilan | null>(null);
   const [boite, setBoite] = useState<Boite | null>(null);
   async function rechercher() { try { setR(await api.etatsFinanciers.horsBilan(envoi(f))); } catch (x) { setBoite({ type: "erreur", message: message(x) }); } }
   const detail = r?.type === "developpe";
-  const exporter = async () => r && exporterExcel("Hors bilan", ["Code Poste", "Poste", "Compte", "N", "N - 1"], r.postes.flatMap((x) => [[x.code, x.libelle, "", x.n / 100, x.n1 / 100],
-    ...x.lignes.flatMap((l) => [["", l.libelle, "", l.n / 100, l.n1 / 100], ...(detail ? l.comptes.map((k) => ["", k.intitule, k.compte, k.n / 100, k.n1 / 100]) : [])])]), await cartouchePcci(r.au));
+  const exporter = async () => r && arreteOk(r.au, f.arrete, setBoite) && exporterExcel("Hors bilan", ["Code Poste", "Poste", "Compte", "N", "N - 1"], r.postes.flatMap((x) => [[x.code, x.libelle, "", x.n / 100, x.n1 / 100],
+    ...x.lignes.flatMap((l) => [["", l.libelle, "", l.n / 100, l.n1 / 100], ...(detail ? l.comptes.map((k) => ["", k.intitule, k.compte, k.n / 100, k.n1 / 100]) : [])])]), await cartouchePcci(r.au, f.arrete));
   return (
     <section className="bloc pile" aria-label="Edition de l'état hors bilan">
       <h2>Edition de l'état hors bilan</h2>
       <Recherche className="pile" label="Critères" envoyer={rechercher}><Edition ctx={ctx} f={f} setF={setF} libelleType="Hors bilan :" types={ctx.typesHorsBilan} />
       <Actions vider={() => { setF(vide); setR(null); }} exporter={r ? exporter : null} /></Recherche>
-      {r && <EnteteEtat date={r.au} />}
+      {r && <EnteteEtat date={r.au} arrete={f.arrete} />}
       {r && <div className="defile-x"><table className="grille"><caption>HORS-BILAN au {fr(r.au)} (N), comparé au {fr(r.precedent)} (N - 1), en CDF{texteEdition(r.edition)}</caption>
         <thead><tr><th scope="col">Code Poste</th><th scope="col">HORS-BILAN</th><th scope="col" className="num">N</th><th scope="col" className="num">N - 1</th></tr></thead>
         <tbody>{r.postes.flatMap((x) => [<tr key={x.code}><td className="code">{x.code}</td><th scope="row">{x.libelle}</th><td className="num chiffres">{z(x.n)}</td><td className="num chiffres">{z(x.n1)}</td></tr>,
@@ -151,20 +158,20 @@ function EditionHorsBilan({ ctx, jour }: { ctx: Ctx; jour: string }) {
 }
 
 function EditionResultat({ ctx, jour }: { ctx: Ctx; jour: string }) {
-  const vide: Criteres = { du: `${jour.slice(0, 4)}-01-01`, au: jour, type: "developpe", agence: "", sansVidage: false, parJour: false };
+  const vide: Criteres = { du: `${jour.slice(0, 4)}-01-01`, au: jour, arrete: "", type: "developpe", agence: "", sansVidage: false, parJour: false };
   const [f, setF] = useState(vide);
   const [r, setR] = useState<Resultat | null>(null);
   const [boite, setBoite] = useState<Boite | null>(null);
   async function rechercher() { try { setR(await api.etatsFinanciers.resultat(envoi(f))); } catch (x) { setBoite({ type: "erreur", message: message(x) }); } }
   const detail = r?.type === "developpe";
-  const exporter = async () => r && exporterExcel("Compte de résultat", ["Rubrique", "Compte", "Exercice", "Ex. préc."], r.lignes.flatMap((x) => [[`${x.signe ? `${x.signe} ` : ""}${x.libelle}`, "", x.n / 100, x.n1 / 100],
-    ...(detail ? x.comptes.map((k) => [k.intitule, k.compte, k.n / 100, k.n1 / 100]) : [])]), await cartouchePcci(r.au));
+  const exporter = async () => r && arreteOk(r.au, f.arrete, setBoite) && exporterExcel("Compte de résultat", ["Rubrique", "Compte", "Exercice", "Ex. préc."], r.lignes.flatMap((x) => [[`${x.signe ? `${x.signe} ` : ""}${x.libelle}`, "", x.n / 100, x.n1 / 100],
+    ...(detail ? x.comptes.map((k) => [k.intitule, k.compte, k.n / 100, k.n1 / 100]) : [])]), await cartouchePcci(r.au, f.arrete));
   return (
     <section className="bloc pile" aria-label="Compte de résultat">
       <h2>Compte de résultat</h2>
       <Recherche className="pile" label="Critères" envoyer={rechercher}><Edition ctx={ctx} f={f} setF={setF} libelleType="Type de résultat :" types={ctx.typesResultat} />
       <Actions vider={() => { setF(vide); setR(null); }} exporter={r ? exporter : null} /></Recherche>
-      {r && <div className="pile"><EnteteEtat date={r.au} /><div className="defile-x"><table className="grille">
+      {r && <div className="pile"><EnteteEtat date={r.au} arrete={f.arrete} /><div className="defile-x"><table className="grille">
         <caption>COMPTE DE RESULTAT du {fr(r.du)} au {fr(r.au)} (Exercice), comparé à la période du {fr(r.precedentDu)} au {fr(r.precedentAu)} (Ex. préc.), en CDF{texteEdition(r.edition)}</caption>
         <thead><tr><th scope="col"><span className="sr-only">Signe</span></th><th scope="col">RUBRIQUES</th><th scope="col" className="num">Exercice</th><th scope="col" className="num">Ex. préc.</th></tr></thead>
         <tbody>{r.lignes.flatMap((x, i) => [<tr key={i}><td className="chiffres">{x.signe}</td>{x.solde ? <th scope="row">{x.libelle}</th> : <td>{x.libelle}</td>}
@@ -474,9 +481,11 @@ function celluleRapport(v: number | string | null, type: string, brut = false): 
  *  sycebnl et syscohada (demande du porteur, 20/11/2026 ; registre S122-13). Du 1er janvier de l'exercice à la date choisie ; écritures définitives (T13). */
 function ExportLiasse({ jour }: { jour: string }) {
   const [au, setAu] = useState(jour);
+  const [arrete, setArrete] = useState("");
   const [boite, setBoite] = useState<Boite | null>(null);
   async function exporter() {
     try {
+      controleArrete(au, arrete);                      // PCCI § 3.5, al. 3 : avant de lire les états
       const ex = au.slice(0, 4), base = { du: `${ex}-01-01`, au, exercice: ex, type: "developpe", agenceId: null, compteDe: "", compteA: "", sansVidage: true };
       const [ctx, bilan, horsBilan, resultat, flux] = await Promise.all([api.referentiel.contexte(), api.etatsFinanciers.bilan(base),
         api.etatsFinanciers.horsBilan({ ...base, compteDe: "0", compteA: "09999999" }), api.etatsFinanciers.resultat(base), api.etatsFinanciers.annexe({ ...base, annexe: "flux" })]);
@@ -487,11 +496,12 @@ function ExportLiasse({ jour }: { jour: string }) {
       }
       const i = ctx.institution;
       telecharger(`liasse-pcci-${au}`, liasseClasseur({ institution: i.nom, sigle: i.sigle ?? "", agrement: i.numeroAgrement ?? "", nrc: i.nrc ?? "", adresse: [i.rue, i.quartier, i.commune, i.ville].filter(Boolean).join(", "),
-        du: base.du, au, exercice: Number(ex) }, { bilan, horsBilan, resultat, flux: { lignes: flux.forme === "flux" ? flux.lignes : [] }, annexes }));
+        du: base.du, au, exercice: Number(ex), arrete }, { bilan, horsBilan, resultat, flux: { lignes: flux.forme === "flux" ? flux.lignes : [] }, annexes }));
     } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
   }
   return <div className="actions-onglets">
-    <ChampDate libelle="Liasse au :" valeur={au} onChange={setAu} />
+    <ChampDate libelle="Date de clôture :" valeur={au} onChange={setAu} />
+    <ChampDate libelle="Date d'arrêté :" valeur={arrete} onChange={setArrete} />
     <button className="bouton secondaire" type="button" onClick={exporter}>Exporter la liasse</button>
     <Dialogue boite={boite} fermer={() => setBoite(null)} />
   </div>;

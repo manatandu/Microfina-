@@ -7,6 +7,7 @@
  *   bloc d'en-tête, colonnes, totaux ; noir sur blanc). Registre S122-13, T31. */
 import MODELE from "@liasse";
 
+import { ErreurMetier } from "../donnees/types";
 import { xlsx, telechargerXlsx, type Cellule, type Feuille as FeuilleX, type Style as StyleX } from "./xlsx";
 
 type Style = "titre" | "sousTitre" | "entete" | "rubrique" | "ligne" | "detail" | "sousTotal" | "totalSection" | "totalGeneral" | "neutreTitre" | "neutreEntete" | "neutre" | "neutreTotal" | "texte";
@@ -44,7 +45,8 @@ export function telecharger(nom: string, feuilles: Feuille[]) {
 const cdf = (v: number) => Math.round(v / 100);      // montants du logiciel en centimes ; la liasse est en francs entiers
 const variation = (n: number, n1: number) => (n1 ? Math.round(((n - n1) / Math.abs(n1)) * 1000) / 10 : null);
 
-export interface Entete { institution: string; sigle: string; agrement: string; nrc?: string; adresse: string; du: string; au: string; exercice: number }
+/** arrete : date d'arrêté des états financiers, distincte de la date de clôture (au) ; mentionnée avec elle dans toute transmission (PCCI § 3.5, al. 3) */
+export interface Entete { institution: string; sigle: string; agrement: string; nrc?: string; adresse: string; du: string; au: string; exercice: number; arrete?: string }
 type Poste = { code: string; libelle: string; n: number; n1: number; comptes: { compte: string; intitule: string; n: number; n1: number }[] };
 type LigneResultat = { signe: string; solde: boolean; libelle: string; n: number; n1: number; comptes: { compte: string; intitule: string; n: number; n1: number }[] };
 type LigneFlux = { libelle: string; titre: boolean; total: boolean; n: number; n1: number };
@@ -55,13 +57,19 @@ export interface DonneesLiasse {
   annexes: { titre: string; sections: { libelle: string; n: number; n1: number; lignes: { compte: string; intitule: string; n: number; n1: number }[] }[] }[];
 }
 const fr = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+/** PCCI § 3.5, al. 2 et 3 : les états sont arrêtés après la date de clôture ; la date d'arrêté est mentionnée, outre la date de clôture, dans toute transmission */
+export function controleArrete(cloture: string, arrete?: string) {
+  if (!arrete) throw new ErreurMetier("À remplir : Date d'arrêté.");
+  if (arrete < cloture) throw new ErreurMetier("Date d'arrêté : pas avant la date de clôture.");
+}
+const periode = (e: Entete) => `Exercice ${e.exercice} : du ${fr(e.du)} au ${fr(e.au)}${e.arrete ? ` ; date de clôture : ${fr(e.au)} ; date d'arrêté : ${fr(e.arrete)}` : ""}`;
 
 /** Cartouche de chaque état (PCCI 14.1 à 14.3 : dénomination, sigle, n° d'agrément, NRC, date) */
 function cartouche(e: Entete, titre: string, nb: number): Ligne[] {
   const vide = Array(nb - 1).fill(null);
   return [{ style: "sousTitre", cellules: [`Dénomination : ${e.institution}`, ...vide] }, { style: "texte", cellules: [`Sigle : ${e.sigle}    N° Agrément : ${e.agrement}    NRC : ${e.nrc ?? ""}`, ...vide] },
     { style: "texte", cellules: [`Adresse : ${e.adresse}`, ...vide] }, { style: "texte", cellules: [null, ...vide] }, { style: "titre", cellules: [titre, ...vide] },
-    { style: "sousTitre", cellules: [`Exercice ${e.exercice} : du ${fr(e.du)} au ${fr(e.au)} ; montants en francs congolais`, ...vide] }, { style: "texte", cellules: [null, ...vide] }];
+    { style: "sousTitre", cellules: [`${periode(e)} ; montants en francs congolais`, ...vide] }, { style: "texte", cellules: [null, ...vide] }];
 }
 
 // ---------- Bilan et compte de résultat au modèle retenu par le porteur (replica/liasse-pcci.json ; rapport du commissaire aux comptes) ----------
@@ -167,7 +175,7 @@ function feuilleAnnexe(e: Entete, a: DonneesLiasse["annexes"][number], i: number
 function feuilleGarde(e: Entete): Feuille {
   return { nom: "Garde", largeurs: [500], lignes: [{ style: "titre", cellules: [e.institution] }, { style: "sousTitre", cellules: [`Sigle : ${e.sigle}`] },
     { style: "sousTitre", cellules: [`N° Agrément : ${e.agrement}`] }, { style: "texte", cellules: [e.adresse] }, { style: "texte", cellules: [null] },
-    { style: "titre", cellules: ["ETATS FINANCIERS (PCCI)"] }, { style: "sousTitre", cellules: [`Exercice ${e.exercice} : du ${fr(e.du)} au ${fr(e.au)}`] },
+    { style: "titre", cellules: ["ETATS FINANCIERS (PCCI)"] }, { style: "sousTitre", cellules: [periode(e)] },
     { style: "texte", cellules: ["Bilan, hors bilan, compte de résultat, tableau de flux de trésorerie, notes (PCCI, chapitre 14)"] }] };
 }
 
@@ -200,6 +208,7 @@ export function livreInventaireClasseur(e: Entete, edition: string, d: DonneesLi
 }
 
 export function liasseClasseur(e: Entete, d: DonneesLiasse) {
+  controleArrete(e.au, e.arrete);
   const b = bilanRapport(d.bilan);
   return [feuilleGarde(e), feuilleBilan(e, "ACTIF", b.actif), feuilleBilan(e, "PASSIF", b.passif),
     feuilleHorsBilan(e, d.horsBilan.postes), feuilleResultat(e, resultatRapport(d.resultat)), feuilleFlux(e, d.flux.lignes), ...d.annexes.map((a, i) => feuilleAnnexe(e, a, i))];
