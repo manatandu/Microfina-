@@ -79,7 +79,8 @@ def vue(e: dict) -> dict:
             "compteGaranti": valeur("select numero from compte_depot where id = %s", (e["compte_garanti_id"],)),
             "banque": valeur("select b.nom || ' ' || cb.numero from compte_bancaire cb join banque b on b.id = cb.banque_id where cb.id = %s", (e["compte_bancaire_id"],)) or "",
             "observation": e["observation"] or "", "utilise": e["utilise"], "clotureLe": e["cloture_le"].isoformat() if e["cloture_le"] else "",
-            "motifFin": MOTIFS.get(e["motif_fin"] or "", ""), "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
+            "motifFin": MOTIFS.get(e["motif_fin"] or "", ""), "consultationCrLe": e["consultation_cr_le"].isoformat() if e["consultation_cr_le"] else "",
+            "consultationCrRef": e["consultation_cr_ref"] or "", "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
 
 
 def lister(u) -> list[dict]:
@@ -108,6 +109,13 @@ def enregistrer(u, p) -> dict:
         debut = date.fromisoformat(p.get("dateDebut") or j.isoformat())
     except ValueError:
         raise ErreurMetier("Date Début : une date.")
+    try:                                                                  # consultation préalable, comme le dossier de crédit (Instr. BCC 05, annexe I, art. 4 et 13 ; T275)
+        cr = date.fromisoformat(p.get("consultationCrLe") or "")
+    except (TypeError, ValueError):
+        raise ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).")
+    cr_ref = p["consultationCrRef"].strip() if isinstance(p.get("consultationCrRef"), str) else ""
+    if cr > j or not cr_ref:
+        raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).")
     try:
         pct = Decimal(str(p.get("pourcentage") or "0").replace(",", "."))
     except InvalidOperation:
@@ -154,10 +162,11 @@ def enregistrer(u, p) -> dict:
     bid = valeur("insert into blocage (compte_id, montant, motif, pose_par) values (%s, %s, %s, %s) returning id",
                  (cg["id"], garantie, f"Garantie de l'engagement par signature {ref}", u["id"])) if garantie else None
     eng = valeur("""insert into engagement_signature (institution_id, reference, tiers_id, type, description, date_debut, date_fin, duree_mois, montant, devise,
-                    pourcentage, forfait, frais, garantie, compte_epargne_id, compte_garanti_id, compte_bancaire_id, observation, blocage_id, ecriture_id, saisi_par)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                    pourcentage, forfait, frais, garantie, compte_epargne_id, compte_garanti_id, compte_bancaire_id, observation, blocage_id, ecriture_id, saisi_par,
+                    consultation_cr_le, consultation_cr_ref)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], ref, tid, p["type"], p["description"].strip(), debut, plus_mois(debut, duree), duree, m, dv, pct, forfait, frais, garantie,
-                  ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"]))
+                  ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"], cr, cr_ref))
     return vue(une("select * from engagement_signature where id = %s", (eng,)))
 
 

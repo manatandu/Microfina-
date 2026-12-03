@@ -15,7 +15,7 @@ import { RechercheClient } from "./Visa";
 type Benef = Awaited<ReturnType<typeof api.engagements.beneficiaire>>;
 type Engagement = Awaited<ReturnType<typeof api.engagements.lister>>[number];
 const VIDE = { reference: "", type: "", description: "", dateDebut: "", montant: "", duree: "", pourcentage: "", forfait: "", garantie: "", compteEpargneId: "", compteGarantiId: "",
-  banque: "", compteBancaireId: "", observation: "" };
+  banque: "", compteBancaireId: "", observation: "", consultationCrLe: "", consultationCrRef: "" };
 
 function plusMois(d: string, n: number) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !n) return "";
@@ -41,7 +41,7 @@ export default function EngagementSignature() {
   const dv = (ce?.devise ?? "CDF") as Devise;
   const m = lireMontant(f.montant) ?? 0, forfait = lireMontant(f.forfait) ?? 0, pct = Number(f.pourcentage.replace(",", ".")) || 0;
   const frais = Math.round(m * pct / 100) + forfait;
-  const debut = f.dateDebut || ctx.date;
+  const debut = f.dateDebut || ctx.date, crLe = f.consultationCrLe || ctx.date;
   const banques = [...new Set(ctx.banques.map((x) => x.banque))];
   async function choisir(t: Tiers) {
     setB(null); setF({ ...VIDE }); setChoisi(null);                      // vidé tout de suite : la réponse n'efface pas ce que l'agent tape ensuite
@@ -53,7 +53,8 @@ export default function EngagementSignature() {
         const e = await api.engagements.enregistrer({ tiersId: b?.tiersId ?? null, reference: f.reference, type: f.type, description: f.description, dateDebut: debut,
           montant: f.montant.trim() ? lireMontant(f.montant) : null, duree: f.duree ? Number(f.duree) : null, pourcentage: f.pourcentage, forfait: f.forfait.trim() ? lireMontant(f.forfait) : null,
           garantie: f.garantie.trim() ? lireMontant(f.garantie) : null, compteEpargneId: f.compteEpargneId ? Number(f.compteEpargneId) : null,
-          compteGarantiId: f.compteGarantiId ? Number(f.compteGarantiId) : null, compteBancaireId: f.compteBancaireId ? Number(f.compteBancaireId) : null, observation: f.observation });
+          compteGarantiId: f.compteGarantiId ? Number(f.compteGarantiId) : null, compteBancaireId: f.compteBancaireId ? Number(f.compteBancaireId) : null, observation: f.observation,
+          consultationCrLe: crLe, consultationCrRef: f.consultationCrRef.trim() });
         setChoisi(e); setRelu((x) => x + 1); setBoite({ type: "succes", message: "Opération effectuée avec succès !" });
       } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
@@ -83,6 +84,8 @@ export default function EngagementSignature() {
           <Champ libelle="Date Fin">{(p) => <Lecture {...p} value={fr(plusMois(debut, Number(f.duree)))} />}</Champ>
           <Champ libelle="Montant *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={f.montant} onChange={(e) => maj({ montant: e.target.value })} />}</Champ>
           <Champ libelle="Durée(mois) *">{(p) => <input {...p} className="saisie montant" inputMode="numeric" value={f.duree} onChange={(e) => maj({ duree: e.target.value.replace(/\D/g, "") })} />}</Champ>
+          <ChampDate libelle="Consultation de la Centrale des risques le *" valeur={crLe} onChange={(x) => maj({ consultationCrLe: x })} />
+          <Champ libelle="Référence du rapport de la Centrale *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.consultationCrRef} onChange={(e) => maj({ consultationCrRef: e.target.value })} />}</Champ>
         </fieldset>
         <fieldset className="cadre-champs formulaire"><legend>Coût</legend>
           <Champ libelle="Pourcentage %">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={f.pourcentage} onChange={(e) => maj({ pourcentage: e.target.value })} />}</Champ>

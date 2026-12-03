@@ -893,6 +893,7 @@ const OUT = process.argv[2];
   await p.getByLabel('Compte Epargne *').locator('option', { hasText: '0412-000319-01' }).waitFor({ state: 'attached' });
   await p.getByLabel('Référence *').fill('ES-2026-001'); await p.getByLabel('Type engagement *').selectOption({ label: 'Caution' });
   await p.getByLabel('Description *').fill('Caution de soumission'); await p.getByLabel('Montant *').fill('50'); await p.getByLabel('Durée(mois) *').fill('6');
+  await p.getByLabel('Référence du rapport de la Centrale *').fill('CR-2026-0002');
   await p.getByLabel('Pourcentage %').fill('1'); await p.getByLabel('Forfait').fill('5'); await p.getByLabel('Garantie').fill('10');
   await p.getByLabel('Compte Epargne *').selectOption({ index: 1 }); await p.getByLabel('Compte Garanti *').selectOption({ index: 1 }); await etape('11m-engagement-signature');
   await p.getByRole('button', { name: 'Enregistrer' }).click(); await ok();

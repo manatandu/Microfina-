@@ -4353,9 +4353,13 @@ def test_engagement_signature(clients, journee):
     b = agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()
     ce = next(x for x in b["comptes"] if x["devise"] == "CDF")
     base = {"tiersId": k, "reference": "ES-001", "type": "caution", "description": "Caution de marché", "montant": 50000000, "duree": 6, "pourcentage": "1,5",
-            "forfait": 100000, "garantie": 200000, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"]}
+            "forfait": 100000, "garantie": 200000, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101"}
     refus = lambda corps: agent.post("/api/credit/engagements", corps, **H).json()["message"]
     assert "Référence, Type engagement" in refus({**base, "reference": " ", "type": "x"})
+    # Consultation préalable de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13 ; registre T275)
+    assert refus({**base, "consultationCrLe": ""}) == "À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4)."
+    assert "date (pas après la journée)" in refus({**base, "consultationCrLe": "2026-11-06"})
+    assert "référence du rapport" in refus({**base, "consultationCrRef": " "})
     assert "Fonds propres" in refus(base)
     arreter_fonds_propres("2026-10-31", 100000000)
     assert "Plafond par emprunteur" in refus(base)                      # 500 000 CDF > 5 % ou 10 % de 1 000 000 CDF
@@ -4365,6 +4369,7 @@ def test_engagement_signature(clients, journee):
     assert r.status_code == 200, r.content
     e = r.json()
     assert (e["frais"], e["dateFin"], e["typeLibelle"], e["piece"] != "") == (50000000 * 15 // 1000 + 100000, "2027-05-05", "Caution", True)
+    assert (e["consultationCrLe"], e["consultationCrRef"]) == ("2026-11-04", "CR-2026-0101")
     assert (solde("0012"), solde("090"), solde("727")) == (50000000, -50000000, -e["frais"])
     c2 = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["id"] == ce["id"])
     assert c2["disponible"] == ce["disponible"] - e["frais"] - 200000

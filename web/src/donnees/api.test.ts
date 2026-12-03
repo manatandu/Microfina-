@@ -2875,8 +2875,12 @@ describe("journée de guichet", () => {
     const b = await api.engagements.beneficiaire(1);
     const ce = b.comptes.find((x) => x.devise === "CDF")!;
     const base = { tiersId: 1, reference: "ES-001", type: "caution", description: "Caution de marché", montant: 50000000, duree: 6, pourcentage: "1,5", forfait: 100000, garantie: 200000,
-      compteEpargneId: ce.id, compteGarantiId: ce.id };
+      compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04", consultationCrRef: "CR-2026-0101" };
     await expect(api.engagements.enregistrer({ ...base, reference: " ", type: "x" })).rejects.toThrow("Référence, Type engagement");
+    // Consultation préalable de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13 ; registre T275), comme le serveur
+    await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "" })).rejects.toThrow("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).");
+    await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "2026-11-06" })).rejects.toThrow("date (pas après la journée)");
+    await expect(api.engagements.enregistrer({ ...base, consultationCrRef: " " })).rejects.toThrow("référence du rapport");
     await connecter("jpmukendi");
     arreterFondsPropres("2026-10-31", 100000000);
     await connecter("bkasongo");
@@ -2886,7 +2890,7 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     await expect(api.engagements.enregistrer({ ...base, garantie: ce.disponible })).rejects.toThrow("Garantie");
     const e = await api.engagements.enregistrer(base);
-    expect([e.frais, e.typeLibelle]).toEqual([50000000 * 15 / 1000 + 100000, "Caution"]);   // comme le serveur
+    expect([e.frais, e.typeLibelle, e.consultationCrLe, e.consultationCrRef]).toEqual([50000000 * 15 / 1000 + 100000, "Caution", "2026-11-04", "CR-2026-0101"]);   // comme le serveur
     const solde = (n: string) => _etat().ecritures.flatMap((x) => x.lignes).filter((x) => x.compte.startsWith(n)).reduce((t, x) => t + (x.sens === "D" ? x.montant : -x.montant), 0);
     expect([solde("0012"), solde("090"), solde("727")]).toEqual([50000000, -50000000, -e.frais]);
     expect((await api.engagements.beneficiaire(1)).comptes.find((x) => x.id === ce.id)!.disponible).toBe(ce.disponible - e.frais - 200000);
@@ -3033,7 +3037,8 @@ describe("journée de guichet", () => {
     arreterFondsPropres("2026-11-01", 100000000000);
     await connecter("bkasongo");
     const ce2 = (await api.engagements.beneficiaire(2)).comptes.find((x) => x.devise === "CDF")!;
-    const base = { reference: "ES-010", type: "caution", description: "Caution", montant: 1000000, duree: 6, pourcentage: "0", forfait: 0, garantie: 200000 };
+    const base = { reference: "ES-010", type: "caution", description: "Caution", montant: 1000000, duree: 6, pourcentage: "0", forfait: 0, garantie: 200000,
+      consultationCrLe: "2026-11-05", consultationCrRef: "CR-2026-0102" };
     await expect(api.engagements.enregistrer({ ...base, tiersId: 2, compteEpargneId: ce2.id, compteGarantiId: ce2.id })).rejects.toThrow("dirigeant ou associé");   // comme le serveur
     const ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
     const e = await api.engagements.enregistrer({ ...base, tiersId: 1, compteEpargneId: ce.id, compteGarantiId: ce.id });

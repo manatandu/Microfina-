@@ -4722,7 +4722,8 @@ const vueEngagement = (e: EngagementSignature) => { const t = E.tiers.find((x) =
   return { id: e.id, reference: e.reference, tiersId: e.tiersId, membre: t.numero, client: titulaire(t), type: e.type, typeLibelle: TYPES_ENGAGEMENT[e.type]![0], description: e.description,
     dateDebut: e.dateDebut, dateFin: e.dateFin, duree: e.duree, montant: e.montant, devise: e.devise as string, pourcentage: e.pourcentage, forfait: e.forfait, frais: e.frais, garantie: e.garantie,
     compteEpargne: E.comptes.find((k) => k.id === e.compteEpargneId)!.numero, compteGaranti: E.comptes.find((k) => k.id === e.compteGarantiId)!.numero,
-    banque: cb ? `${E.banques.find((b) => b.id === cb.banqueId)?.libelle ?? ""} ${cb.numeroBancaire}` : "", observation: e.observation, utilise: e.utilise ?? 0, clotureLe: e.clotureLe ?? "", motifFin: MOTIFS_FIN[e.motifFin ?? ""] ?? "", piece: pieceDe(e.ecritureId) }; };
+    banque: cb ? `${E.banques.find((b) => b.id === cb.banqueId)?.libelle ?? ""} ${cb.numeroBancaire}` : "", observation: e.observation, utilise: e.utilise ?? 0, clotureLe: e.clotureLe ?? "", motifFin: MOTIFS_FIN[e.motifFin ?? ""] ?? "",
+    consultationCrLe: e.consultationCrLe ?? "", consultationCrRef: e.consultationCrRef ?? "", piece: pieceDe(e.ecritureId) }; };
 const MOTIFS_FIN: Record<string, string> = { echeance: "Échéance", mainlevee: "Mainlevée", mise_en_jeu: "Mise en jeu de la garantie" };
 const engagements = {
   lister() { lectureAdmin(["S100"]); return [...E.engagementsSignature].sort((a, b) => b.dateDebut.localeCompare(a.dateDebut) || b.id - a.id).map(vueEngagement); },
@@ -4736,7 +4737,8 @@ const engagements = {
       comptes: comptesEngagement(tid).map(({ pcci: _p, ...k }) => k) };
   },
   enregistrer(p: { tiersId?: number | null; reference?: string; type?: string; description?: string; dateDebut?: string; montant?: number | null; duree?: number | null;
-    pourcentage?: string; forfait?: number | null; garantie?: number | null; compteEpargneId?: number | null; compteGarantiId?: number | null; compteBancaireId?: number | null; observation?: string }) {
+    pourcentage?: string; forfait?: number | null; garantie?: number | null; compteEpargneId?: number | null; compteGarantiId?: number | null; compteBancaireId?: number | null; observation?: string;
+    consultationCrLe?: string; consultationCrRef?: string }) {
     const u = exiger(), j = jourDeblocage().date;
     const tid = p.tiersId ?? 0;
     if (!E.tiers.some((t) => t.id === tid)) throw new ErreurMetier("À remplir : N° Client.");
@@ -4749,6 +4751,10 @@ const engagements = {
     const m = entier(p.montant, "Montant", true), duree = entier(p.duree, "Durée(mois)", true);
     const debut = p.dateDebut || j;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(debut)) throw new ErreurMetier("Date Début : une date.");
+    const cr = String(p.consultationCrLe ?? "");                          // consultation préalable, comme le dossier de crédit (Instr. BCC 05, annexe I, art. 4 et 13 ; T275)
+    if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).");
+    const crRef = typeof p.consultationCrRef === "string" ? p.consultationCrRef.trim() : "";
+    if (cr > j || !crRef) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).");
     const pct = Number(String(p.pourcentage || "0").replace(",", "."));
     if (Number.isNaN(pct)) throw new ErreurMetier("Pourcentage : un nombre.");
     if (pct < 0 || pct > 100) throw new ErreurMetier("Pourcentage : entre 0 et 100.");
@@ -4773,7 +4779,8 @@ const engagements = {
     if (garantie) { bid = prochain(E.blocages); E.blocages.push({ id: bid, compteId: cg.id, montant: garantie, motif: `Garantie de l'engagement par signature ${ref}`, debut: j, posePar: u.id, fin: "", levePar: null, motifLevee: "" }); }
     const x: EngagementSignature = { id: prochain(E.engagementsSignature), reference: ref, tiersId: tid, type: type!, description: p.description!.trim(), dateDebut: debut, dateFin: plusMois(debut, duree),
       duree, montant: m, devise: dv, pourcentage: String(p.pourcentage || "0"), forfait, frais, garantie, compteEpargneId: ce.id, compteGarantiId: cg.id,
-      compteBancaireId: p.compteBancaireId ?? null, observation: (p.observation ?? "").trim(), blocageId: bid, ecritureId: e.id, saisiPar: u.id };
+      compteBancaireId: p.compteBancaireId ?? null, observation: (p.observation ?? "").trim(), blocageId: bid, ecritureId: e.id, saisiPar: u.id,
+      consultationCrLe: cr, consultationCrRef: crRef };
     E.engagementsSignature.push(x); enregistrer();
     return vueEngagement(x);
   },
