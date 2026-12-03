@@ -7967,6 +7967,9 @@ def test_fonds_solidarite_commun(clients, journee):
     assert ident("""select sum(l.montant_devise) from ligne_ecriture l join compte c on c.id = l.compte_id join credit k on k.ecriture_deblocage_id = l.ecriture_id
                     where k.id = %s and c.numero = '17290000' and l.sens = 'C'""", (cid,)) == fonds
     assert ident("select count(*) from blocage where garantie_de = %s and motif like 'Fonds%%'", (cid,)) == 0
+    # V021-11 : mis en commun, le fonds est retenu et ne revient pas ; le contrat le compte au coût total (Instr. BCC 40, art. 14 ; registre T355)
+    r = chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()["retenues"]
+    assert (r["fondsCommun"], r["fondsSolidarite"], r["total"]) == (True, fonds, 1000000 + fonds)
 
 
 def test_securite_navigateur(clients):

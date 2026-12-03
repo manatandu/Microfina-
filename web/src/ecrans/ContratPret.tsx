@@ -7,6 +7,10 @@ import { MentionExemplaire, PiedDocument, TeteA4, useImpression } from "../compo
 import { montant, montantEnLettres, type Devise } from "@design/montant.js";
 import { Chargement } from "../composants";
 
+/** Frais du coût total agrégé (Instr. BCC 40, art. 14) : frais, assurance et, mis en commun, le fonds de solidarité, qui ne revient pas à
+ *  l'emprunteur (registres T216, T355) */
+export const fraisDuCout = (r: { frais: { montant: number }[]; assurance: number; fondsSolidarite: number; fondsCommun: boolean }) =>
+  r.frais.reduce((s, f) => s + f.montant, 0) + (r.assurance || 0) + (r.fondsCommun ? r.fondsSolidarite : 0);
 const pct = (x: number | null | undefined) => (x === null || x === undefined ? "" : `${String(Number(x).toFixed(2)).replace(".", ",")} %`);
 
 export function ContratPret({ id, titre, fermer }: { id: number; titre: "Contrat de prêt" | "Reconnaissance de dette"; fermer: () => void }) {
@@ -19,7 +23,7 @@ export function ContratPret({ id, titre, fermer }: { id: number; titre: "Contrat
   const total = c.echeancier.reduce((s, l) => s + l.capital + l.interet, 0);
   // Instr. BCC 40, art. 14 : coût total agrégé (intérêts, frais, assurance), risques significatifs, résumé de la politique de confidentialité,
   // coordonnées de l'Unité de traitement des plaintes (registre T216)
-  const fraisTotal = d.retenues.frais.reduce((s, f) => s + f.montant, 0) + (d.retenues.assurance || 0);
+  const fraisTotal = fraisDuCout(d.retenues);
   let art = d.garanties.length > 0 ? 6 : 5;
   const article = (titreArt: string) => <strong>Article {++art} : {titreArt}.</strong>;
   return (
@@ -45,7 +49,7 @@ export function ContratPret({ id, titre, fermer }: { id: number; titre: "Contrat
           <p><strong>Article 5 : remboursement anticipé.</strong> L'emprunteur peut rembourser par anticipation, en tout ou en partie. La pénalité est de {String(d.penaliteAnticipation).replace(".", ",")} % des intérêts
             restant dus, sans dépasser 50 % (Instr. BCC 38, art. 14).</p>
           {d.garanties.length > 0 && <p><strong>Article 6 : garanties.</strong> {d.garanties.map((g) => `${({ caution: "Caution", depot_garantie: "Dépôt de garantie", hypotheque: "Hypothèque", materiel: "Nantissement du matériel professionnel" } as Record<string, string>)[g.type] ?? g.type}${g.caution ? ` de ${g.caution}` : ""}${g.description ? ` (${g.description}, ${g.emplacement})` : ""} : ${montant(g.montant, dv)}`).join(" ; ")}.</p>}
-          <p>{article("coût total du crédit")} Intérêts {montant(total - c.montant, dv)}, frais et assurance {montant(fraisTotal, dv)}, soit {montant(total - c.montant + fraisTotal, dv)} en plus du capital emprunté.</p>
+          <p>{article("coût total du crédit")} Intérêts {montant(total - c.montant, dv)}{d.retenues.fondsCommun ? ", frais, assurance et fonds de solidarité " : ", frais et assurance "}{montant(fraisTotal, dv)}, soit {montant(total - c.montant + fraisTotal, dv)} en plus du capital emprunté.</p>
           <p>{article("risques")} Une échéance impayée porte la pénalité de l'article 4{d.garanties.length > 0 ? " et peut entraîner la réalisation des garanties de l'article 6" : ""} ;
             le crédit est déclaré à la Centrale des risques de la Banque Centrale du Congo (Instr. BCC 05, art. 5).{dv !== "CDF" ? ` Le crédit se rembourse en ${dv} : l'emprunteur dont les revenus sont en francs congolais porte le risque de change.` : ""}</p>
           <p>{article("confidentialité")} {e.nom} garde le secret professionnel sur le crédit et préserve la confidentialité des données personnelles de l'emprunteur

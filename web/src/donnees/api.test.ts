@@ -18,6 +18,7 @@ const PARTIES = { donneurOrdre: { nom: "Entreprise Lukaku SARL", compte: "RAW-00
 import { aujourdhui } from "../lib/dates";
 import { liasseClasseur } from "../lib/liasse";
 import { graine } from "./graine";
+import { fraisDuCout } from "../ecrans/ContratPret";
 import type { Representant, Tiers } from "./types";
 import { totalComptage, type Comptage, type Devise } from "@design/montant.js";
 
@@ -3058,6 +3059,7 @@ describe("journée de guichet", () => {
     expect(e.lignes.filter((l) => l.contrat === `depot:${cpt.id}`)).toEqual([]);   // rien n'est versé au compte du membre sur le prêt
     const kk = await api.deblocage.contrat(cid);
     expect([kk.retenues.fondsCommun, kk.retenues.compteFonds, kk.retenues.net]).toEqual([false, cpt.numero, 99000000]);
+    expect(fraisDuCout(kk.retenues)).toBe(1000000);   // V021-11 : rendu au membre, le fonds n'entre pas au coût total (frais seuls)
   });
   it("V019-2 : fonds de solidarité compté dans le TEG ; rendu au membre, il revient à la dernière échéance ; mis en commun, non (Instr. BCC 38, art. 4 ; registre T354), comme le serveur", async () => {
     await connecter("plumbala");
@@ -3091,6 +3093,9 @@ describe("journée de guichet", () => {
     expect(c.compteSolidariteId).toBeNull();
     expect(e.lignes.filter((l) => l.compte === "17290000" && l.sens === "C").reduce((t, l) => t + l.montant, 0)).toBe(d.retenues.fondsSolidarite);
     expect(_etat().blocages.filter((b) => b.garantieDe === cid && b.motif.startsWith("Fonds"))).toEqual([]);
+    // V021-11 : mis en commun, le fonds ne revient pas ; il entre au coût total du contrat (Instr. BCC 40, art. 14 ; registre T355)
+    const k = await api.deblocage.contrat(cid);
+    expect([k.retenues.fondsCommun, fraisDuCout(k.retenues)]).toEqual([true, 1000000 + d.retenues.fondsSolidarite]);
   });
   it("déblocage par banque (S54, p. 62) : un seul Débloquer (plan 6.7), chèque du chéquier du compte bancaire (S54-2 à S54-5, S60-5)", async () => {
     const cid = await creditVise();
