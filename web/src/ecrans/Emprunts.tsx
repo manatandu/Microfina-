@@ -10,7 +10,7 @@ import { Champ, ChampDate, Chargement, Dialogue, Lecture, Textes, type Boite, Fo
 type Vue = Awaited<ReturnType<typeof api.emprunts.lire>>;
 const ONGLETS = ["Mise en place", "Remboursement"] as const;
 const VIDE = { banque: "", reference: "", montant: "", duree: "", date: "", taux: "", interet: "", commission: "", frais: "", commentaire: "", compte: "53300000", decision: "", autorisation: "" };
-const VIDE_R = { emprunt: "", date: "", amortissement: "", interet: "", commission: "" };
+const VIDE_R = { emprunt: "", date: "", amortissement: "", interet: "", commission: "", accordBcc: "" };
 const m0 = (v: string) => (v.trim() ? lireMontant(v) : 0);
 
 export function Emprunts() {
@@ -52,8 +52,8 @@ export function Emprunts() {
     const [am, it, co] = valeurs as [number, number, number];
     const jour = r.date || lu!.date;
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
-      try { setEmp(await api.emprunts.rembourser(emp.id, { cle, date: jour, amortissement: am, interet: it, commission: co })); setRelu((v) => v + 1);
-        setR((x) => ({ ...x, amortissement: "", interet: "", commission: "" })); setCle(nouvelleCle()); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+      try { setEmp(await api.emprunts.rembourser(emp.id, { cle, date: jour, amortissement: am, interet: it, commission: co, accordBcc: r.accordBcc })); setRelu((v) => v + 1);
+        setR((x) => ({ ...x, amortissement: "", interet: "", commission: "", accordBcc: "" })); setCle(nouvelleCle()); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { erreur(x); }
     } });
   }
@@ -108,6 +108,8 @@ export function Emprunts() {
               <Champ libelle="Capital Restant">{(p) => <input {...p} className="saisie montant" readOnly value={emp ? montant(emp.capitalRestant, emp.devise as Devise) : ""} />}</Champ>
               <ChampDate libelle="Date" valeur={r.date || lu.date} onChange={(v) => majR({ date: v })} />
               <Champ libelle="Amortissement">{montantSaisi(r.amortissement, (v) => majR({ amortissement: v }))}</Champ>
+              {emp?.compteEmprunt.startsWith("1622") && <Champ libelle="Accord BCC (remboursement anticipé)">{(p) =>
+                <input {...p} className="saisie" autoComplete="off" value={r.accordBcc} onChange={(e) => majR({ accordBcc: e.target.value })} />}</Champ>}
               <Champ libelle="Intérêt">{montantSaisi(r.interet, (v) => majR({ interet: v }))}</Champ>
               <Champ libelle="Commission">{montantSaisi(r.commission, (v) => majR({ commission: v }))}</Champ>
               <div className="ligne-champ">

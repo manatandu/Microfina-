@@ -70,6 +70,7 @@ Les normes se calculent sur la balance dans l'écran Normes prudentielles (SN01,
 |---|---|---|---|
 | Instr. 0010, art. 2 et 4 ; Instr. 002, art. 3 et 6 | IMF : capital social libéré (compte 100) et fonds propres de base au moins égaux au capital minimum | Prudentiel (SN01, T316) | en place |
 | Art. 7 à 11 | Fonds propres de base et complémentaires, avec leurs comptes | Prudentiel | lu |
+| Art. 10 | Emprunt subordonné : durée initiale d'au moins cinq ans, autorisation préalable de la BCC ; remboursement anticipé sur accord préalable de la BCC | Emprunts bancaires (S61) : T98, T317 | en place |
 | Art. 12 à 15 | Solvabilité ≥ 10 % (hors entreprises de micro-crédit), pondérations 0, 20, 25, 100 % | Prudentiel | lu |
 | Art. 16 à 18 | Liquidité immédiate ≥ 20 % : (56 + 57) / (330 + 331 + 332) | Prudentiel | lu |
 | Art. 19 | Réserve générale ≥ 15 % des excédents nets | Grand livre (affectation) | lu |

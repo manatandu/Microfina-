@@ -3460,6 +3460,27 @@ def test_emprunts_bancaires(clients, journee):
     assert [x["numero"] for x in compta.get("/api/banque/emprunts/en-cours").json()] == [2]
 
 
+def test_emprunt_subordonne_remboursement_anticipe(clients, journee):
+    """Conformité C1 (V031-4) : rembourser du capital d'un emprunt subordonné avant son échéance demande l'accord préalable de la BCC (Instr. BCC 002,
+    art. 10, al. 1, 2e et 3e tirets) ; sa référence se garde avec le remboursement. Un intérêt seul n'en demande pas ; un emprunt 533 non plus"""
+    from noyau.bd import valeur
+    chef, compta = clients["chef"], clients["compta"]
+    ids = banque_usd(chef)
+    base = {"compteBancaireId": ids["R-USD-1"], "reference": "SUB-2026-01", "montant": 1000000, "duree": 72, "dateEmprunt": "2026-11-05", "taux": "8",
+            "totalInteret": 0, "totalCommission": 0, "totalFrais": 0, "commentaire": "", "compteEmprunt": "16220000", "decisionConseil": "CA du 30/10/2026, résolution 4",
+            "autorisationBcc": "BCC/DSIF/2026/77"}
+    e = compta.post("/api/banque/emprunts", {"cle": cle(), **base}, **H).json()
+    route = f"/api/banque/emprunts/{e['id']}/remboursements"
+    r = {"date": "2026-11-05", "amortissement": 100000, "interet": 0, "commission": 0}
+    x = compta.post(route, {"cle": cle(), **r}, **H)
+    assert x.status_code == 422 and "Accord BCC" in x.json()["message"] and "art. 10" in x.json()["message"]
+    assert compta.post(route, {"cle": cle(), **r, "amortissement": 0, "interet": 20000}, **H).status_code == 200          # intérêt seul : rien à demander
+    assert compta.post(route, {"cle": cle(), **r, "accordBcc": "BCC/DSIF/2026/90"}, **H).json()["capitalRestant"] == 900000
+    assert valeur("select accord_bcc from remboursement_emprunt where emprunt_id = %s and amortissement = 100000", (e["id"],)) == "BCC/DSIF/2026/90"
+    o = compta.post("/api/banque/emprunts", {"cle": cle(), **base, "compteEmprunt": "53300000", "autorisationBcc": "", "reference": "RAW-2026-09"}, **H).json()
+    assert compta.post(f"/api/banque/emprunts/{o['id']}/remboursements", {"cle": cle(), **r}, **H).json()["capitalRestant"] == 900000   # 533 : comme avant
+
+
 def test_rapport_banque(clients, journee):
     """S62 (manuel p. 71) : journal des opérations de la banque sur la période, hors refusées"""
     chef, compta = clients["chef"], clients["compta"]

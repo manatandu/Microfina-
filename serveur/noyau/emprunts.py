@@ -6,6 +6,7 @@ import uuid
 from decimal import Decimal
 
 from .bd import ErreurMetier, lignes, une, valeur, verrou_numero
+from .depots_terme import ajouter_mois
 from .services import compte_institution, exiger, journee_courante
 
 
@@ -176,6 +177,11 @@ def rembourser(u, eid: int, d) -> dict:
         raise ErreurMetier("Rien à rembourser : amortissement, intérêt ou commission.")
     if m["amortissement"] > capital_restant(e):                # registre S61-5
         raise ErreurMetier("Amortissement : plus que le capital restant.")
-    valeur("""insert into remboursement_emprunt (emprunt_id, date_operation, amortissement, interet, commission, cle_idempotence, saisi_par)
-              values (%s, %s, %s, %s, %s, %s, %s) returning id""", (e["id"], date_r, m["amortissement"], m["interet"], m["commission"], cle, u["id"]))
+    accord = texte(d, "accordBcc")
+    # Emprunt subordonné : rembourser du capital avant l'échéance convenue (date de l'emprunt plus sa durée) demande l'accord préalable de la BCC
+    # (Instr. BCC 002, art. 10, al. 1, 2e et 3e tirets)
+    if e["compte_emprunt"].startswith("1622") and m["amortissement"] and date_r < ajouter_mois(e["date_emprunt"], e["duree_mois"]).isoformat() and not accord:
+        raise ErreurMetier("Emprunt subordonné : remboursement avant l'échéance, à remplir, Accord BCC (Instr. BCC 002, art. 10 : accord préalable de la BCC).")
+    valeur("""insert into remboursement_emprunt (emprunt_id, date_operation, amortissement, interet, commission, cle_idempotence, saisi_par, accord_bcc)
+              values (%s, %s, %s, %s, %s, %s, %s, %s) returning id""", (e["id"], date_r, m["amortissement"], m["interet"], m["commission"], cle, u["id"], accord or None))
     return vue(e)

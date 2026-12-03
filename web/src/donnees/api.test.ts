@@ -1766,6 +1766,26 @@ describe("journée de guichet", () => {
     await expect(api.emprunts.mettreEnPlace({ ...base, cle: cle() })).rejects.toThrow("Droit manquant");
   });
 
+  it("emprunt subordonné : remboursement anticipé sur accord préalable de la BCC (Conformité C1, V031-4 ; Instr. BCC 002, art. 10), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
+      compte: "56010001", numeroBancaire: "R-USD-1", devise: "USD" });
+    await connecter("plumbala");
+    const cb = (await api.banqueOperations.lire()).comptes[0]!.id;
+    const base = { compteBancaireId: cb, reference: "SUB-2026-01", montant: 1000000, duree: 72, dateEmprunt: "2026-11-05", taux: "8", totalInteret: 0,
+      totalCommission: 0, totalFrais: 0, commentaire: "", compteEmprunt: "16220000", decisionConseil: "CA du 30/10/2026, résolution 4", autorisationBcc: "BCC/DSIF/2026/77" };
+    const e = await api.emprunts.mettreEnPlace({ ...base, cle: cle() });
+    const r = { date: "2026-11-05", amortissement: 100000, interet: 0, commission: 0 };
+    await expect(api.emprunts.rembourser(e.id, { ...r, cle: cle() })).rejects.toThrow("Accord BCC (Instr. BCC 002, art. 10");
+    expect((await api.emprunts.rembourser(e.id, { ...r, cle: cle(), amortissement: 0, interet: 20000 })).capitalRestant).toBe(1000000);   // intérêt seul
+    expect((await api.emprunts.rembourser(e.id, { ...r, cle: cle(), accordBcc: " BCC/DSIF/2026/90 " })).capitalRestant).toBe(900000);
+    expect(_etat().remboursementsEmprunt.find((x) => x.empruntId === e.id && x.amortissement === 100000)!.accordBcc).toBe("BCC/DSIF/2026/90");
+    const o = await api.emprunts.mettreEnPlace({ ...base, cle: cle(), compteEmprunt: "53300000", autorisationBcc: "", reference: "RAW-2026-09" });
+    expect((await api.emprunts.rembourser(o.id, { ...r, cle: cle() })).capitalRestant).toBe(900000);   // emprunt 533 : comme avant
+  });
+
   it("rapport banque (S62) : journal des opérations de la banque sur la période, hors refusées (registre S62-1 à S62-3)", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");

@@ -2312,7 +2312,7 @@ const emprunts = {
     if (!e) throw new ErreurMetier("Emprunt introuvable.");
     return vueEmprunt(e);
   },
-  rembourser(id: number, d: { cle: string; date?: string; amortissement: number; interet: number; commission: number }) {
+  rembourser(id: number, d: { cle: string; date?: string; amortissement: number; interet: number; commission: number; accordBcc?: string }) {
     const u = exiger();
     const prec = E.remboursementsEmprunt.find((x) => x.cle === d.cle);
     if (prec) return vueEmprunt(E.emprunts.find((x) => x.id === prec.empruntId)!);
@@ -2328,8 +2328,12 @@ const emprunts = {
       if (!Number.isInteger(v) || v < 0) throw new ErreurMetier(`${nom} : un montant positif ou nul.`);
     if (!d.amortissement && !d.interet && !d.commission) throw new ErreurMetier("Rien à rembourser : amortissement, intérêt ou commission.");
     if (d.amortissement > vueEmprunt(e).capitalRestant) throw new ErreurMetier("Amortissement : plus que le capital restant.");   // S61-5
+    const accordBcc = (d.accordBcc ?? "").trim();
+    // Emprunt subordonné : du capital remboursé avant l'échéance convenue demande l'accord préalable de la BCC (Instr. BCC 002, art. 10, al. 1, 2e et 3e tirets)
+    if (e.compteEmprunt.startsWith("1622") && d.amortissement && date < ajouterMois(e.dateEmprunt, e.duree) && !accordBcc)
+      throw new ErreurMetier("Emprunt subordonné : remboursement avant l'échéance, à remplir, Accord BCC (Instr. BCC 002, art. 10 : accord préalable de la BCC).");
     E.remboursementsEmprunt.push({ id: prochain(E.remboursementsEmprunt), cle: d.cle, empruntId: e.id, date, amortissement: d.amortissement, interet: d.interet,
-      commission: d.commission, piece: "", saisiPar: u.id });
+      commission: d.commission, piece: "", saisiPar: u.id, ...(accordBcc ? { accordBcc } : {}) });
     enregistrer(); return vueEmprunt(e);
   },
 };

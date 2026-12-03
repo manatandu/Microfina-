@@ -337,7 +337,8 @@ export interface Emprunt {   // S61
   totalInteret: number; totalCommission: number; totalFrais: number; commentaire: string; compteEmprunt: string; dateSaisie: string; piece: string; saisiPar: number;
   decisionConseil?: string; autorisationBcc?: string;   // B29 : Instr. BCC 007, art. 17 ; B21 : Instr. BCC 002, art. 10
 }
-export interface RemboursementEmprunt { id: number; cle: string; empruntId: number; date: string; amortissement: number; interet: number; commission: number; piece: string; saisiPar: number }
+export interface RemboursementEmprunt { id: number; cle: string; empruntId: number; date: string; amortissement: number; interet: number; commission: number; piece: string; saisiPar: number;
+  accordBcc?: string }
 
 export interface Chequier {   // S60
   id: number; cle: string; compteBancaireId: number; nbFeuillets: number; debut: string; fin: string; barre: boolean; creePar: number;
