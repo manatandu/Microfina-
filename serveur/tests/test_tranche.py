@@ -4319,6 +4319,22 @@ def test_centrale_incidents(clients, journee):
     from datetime import date as _d
     from noyau.cip import echeance as _ech
     assert _ech(_d(2026, 11, 5)) == _d(2026, 11, 9) and _ech(_d(2026, 11, 5), frozenset({_d(2026, 11, 6)})) == _d(2026, 11, 10)
+    # Incident de paiement et sa régularisation (Instr. BCC 52, art. 10, 11 et 17) ; le compte d'abord au SRCC (art. 20)
+    usd = C("0412-000318-01")
+    i = chef.post("/api/conformite/incidents", {"type": "incident_paiement", "description": "Avis de prélèvement falsifié", "compteId": usd, "instrument": "avis_prelevement",
+                                                 "instrumentReference": "AP-2026-090", "motif": "instrument_irregulier", "constateLe": "2026-11-05"}, **H).json()["incidents"][0]
+    chef.post(f"/api/conformite/incidents/{i['id']}/traitement", {"traitement": "Prélèvement rejeté", "regularise": True}, **H)
+    l = {x["type"]: x for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if x["objetId"] == i["id"]}
+    assert [(k, l[k]["typeLibelle"], l[k]["date"], l[k]["echeance"], l[k]["compte"]) for k in ("incident_paiement", "regularisation_incident")] == \
+        [("incident_paiement", "Incident de paiement", "2026-11-05", "2026-11-09", "0412-000318-01"),
+         ("regularisation_incident", "Régularisation d'un incident de paiement", "2026-11-05", "2026-11-09", "0412-000318-01")]
+    ev = [{"type": "incident_paiement", "objetId": i["id"]}]
+    r = chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-05", "reference": "CIP-I1"}, **H)
+    assert r.status_code == 422 and r.json()["message"] == "Compte 0412-000318-01 : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20)."
+    ouv = next(x for x in chef.get("/api/conformite/cip?du=2000-01-01&au=2026-11-30", **H).json() if x["type"] == "ouverture_compte" and x["objetId"] == usd)
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "ouverture_compte", "objetId": usd}], "date": "2026-11-05", "reference": "SRCC-1"}, **H).status_code == 200, ouv
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": ev + [{"type": "regularisation_incident", "objetId": i["id"]}], "date": "2026-11-05",
+                                                         "reference": "CIP-I1"}, **H).status_code == 200
 
 
 def test_visa_sans_copie_piece(clients, journee):
@@ -6445,6 +6461,26 @@ def test_incidents_et_depassements(clients, journee):
     assert (y["traitement"], y["regulariseLe"]) == ("Encours ramené sous le plafond", "2026-11-05")
     assert "déjà régularisé" in chef.post(route, {"traitement": "x"}, **H).json()["message"]
     assert clients["caisse"].get("/api/conformite/incidents", **H).status_code == 403
+    # Incident de paiement (loi 18/019, art. 79, 1° ; Instr. BCC 52, art. 11 et 18) : client, compte, instrument, motif ; donneur d'ordre informé sous deux jours ouvrables
+    ip = {"type": "incident_paiement", "description": "Ordre de virement signé par une personne sans pouvoir"}
+    assert chef.post("/api/conformite/incidents", ip, **H).json()["message"] == "À remplir : Compte, Instrument, Référence de l'instrument, Motif, Constaté le."
+    ip = {**ip, "compteId": C("0412-000318-01"), "instrument": "ordre_virement", "instrumentReference": "OV-2026-014", "motif": "utilisation_frauduleuse"}
+    assert chef.post("/api/conformite/incidents", {**ip, "motif": "provision", "constateLe": "2026-11-05"}, **H).json()["message"] == "À remplir : Motif."    # pas de provision : chèque et effet seulement (E13-1)
+    assert chef.post("/api/conformite/incidents", {**ip, "constateLe": "2026-11-06"}, **H).json()["message"] == "La date de constatation ne peut pas dépasser la journée ouverte."
+    assert chef.post("/api/jours/feries", {"institutionId": util["institution_id"], "feries": [{"date": "2026-11-06", "description": "Essai", "exercice": 2026}]}, **H).status_code == 200
+    chef.post("/api/conformite/incidents", {**ip, "constateLe": "2026-11-02", "instrumentReference": "OV-2026-011"}, **H)
+    l = chef.post("/api/conformite/incidents", {**ip, "constateLe": "2026-11-04"}, **H).json()["incidents"]
+    ancien, p = (next(y for y in l if y["instrumentReference"] == r) for r in ("OV-2026-011", "OV-2026-014"))
+    assert (p["typeLibelle"], p["membre"], p["compte"], p["instrument"], p["motif"], p["constateLe"], p["echeance"], p["enRetard"]) == \
+        ("Incident de paiement", "0412-000318", "0412-000318-01", "Ordre de virement", "Utilisation frauduleuse ou abusive d'un instrument de paiement", "2026-11-04", "2026-11-09", False)
+    assert (ancien["echeance"], ancien["enRetard"]) == ("2026-11-04", True)          # mercredi 4 passé sans information du donneur d'ordre
+    route = f"/api/conformite/incidents/{p['id']}/traitement"
+    assert chef.post(route, {"traitement": "Lettre au client", "donneurInformeLe": "2026-11-05"}, **H).json()["message"] == "À remplir : Donneur d'ordre informé le, Moyen."
+    assert "précède la constatation" in chef.post(route, {"traitement": "x", "donneurInformeLe": "2026-11-03", "donneurInformeMoyen": "Lettre"}, **H).json()["message"]
+    chef.post(route, {"traitement": "Lettre remise au client", "donneurInformeLe": "2026-11-05", "donneurInformeMoyen": "Lettre recommandée"}, **H)
+    r = chef.post(route, {"traitement": "Ordre annulé", "regularise": True}, **H).json()
+    y = next(z for z in r["incidents"] if z["id"] == p["id"])
+    assert (y["donneurInformeLe"], y["donneurInformeMoyen"], y["regulariseLe"], y["enRetard"]) == ("2026-11-05", "Lettre recommandée", "2026-11-05", False)
 
 
 # ---------- Plan d'allègement, lot 10 : les comptes de l'institution reçoivent les écritures ----------

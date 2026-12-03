@@ -267,6 +267,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Loi 18/019, art. 42 et 58 | Consentement du payeur pour toute opération de paiement ; prélèvement sur autorisation du payeur | S116 (virement entre comptes), S117 | Ordre du client exigé (virement entre comptes, domiciliation) ; autorisation de prélèvement par ligne (registre T286) | en place |
 | Loi 18/019, art. 45, al. 2 et art. 46 | Réclamation d'une opération de paiement non autorisée ou mal exécutée : compte rétabli ou refus dans les trente jours calendaires | Plaintes (E07) | Nature dédiée, échéance à trente jours (registre T287) | en place |
 | Loi 18/019, art. 78, al. 3, 2° et 3° | Saisies, blocages ou autres mesures conservatoires sur un compte, avis à tiers détenteur : déclarés immédiatement à la BCC | Conformité > Centrales de la BCC ; Épargne > Blocage | cip.py (type saisie_blocage, échéance le jour même, blocages en garantie exclus) ; blocages.py ; registre T288 | Fait |
+| Loi 18/019, art. 79, 1° et 2° ; Instr. BCC 52, art. 10, 11, 17, 18 et 20 | Incident de paiement enregistré sous deux jours ouvrés, donneur d'ordre informé sous deux jours ouvrables, incident et régularisation déclarés à la CIP, compte d'abord au SRCC | Conformité > Incidents et dépassements ; Centrales de la BCC | incidents.py (type incident_paiement, instruments, motifs, information du donneur d'ordre) ; cip.py (incident_paiement, regularisation_incident, contrôle de l'art. 20) ; registre T289 | Fait |
 
 ## Sources retenues (21/11/2026)
 

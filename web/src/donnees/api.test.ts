@@ -661,6 +661,20 @@ describe("journée de guichet", () => {
     expect((await api.conformite.cip("2000-01-01", "2026-11-30")).find((e) => e.type === "ouverture_compte" && e.objetId === oc.objetId)!.reponseSrcc).toBe("SRCC-77");
     _etat().feries.push({ date: "2026-11-06", description: "Essai", exercice: 2026 });
     expect((await api.conformite.cip("2026-11-01", "2026-11-30")).find((e) => e.type === "nouveau_client" && e.tiersId === t.id)!.echeance).toBe("2026-11-10");
+    // Incident de paiement et sa régularisation (Instr. BCC 52, art. 10, 11 et 17) ; le compte d'abord au SRCC (art. 20)
+    await connecter("jpmukendi");
+    const usd = _etat().comptes.find((c) => c.numero === "0412-000318-01")!;
+    const i = (await api.incidents.declarer({ type: "incident_paiement", description: "Avis de prélèvement falsifié", compteId: usd.id, instrument: "avis_prelevement",
+      instrumentReference: "AP-2026-090", motif: "instrument_irregulier", constateLe: "2026-11-05" })).incidents.find((x) => x.instrumentReference === "AP-2026-090")!;
+    await api.incidents.traiter(i.id, { traitement: "Prélèvement rejeté", regularise: true });
+    const li = (await api.conformite.cip("2026-11-01", "2026-11-30")).filter((x) => x.objetId === i.id && ["incident_paiement", "regularisation_incident"].includes(x.type));
+    expect(li.map((x) => [x.type, x.typeLibelle, x.date, x.echeance, x.compte])).toEqual([
+      ["incident_paiement", "Incident de paiement", "2026-11-05", "2026-11-10", "0412-000318-01"],
+      ["regularisation_incident", "Régularisation d'un incident de paiement", "2026-11-05", "2026-11-10", "0412-000318-01"]]);
+    const ev = [{ type: "incident_paiement", objetId: i.id }];
+    await expect(api.conformite.declarerCip({ evenements: ev, date: "2026-11-05", reference: "CIP-I1" })).rejects.toThrow("Compte 0412-000318-01 : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20).");
+    await api.conformite.declarerCip({ evenements: [{ type: "ouverture_compte", objetId: usd.id }], date: "2026-11-05", reference: "SRCC-1" });
+    await api.conformite.declarerCip({ evenements: [...ev, { type: "regularisation_incident", objetId: i.id }], date: "2026-11-05", reference: "CIP-I1" });
   });
 
   it("visa refusé sans copie de la pièce d'identité (écart E03, décision du porteur ; Instr. BCC 15, art. 12 et 29)", async () => {
@@ -3941,6 +3955,25 @@ describe("journée de guichet", () => {
     const r = await api.incidents.traiter(x.id, { traitement: "Approvisionnement par la banque", regularise: true });
     expect(r.incidents.find((y) => y.id === x.id)!.regulariseLe).not.toBe("");
     await expect(api.incidents.traiter(x.id, { traitement: "x" })).rejects.toThrow("déjà régularisé");
+    // Incident de paiement (loi 18/019, art. 79, 1° ; Instr. BCC 52, art. 11 et 18) : client, compte, instrument, motif ; donneur d'ordre informé sous deux jours ouvrables
+    const usd = _etat().comptes.find((c) => c.numero === "0412-000318-01")!;
+    let ip: Parameters<typeof api.incidents.declarer>[0] = { type: "incident_paiement", description: "Ordre de virement signé par une personne sans pouvoir" };
+    await expect(api.incidents.declarer(ip)).rejects.toThrow("À remplir : Compte, Instrument, Référence de l'instrument, Motif, Constaté le.");
+    ip = { ...ip, compteId: usd.id, instrument: "ordre_virement", instrumentReference: "OV-2026-014", motif: "utilisation_frauduleuse" };
+    await expect(api.incidents.declarer({ ...ip, motif: "provision", constateLe: "2026-11-05" })).rejects.toThrow("À remplir : Motif.");
+    await expect(api.incidents.declarer({ ...ip, constateLe: "2026-11-06" })).rejects.toThrow("La date de constatation ne peut pas dépasser la journée ouverte.");
+    _etat().feries.push({ date: "2026-11-06", description: "Essai", exercice: 2026 });
+    await api.incidents.declarer({ ...ip, constateLe: "2026-11-02", instrumentReference: "OV-2026-011" });
+    const li = (await api.incidents.declarer({ ...ip, constateLe: "2026-11-04" })).incidents;
+    const ancien = li.find((y) => y.instrumentReference === "OV-2026-011")!, p = li.find((y) => y.instrumentReference === "OV-2026-014")!;
+    expect([p.typeLibelle, p.membre, p.compte, p.instrument, p.motif, p.constateLe, p.echeance, p.enRetard]).toEqual(["Incident de paiement", "0412-000318", "0412-000318-01",
+      "Ordre de virement", "Utilisation frauduleuse ou abusive d'un instrument de paiement", "2026-11-04", "2026-11-09", false]);
+    expect([ancien.echeance, ancien.enRetard]).toEqual(["2026-11-04", true]);
+    await expect(api.incidents.traiter(p.id, { traitement: "Lettre au client", donneurInformeLe: "2026-11-05" })).rejects.toThrow("À remplir : Donneur d'ordre informé le, Moyen.");
+    await expect(api.incidents.traiter(p.id, { traitement: "x", donneurInformeLe: "2026-11-03", donneurInformeMoyen: "Lettre" })).rejects.toThrow("précède la constatation");
+    await api.incidents.traiter(p.id, { traitement: "Lettre remise au client", donneurInformeLe: "2026-11-05", donneurInformeMoyen: "Lettre recommandée" });
+    const y = (await api.incidents.traiter(p.id, { traitement: "Ordre annulé", regularise: true })).incidents.find((z) => z.id === p.id)!;
+    expect([y.donneurInformeLe, y.donneurInformeMoyen, y.regulariseLe, y.enRetard]).toEqual(["2026-11-05", "Lettre recommandée", "2026-11-05", false]);
   });
   it("comptes courants débiteurs (B4 ; Instr. BCC 003, art. 7, al. 2 ; PCCI 33 et 39) : virement au 39, provision, recouvrement", async () => {
     await journeeOuverte(); await connecter("bkasongo");

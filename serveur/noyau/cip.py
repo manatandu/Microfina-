@@ -10,12 +10,16 @@ from .services import exiger, journee_courante
 from .fuseau import jour_agence
 
 TYPES = {"ouverture_compte": "Ouverture de compte", "cloture_compte": "Clôture de compte", "nouveau_client": "Nouveau client", "modification_client": "Client modifié",
-         "saisie_blocage": "Saisie, blocage ou avis à tiers détenteur"}
+         "saisie_blocage": "Saisie, blocage ou avis à tiers détenteur", "incident_paiement": "Incident de paiement",
+         "regularisation_incident": "Régularisation d'un incident de paiement"}
 # Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur déclarés immédiatement ; les blocages en garantie d'un crédit
 # ou d'un engagement par signature sont des sûretés, pas des mesures conservatoires : ils n'entrent pas
 HORS_GARANTIE = """b.garantie_de is null and not exists (select 1 from engagement_signature e where e.blocage_id = b.id
                    or e.compte_garanti_id = b.compte_id and b.motif = 'Garantie de l''engagement par signature ' || e.reference)"""
-COMPTES = ("ouverture_compte", "cloture_compte", "saisie_blocage")
+COMPTES = ("ouverture_compte", "cloture_compte", "saisie_blocage", "incident_paiement", "regularisation_incident")
+# Instr. BCC 52, art. 10, 11 et 17 : l'incident de paiement, daté de sa constatation, et sa régularisation
+INCIDENT = """from incident i join compte_depot c on c.id = i.compte_id join produit_epargne pe on pe.id = c.produit_id
+              where i.institution_id = %(i)s and i.type = 'incident_paiement'"""
 
 
 def echeance(d: date, feries: frozenset = frozenset()) -> date:
@@ -58,6 +62,12 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
              case when b.saisie_reference is null then b.motif else b.saisie_reference || ' : ' || b.motif end
         from blocage b join compte_depot c on c.id = b.compte_id join produit_epargne pe on pe.id = c.produit_id
         where c.institution_id = %(i)s and jour_agence(b.debut) between %(du)s and %(au)s and """ + HORS_GARANTIE + """
+      union all
+      select 'incident_paiement', i.id, i.constate_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null """ + INCIDENT + """
+        and i.constate_le between %(du)s and %(au)s
+      union all
+      select 'regularisation_incident', i.id, i.regularise_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null """ + INCIDENT + """
+        and i.regularise_le between %(du)s and %(au)s
       order by 3, 1, 2""", p)
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     j = journee_courante(u)
@@ -111,10 +121,18 @@ def declarer(u: dict, d: dict) -> list[dict]:
                "nouveau_client": "select date_visa from tiers where id = %s and institution_id = %s",
                "modification_client": "select jour_agence(m.valide_le) from tiers_modification m join tiers t on t.id = m.tiers_id where m.id = %s and t.institution_id = %s",
                "saisie_blocage": "select jour_agence(b.debut) from blocage b join compte_depot c on c.id = b.compte_id where b.id = %s and c.institution_id = %s and "
-                                 + HORS_GARANTIE}[type_]
+                                 + HORS_GARANTIE,
+               "incident_paiement": "select constate_le from incident where id = %s and institution_id = %s and type = 'incident_paiement'",
+               "regularisation_incident": "select regularise_le from incident where id = %s and institution_id = %s and type = 'incident_paiement'"}[type_]
         de = valeur(sql, (oid, u["institution_id"]))
         if not de:
             raise ErreurMetier("Événement inconnu.")
+        if type_ in ("incident_paiement", "regularisation_incident"):
+            # Instr. BCC 52, art. 20 : le compte de l'incident est d'abord enregistré au sous-registre clients-comptes (SRCC)
+            c = une("""select c.numero, exists (select 1 from declaration_cip x where x.institution_id = %s and x.type_evenement = 'ouverture_compte' and x.objet_id = c.id) as srcc
+                       from incident i join compte_depot c on c.id = i.compte_id where i.id = %s""", (u["institution_id"], oid))
+            if not c["srcc"]:
+                raise ErreurMetier(f"Compte {c['numero']} : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20).")
         if date_ < de.isoformat():
             raise ErreurMetier("La déclaration précède l'événement.")
         if valeur("select 1 from declaration_cip where institution_id = %s and type_evenement = %s and objet_id = %s", (u["institution_id"], type_, oid)):

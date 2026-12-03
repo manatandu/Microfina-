@@ -3034,8 +3034,15 @@ function plafondsGuichet(guichetId: number, devise: Devise) {
   return { maximum: p?.maximum ?? 0, retrait: p?.retrait ?? 0 };
 }
 // ---------- SC06 : incidents et dépassements (B17 ; Instr. BCC 008, art. 43 et 49 ; Instr. BCC 007, art. 39). Mêmes règles que serveur/noyau/incidents.py ----------
-const TYPES_INCIDENT = { depassement_limite: "Dépassement de limite", incident_operationnel: "Incident opérationnel", deficit_tresorerie: "Déficit de trésorerie" } as const;
+const TYPES_INCIDENT = { depassement_limite: "Dépassement de limite", incident_operationnel: "Incident opérationnel", deficit_tresorerie: "Déficit de trésorerie",
+  incident_paiement: "Incident de paiement" } as const;
+/** Loi 18/019, art. 3, 19° : l'institution n'exécute que les ordres de virement et les avis de prélèvement */
+const INSTRUMENTS_INCIDENT = { ordre_virement: "Ordre de virement", avis_prelevement: "Avis de prélèvement" } as const;
+/** Instr. BCC 52, art. 18 ; l'absence ou insuffisance de provision ne vise que le chèque et l'effet de commerce (registre E13-1) */
+const MOTIFS_INCIDENT = { violation_interdiction: "Violation d'une interdiction bancaire ou judiciaire", utilisation_frauduleuse: "Utilisation frauduleuse ou abusive d'un instrument de paiement",
+  instrument_irregulier: "Utilisation d'un instrument de paiement irrégulier" } as const;
 type Incident = NonNullable<Etat["incidents"]>[number];
+const jourIncident = () => journees.courante()?.date ?? aujourdhui();
 /** Dépassement constaté par le logiciel : noté même quand l'opération est refusée ; un même dépassement encore ouvert ne se note pas deux fois */
 function noterIncident(description: string, montant: number | null = null, devise: string | null = null) {
   const l = (E.incidents ??= []);
@@ -3044,30 +3051,57 @@ function noterIncident(description: string, montant: number | null = null, devis
     utilisateurId: session.courante()?.id ?? null, traitement: "", regulariseLe: "", traitePar: null });
   sauver();
 }
-const vueIncident = (x: Incident) => ({ id: x.id, type: x.type as string, typeLibelle: TYPES_INCIDENT[x.type], origine: x.origine as string, le: x.le, description: x.description, montant: x.montant,
-  devise: x.devise, traitement: x.traitement, regulariseLe: x.regulariseLe, traitePar: x.traitePar ? nomUtilisateur(x.traitePar) : "" });
+const vueIncident = (x: Incident) => {
+  const t = x.tiersId ? E.tiers.find((y) => y.id === x.tiersId) : undefined, ech = x.constateLe ? echeanceCip(x.constateLe) : "";   // deux jours ouvrables (Instr. BCC 52, art. 11)
+  return { id: x.id, type: x.type as string, typeLibelle: TYPES_INCIDENT[x.type], origine: x.origine as string, le: x.le, description: x.description, montant: x.montant,
+    devise: x.devise, traitement: x.traitement, regulariseLe: x.regulariseLe, traitePar: x.traitePar ? nomUtilisateur(x.traitePar) : "",
+    tiersId: x.tiersId ?? null, compteId: x.compteId ?? null, membre: t?.numero ?? "", client: t ? titulaire(t) : "", compte: E.comptes.find((c) => c.id === x.compteId)?.numero ?? "",
+    instrument: x.instrument ? INSTRUMENTS_INCIDENT[x.instrument] : "", instrumentReference: x.instrumentReference ?? "", motif: x.motif ? MOTIFS_INCIDENT[x.motif] : "",
+    constateLe: x.constateLe ?? "", echeance: ech, donneurInformeLe: x.donneurInformeLe ?? "", donneurInformeMoyen: x.donneurInformeMoyen ?? "",
+    enRetard: !!ech && !x.donneurInformeLe && jourIncident() > ech };
+};
 const incidents = {
   lister() {
     lectureAdmin(["SC06"]);
     return { types: Object.entries(TYPES_INCIDENT).map(([code, libelle]) => ({ code, libelle })),
+      instruments: Object.entries(INSTRUMENTS_INCIDENT).map(([code, libelle]) => ({ code, libelle })), motifs: Object.entries(MOTIFS_INCIDENT).map(([code, libelle]) => ({ code, libelle })),
       incidents: [...(E.incidents ?? [])].sort((a, b) => Number(!!a.regulariseLe) - Number(!!b.regulariseLe) || b.le.localeCompare(a.le) || b.id - a.id).map(vueIncident) };
   },
-  declarer(d: { type?: string; description?: string; montant?: number | null }) {
+  declarer(d: { type?: string; description?: string; montant?: number | null; compteId?: number; instrument?: string; instrumentReference?: string; motif?: string; constateLe?: string }) {
     const u = exiger(), description = (d.description ?? "").trim();
     if (!d.type || !(d.type in TYPES_INCIDENT)) throw new ErreurMetier("À remplir : Type.");
     if (!description) throw new ErreurMetier("À remplir : Description.");
     if (d.montant !== null && d.montant !== undefined && (!Number.isInteger(d.montant) || d.montant < 0)) throw new ErreurMetier("Montant : un montant positif.");
     const l = (E.incidents ??= []);
+    if (d.type === "incident_paiement") {   // loi 18/019, art. 79, 1° ; Instr. BCC 52, art. 11 et 18 (comme incidents.declarer_paiement)
+      const c = E.comptes.find((x) => x.id === d.compteId), ref = (d.instrumentReference ?? "").trim(), constate = /^\d{4}-\d{2}-\d{2}$/.test(d.constateLe ?? "") ? d.constateLe! : "";
+      const manque = ([["Compte", !!c], ["Instrument", !!d.instrument && d.instrument in INSTRUMENTS_INCIDENT], ["Référence de l'instrument", !!ref],
+        ["Motif", !!d.motif && d.motif in MOTIFS_INCIDENT], ["Constaté le", !!constate]] as const).filter(([, ok]) => !ok).map(([nom]) => nom);
+      if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
+      if (constate > jourIncident()) throw new ErreurMetier("La date de constatation ne peut pas dépasser la journée ouverte.");
+      l.push({ id: prochain(l), type: "incident_paiement", origine: "manuelle", le: jourIncident(), description, montant: d.montant ?? null,
+        devise: d.montant !== null && d.montant !== undefined ? c!.devise : "", utilisateurId: u.id, traitement: "", regulariseLe: "", traitePar: null, tiersId: c!.tiersId, compteId: c!.id,
+        instrument: d.instrument as Incident["instrument"], instrumentReference: ref, motif: d.motif as Incident["motif"], constateLe: constate });
+      enregistrer(); return incidents.lister();
+    }
     l.push({ id: prochain(l), type: d.type as Incident["type"], origine: "manuelle", le: journees.courante()?.date ?? aujourdhui(), description, montant: d.montant ?? null,
       devise: d.montant !== null && d.montant !== undefined ? "CDF" : "", utilisateurId: u.id, traitement: "", regulariseLe: "", traitePar: null });
     enregistrer(); return incidents.lister();
   },
-  traiter(id: number, d: { traitement?: string; regularise?: boolean }) {
+  traiter(id: number, d: { traitement?: string; regularise?: boolean; donneurInformeLe?: string; donneurInformeMoyen?: string }) {
     const u = exiger(), x = (E.incidents ?? []).find((y) => y.id === id);
     if (!x) throw new ErreurMetier("Choisir l'incident dans la liste.");
     if (x.regulariseLe) throw new ErreurMetier("Incident déjà régularisé.");
     const traitement = (d.traitement ?? "").trim();
     if (!traitement) throw new ErreurMetier("À remplir : Traitement.");
+    // Instr. BCC 52, art. 11 : le donneur d'ordre informé, par lettre ou tout moyen laissant trace ; la date et le moyen vont ensemble (comme incidents.noter_information)
+    const le = (d.donneurInformeLe ?? "").trim(), moyen = (d.donneurInformeMoyen ?? "").trim();
+    if (x.type === "incident_paiement" && (le || moyen)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(le) || !moyen) throw new ErreurMetier("À remplir : Donneur d'ordre informé le, Moyen.");
+      if (le > jourIncident()) throw new ErreurMetier("La date de l'information ne peut pas dépasser la journée ouverte.");
+      if (le < (x.constateLe ?? "")) throw new ErreurMetier("L'information du donneur d'ordre précède la constatation de l'incident.");
+      Object.assign(x, { donneurInformeLe: le, donneurInformeMoyen: moyen });
+    }
     Object.assign(x, { traitement, traitePar: u.id, regulariseLe: d.regularise === true ? journees.courante()?.date ?? "" : "" });
     enregistrer(); return incidents.lister();
   },
@@ -6191,7 +6225,7 @@ const atypiques = {
 };
 // Écart E06 : Centrale des incidents de paiement (Instr. BCC 52, art. 10 à 15). Mêmes règles que noyau/cip.py.
 const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de compte", cloture_compte: "Clôture de compte", nouveau_client: "Nouveau client", modification_client: "Client modifié",
-  saisie_blocage: "Saisie, blocage ou avis à tiers détenteur" };
+  saisie_blocage: "Saisie, blocage ou avis à tiers détenteur", incident_paiement: "Incident de paiement", regularisation_incident: "Régularisation d'un incident de paiement" };
 /** Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur ; les blocages en garantie d'un crédit ou d'un engagement par signature n'entrent pas (comme cip.HORS_GARANTIE) */
 const horsGarantie = (b: Blocage) => b.garantieDe == null && !(E.engagementsSignature ?? []).some((e) => e.blocageId === b.id || (e.compteGarantiId === b.compteId && b.motif === `Garantie de l'engagement par signature ${e.reference}`));
 /** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) */
@@ -6206,6 +6240,11 @@ function evenementsCip() {
   for (const c of E.comptes) if (c.closLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "cloture_compte", objetId: c.id, date: c.closLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise }); }
   for (const b of E.blocages) if (horsGarantie(b)) { const c = E.comptes.find((x) => x.id === b.compteId)!; const p = E.produits.find((x) => x.id === c.produitId);
     ev.push({ type: "saisie_blocage", objetId: b.id, date: b.debut.slice(0, 10), tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise, mesure: b.saisieReference ? `${b.saisieReference} : ${b.motif}` : b.motif }); }
+  // Instr. BCC 52, art. 10, 11 et 17 : l'incident de paiement, daté de sa constatation, et sa régularisation
+  for (const i of E.incidents ?? []) if (i.type === "incident_paiement" && i.compteId) { const c = E.comptes.find((x) => x.id === i.compteId)!; const p = E.produits.find((x) => x.id === c.produitId);
+    const base = { objetId: i.id, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise };
+    ev.push({ type: "incident_paiement", date: i.constateLe!, ...base });
+    if (i.regulariseLe) ev.push({ type: "regularisation_incident", date: i.regulariseLe, ...base }); }
   for (const t of E.tiers) if (t.dateVisa) ev.push({ type: "nouveau_client", objetId: t.id, date: t.dateVisa, tiersId: t.id, compte: "", produit: "", devise: "" });
   for (const m of E.modifications) if (m.valideLe) ev.push({ type: "modification_client", objetId: m.id, date: m.valideLe, tiersId: m.tiersId, compte: "", produit: "", devise: "" });
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
@@ -6234,6 +6273,9 @@ const cip = {
     const tous = evenementsCip();
     for (const x of d.evenements) {
       const e = tous.find((y) => y.type === x.type && y.objetId === x.objetId); if (!e) throw new ErreurMetier("Événement inconnu.");
+      // Instr. BCC 52, art. 20 : le compte de l'incident est d'abord enregistré au sous-registre clients-comptes (SRCC)
+      if (["incident_paiement", "regularisation_incident"].includes(x.type)) { const cid = (E.incidents ?? []).find((y) => y.id === x.objetId)!.compteId;
+        if (!E.declarationsCip.some((y) => y.type === "ouverture_compte" && y.objetId === cid)) throw new ErreurMetier(`Compte ${e.compte} : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20).`); }
       if (d.date < e.date) throw new ErreurMetier("La déclaration précède l'événement.");
       if (E.declarationsCip.some((y) => y.type === x.type && y.objetId === x.objetId)) throw new ErreurMetier("Événement déjà déclaré.");
       E.declarationsCip.push({ type: x.type, objetId: x.objetId, dateEvenement: e.date, declareLe: d.date, reference: d.reference.trim(), declarePar: u.id });
