@@ -7,6 +7,7 @@ import { useDonnees } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";
 import { exporterClasseur } from "../lib/excel";
+import { enClair } from "../lib/enclair";
 import { montant, type Devise } from "@design/montant.js";
 import { Champ, Chargement, Textes } from "../composants";
 import { PiedDocument, TeteA4 } from "../composants/Documents";
@@ -92,7 +93,7 @@ function Document({ e }: { e: Etat }) {
         <thead><tr><th scope="col">Frais</th><th scope="col">Opération</th><th scope="col">Pour</th><th scope="col">Tarif</th><th scope="col">Fondement</th></tr></thead>
         <tbody>
           {commissions.length === 0 && <tr><td colSpan={5}>Aucun frais paramétré.</td></tr>}
-          {commissions.map((f, i) => <tr key={i}><td>{f.libelle}</td><td>{f.operation}</td><td>{f.pour}</td><td className="chiffres">{valeur(f.nature, f.valeur)}</td>
+          {commissions.map((f, i) => <tr key={i}><td>{f.libelle}</td><td>{enClair(f.operation)}</td><td>{f.pour}</td><td className="chiffres">{valeur(f.nature, f.valeur)}</td>
             <td>{f.fondement}{f.autorisationBcc ? ` : ${f.autorisationBcc}` : ""}</td></tr>)}
         </tbody>
       </table>

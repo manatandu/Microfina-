@@ -19,6 +19,7 @@ import { aujourdhui } from "../lib/dates";
 import { liasseClasseur } from "../lib/liasse";
 import { graine } from "./graine";
 import { fraisDuCout } from "../ecrans/ContratPret";
+import { enClair } from "../lib/enclair";
 import type { DepotTerme, Representant, Tiers } from "./types";
 import { totalComptage, type Comptage, type Devise } from "@design/montant.js";
 
@@ -651,6 +652,10 @@ describe("journée de guichet", () => {
     const p0 = e2.credit.find((p) => p.numero === String(_etat().produitsCredit[0]!.numero))!;
     expect(p0.solidarite).toEqual({ nature: "Taux", valeur: 1, destination: "Mis en commun" });
     expect("tauxDiffere" in p0).toBe(true);
+    // V021-2 : l'opération des frais s'imprime en clair, plus aucun code en capitales (Instr. BCC 40, art. 4, al. 2 ; registre T359)
+    expect(e2.frais.length).toBeGreaterThan(0);
+    expect(e2.frais.every((f) => !/^[A-Z_]+$/.test(String(enClair(f.operation))))).toBe(true);
+    expect((["ADHESION", "PART_SOCIALE", "TENUE_COMPTE"] as const).map((c) => enClair(c))).toEqual(["Adhésion", "Part sociale", "Tenue de compte"]);
   });
 
   it("V019-6 : barème des taux créditeurs et TEG du mois ; TEG moyen par catégorie, TEG individuels sans le client (Instr. BCC 38, art. 16 ; registre T357), comme le serveur", async () => {

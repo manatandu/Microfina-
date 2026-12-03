@@ -4635,6 +4635,10 @@ def test_conditions_de_banque(clients, journee):
     c = {p["nom"]: p for p in e["credit"]}
     assert c["L001"]["solidarite"] == {"nature": "Taux", "valeur": 1.0, "destination": "Rendu au membre"} and c["L001"]["tauxDiffere"] is not None
     assert c["L002"]["solidarite"]["valeur"] in (None, 0.0) and c["L002"]["solidarite"]["destination"] in ("", "Rendu au membre")
+    # V021-2 : l'écran écrit l'opération en clair (enClair) ; le serveur ne renvoie que les codes connus de TYPES_OPERATION (registre T359)
+    from noyau.frais import TYPES_OPERATION
+    assert e["frais"] and {f["operation"] for f in e["frais"]} <= set(TYPES_OPERATION)
+    assert chef.post("/api/parametrage/frais", {"libelle": "Inconnu", "typeOperation": "INCONNU"}, **H).json()["message"] == "Type d'opération inconnu."
 
 
 def test_retenues_a_reverser(clients, journee):
