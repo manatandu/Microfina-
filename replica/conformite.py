@@ -12,7 +12,7 @@ PORTEE = {"logiciel": "porté par le logiciel", "hors_logiciel": "organisation d
 textes = OrderedDict()
 for x in L:
     textes.setdefault(x["texte"], []).append(x)
-s = Counter(x["suite"] for x in L)
+s = Counter("corrigé" if x["suite"].startswith("corrigé") else x["suite"] for x in L)
 t = ["# Conformité du logiciel aux textes", "",
      "Chaque article lu des Instructions de la BCC, des lois des institutions (11/020, 002/2002, 22/069), du PCCI, de la loi 22/068 modifiée par la loi 25/048 "
      "et des titres utiles du Code civil, avec ce que le logiciel en fait. Confrontation de décembre 2026, version courte choisie par le porteur le 02/12/2026. "
