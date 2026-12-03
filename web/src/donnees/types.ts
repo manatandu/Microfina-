@@ -175,6 +175,7 @@ export interface Tiers {
   admissionLe?: string; admissionReference?: string;
   auxiliaire?: boolean;   // écart E20 : membre auxiliaire (loi 002/2002, art. 23)
   emancipationReference?: string; representantLegal?: string;   // écart E18 : mineur (Code de la famille, art. 219, 221, 289)
+  representantLegalIdentite?: Representant;   // représentant légal identifié au visa, gardé avec les représentants (registre T295 ; comme la table representant du serveur)
   membresSolidaires?: number[];   // plan 3.12 : membres d'un groupement solidaire, fiches existantes (saisie seulement, lus par groupes.duTiers)
   icu?: string;   // écart E06 : identifiant client unique de la BCC (Instr. BCC 52, art. 13)   // écart E05 : décision d'admission (loi 002/2002, art. 22, 6°)
   interdiction?: { id: number; prononceeLe: string; dureeAns: number; reference: string; mainleveeLe: string; mainleveeReference: string; enCours: boolean } | null;   // lecture de la fiche (loi 18/019, art. 91)

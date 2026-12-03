@@ -268,12 +268,13 @@ def importer_liste(u: dict, d: dict) -> dict:
 
 
 def _personnes(tid: int) -> list[tuple[str, str, str]]:
-    """Le client, et ceux qui agissent pour lui (art. 158 bis, 4°) : dirigeant, signataires, membres du groupe, mandataires en cours.
+    """Le client, et ceux qui agissent pour lui (art. 158 bis, 4°) : dirigeant, signataires, membres du groupe, représentant légal d'un mineur
+    (registre T295), mandataires en cours.
     Rend (qui, nom complet, numéro de pièce)."""
     from .services import titulaire
     p = une("select piece_numero from tiers_personne where tiers_id = %s", (tid,))
     gens = [("Client", titulaire(tid), (p or {}).get("piece_numero") or "")]
-    roles = {"dirigeant": "Dirigeant", "signataire": "Signataire", "membre": "Membre du groupe"}
+    roles = {"dirigeant": "Dirigeant", "signataire": "Signataire", "membre": "Membre du groupe", "representant_legal": "Représentant légal"}
     for r in lignes("select role, nom, postnom, prenom, piece_numero from representant where tiers_id = %s and retire_le is null", (tid,)):
         gens.append((roles.get(r["role"], r["role"]), " ".join(x for x in (r["nom"], r["postnom"], r["prenom"]) if x), r["piece_numero"] or ""))
     for r in lignes("""select nom, postnom, prenom, piece_numero from procuration where mandant_id = %s and fin_le is null and date_debut <= jour_agence()

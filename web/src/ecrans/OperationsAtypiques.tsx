@@ -136,7 +136,7 @@ export default function OperationsAtypiques({ jour }: { jour: string }) {
   );
 }
 
-/** Instr. BCC 15, art. 36, 3e tiret, et art. 62 : opérations considérées atypiques après analyse, critères retenus, modalités de l'opération et examen renforcé. Confidentiel. */
+/** Instr. BCC 15, art. 36, 3e tiret, et art. 62 : opérations considérées atypiques après analyse, critères retenus, modalités de l'opération, donneur d'ordre et examen renforcé. Confidentiel. */
 function RapportAtypiques({ r }: { r: Rapport }) {
   const e = r.entete;
   return (
@@ -147,13 +147,13 @@ function RapportAtypiques({ r }: { r: Rapport }) {
         <div className="releve-logo">{e.logo ? <img src={e.logo} alt={e.nom} /> : <strong>{e.sigle || e.nom}</strong>}<span>{e.nom}</span></div>
       </header>
       <table className="releve-detail">
-        <thead><tr><th scope="col">Date</th><th scope="col">Client</th><th scope="col">Compte</th><th scope="col">Mouvement</th><th scope="col">Montant</th><th scope="col">Critères</th>
+        <thead><tr><th scope="col">Date</th><th scope="col">Client</th><th scope="col">Compte</th><th scope="col">Mouvement</th><th scope="col">Donneur d'ordre</th><th scope="col">Montant</th><th scope="col">Critères</th>
           <th scope="col">Analyse</th><th scope="col">Examen renforcé</th><th scope="col">CENAREF</th></tr></thead>
         <tbody>
-          {r.operations.length === 0 && <tr><td colSpan={9}>Aucune opération considérée atypique sur la période.</td></tr>}
+          {r.operations.length === 0 && <tr><td colSpan={10}>Aucune opération considérée atypique sur la période.</td></tr>}
           {r.operations.map((x) => (
             <tr key={x.cle}><td className="chiffres">{fr(x.date)}</td><td>{x.client} ({x.membre})</td><td className="chiffres">{x.compte}</td>
-              <td>{x.libelle}{x.piece ? `, pièce ${x.piece}` : ""} ({x.sens === "C" ? "Crédit" : "Débit"})</td>
+              <td>{x.libelle}{x.piece ? `, pièce ${x.piece}` : ""} ({x.sens === "C" ? "Crédit" : "Débit"})</td><td>{x.donneurOrdre}</td>
               <td className="chiffres">{montant(x.montant, x.devise as Devise)}</td><td>{x.criteres.join(" ; ")}</td><td>{x.analyse} ({x.analysePar}, {fr(x.analyseLe)})</td>
               <td>{EXAMEN.filter(([k]) => x[k]).map(([k, l]) => <div key={k}>{l} : {x[k]}</div>)}</td>
               <td>{x.declareLe ? `${fr(x.declareLe)}, ${x.reference}` : "Non déclarée"}</td></tr>))}

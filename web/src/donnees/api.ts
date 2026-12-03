@@ -1129,7 +1129,9 @@ const tiers = {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(admissionLe) || admissionLe > jour) throw new ErreurMetier("Date de la décision d'admission invalide.");
     }
     Object.assign(t, { statut: "actif", visePar: u.id, dateVisa, intitule, premierDepot: depot, ...(admissionLe ? { admissionLe, admissionReference } : {}),
-      ...(emancipationReference || representantLegal ? { emancipationReference, representantLegal } : {}), ...(auxiliaire ? { auxiliaire } : {}) });
+      ...(emancipationReference || representantLegal ? { emancipationReference, representantLegal } : {}), ...(rep ? { representantLegalIdentite: versRepresentant(rep) } : {}),
+      ...(auxiliaire ? { auxiliaire } : {}) });
+    if (rep) rapprocherGel([t.id]);   // A13 : le représentant légal aussi (loi 22/068, art. 158 bis, 4°), comme le serveur
     enregistrer(); return t;
   },
   /** S46 : Modification d'un client (p. 56) ; entreprise et groupe : les onglets de leur enrôlement (registre S46-2). Le client passe « modifié à revalider »
@@ -6633,6 +6635,7 @@ function personnesGel(t: Tiers): [string, string, string][] {
   const jour = aujourdhui();
   return [["Client", titulaire(t), t.pieceNumero ?? ""], ...(t.dirigeant ? [["Dirigeant", nom(t.dirigeant), t.dirigeant.pieceNumero] as [string, string, string]] : []),
     ...t.signataires.map((r) => ["Signataire", nom(r), r.pieceNumero] as [string, string, string]), ...t.membres.map((r) => ["Membre du groupe", nom(r), r.pieceNumero] as [string, string, string]),
+    ...(t.representantLegalIdentite ? [["Représentant légal", nom(t.representantLegalIdentite), t.representantLegalIdentite.pieceNumero] as [string, string, string]] : []),   // registre T295
     ...(E.procurations ?? []).filter((p) => p.mandantId === t.id && !p.finLe && p.dateDebut <= jour && (!p.dateFin || p.dateFin >= jour))
       .map((p) => ["Mandataire", nom(p), p.pieceNumero] as [string, string, string])];
 }
@@ -6815,6 +6818,15 @@ const listesGel = {
 // Écart E09 : opérations atypiques (Instr. BCC 15, art. 30, 31, 34 à 36). Mêmes règles que noyau/atypiques.py.
 const SANS_CRITERE: CriteresAtypiques = { montantUsd: null, montantEleveUsd: null, nombreJour: null, reveilMois: null, fractionnementUsd: null };
 const usdTexte = (v: number) => `${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u202f/g, " ")} USD`;
+/** Art. 62, 2e tiret : l'identité du donneur d'ordre. L'opération de guichet du mouvement (celle du même compte d'abord) : remettant identifié, sinon
+ *  « Versé par » ou mandataire noté sur l'opération, sinon mandataire de la procuration ; à défaut, le client (registre T300). Comme atypiques._donneur. */
+function donneurOrdre(ecritureId: number, contrat: string) {
+  const ops = E.operations.filter((o) => o.ecritureId === ecritureId).sort((a, b) => a.id - b.id);
+  const o = ops.find((x) => x.compteId != null && contrat === `depot:${x.compteId}`) ?? ops[0];
+  if (!o) return "";
+  const nom = (r?: { nom: string; postnom?: string; prenom?: string }) => (r ? [r.nom, r.postnom, r.prenom].filter(Boolean).join(" ") : "");
+  return nom((E.remettants ?? []).find((r) => r.operationId === o.id)) || o.remisPar.trim() || nom((E.procurations ?? []).find((p) => p.id === o.procurationId));
+}
 const atypiques = {
   criteres(): CriteresAtypiques { lectureAdmin(["SC01"]); return { ...SANS_CRITERE, ...E.institution.criteresAtypiques }; },
   fixerCriteres(d: Partial<Record<keyof CriteresAtypiques, number | string | null>>) {
@@ -6866,7 +6878,8 @@ const atypiques = {
       const v = { cle, date: m.date, piece: m.piece, libelle: m.libelle, membre: t.numero, client: titulaire(t), compte: m.cpt.numero, devise: m.devise, sens: m.sens, montant: m.montant,
         montantUsd: Math.round(usd * 100) / 100, criteres: a ? a.criteres : motifs, statut: (a?.conclusion ?? "a_analyser") as "a_analyser" | "justifiee" | "atypique", analyse: a?.analyse ?? "",
         analysePar: E.utilisateurs.find((u) => u.id === a?.analysePar)?.nom ?? "", analyseLe: a?.analyseLe ?? "", declareLe: a?.declareLe ?? "", reference: a?.reference ?? "",
-        origineFonds: a?.origineFonds ?? "", destinationFonds: a?.destinationFonds ?? "", objet: a?.objet ?? "", acteurs: a?.acteurs ?? "" };
+        origineFonds: a?.origineFonds ?? "", destinationFonds: a?.destinationFonds ?? "", objet: a?.objet ?? "", acteurs: a?.acteurs ?? "",
+        donneurOrdre: donneurOrdre(m.ecritureId, m.cpt.cle) || titulaire(t) };
       if (statut === "" || v.statut === statut || (statut === "analysee" && v.statut !== "a_analyser")) sortie.push(v);
     }
     return sortie;

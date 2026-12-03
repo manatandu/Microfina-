@@ -541,6 +541,25 @@ describe("journée de guichet", () => {
     await expect(api.conformite.fixerCriteresAtypiques({ montantUsd: 1 })).rejects.toThrow("Droit manquant");
   });
 
+  it("opérations atypiques : donneur d'ordre au rapport (Instr. BCC 15, art. 62) ; analyse enregistrée avant l'examen renforcé, encore déclarable (art. 36), comme le serveur", async () => {
+    await journeeOuverte(); await connecter("rngoy");
+    await api.conformite.fixerCriteresAtypiques({ montantUsd: "0.01" });
+    await connecter("engalula");
+    await api.guichet.depot({ cle: cle(), compteId: 2, montant: 1000000, coupures: { 10000: 1 }, mandataire: "Ilunga Paul" });
+    await api.guichet.depot({ cle: cle(), compteId: 2, montant: 2000000, coupures: { 10000: 2 } });
+    await connecter("rngoy");
+    const al = new Map((await api.conformite.atypiques("2026-01-01", "2026-11-05")).filter((x) => x.compte === "0412-000318-02" && x.date === "2026-11-05").map((x) => [x.montant, x]));
+    expect([al.get(1000000)!.donneurOrdre, al.get(2000000)!.donneurOrdre]).toEqual(["Ilunga Paul", al.get(2000000)!.client]);   // versé par un tiers ; par le titulaire
+    // une analyse conclue atypique avant l'examen renforcé, sans origine, destination ni objet, se déclare encore à la CENAREF
+    _etat().analysesAtypiques.push({ cle: al.get(1000000)!.cle, criteres: ["Montant"], conclusion: "atypique", analyse: "Versement par un tiers", analysePar: 1,
+      analyseLe: "2026-11-05", declareLe: "", reference: "", origineFonds: "", destinationFonds: "", objet: "", acteurs: "" });
+    const d = await api.conformite.declarerAtypique({ cle: al.get(1000000)!.cle, date: "2026-11-05", reference: "CENAREF-DOS-07" });
+    expect([d.declareLe, d.origineFonds, d.donneurOrdre]).toEqual(["2026-11-05", "", "Ilunga Paul"]);
+    expect((await api.conformite.rapportAtypiques("2026-01-01", "2026-11-05")).operations.map((x) => [x.reference, x.donneurOrdre])).toEqual([["CENAREF-DOS-07", "Ilunga Paul"]]);
+    // une nouvelle conclusion atypique sans examen renforcé reste refusée
+    await expect(api.conformite.analyserAtypique({ cle: al.get(2000000)!.cle, conclusion: "atypique", analyse: "x" })).rejects.toThrow("À remplir (Instr. BCC 15, art. 61 et 63)");
+  });
+
   it("gel des avoirs (écart E10) : rien ne sort des comptes d'un client gelé, les dépôts passent, levée sur décision", async () => {
     await journeeOuverte(); await connecter("rngoy");
     const d = { membre: "0412-000318", source: "conasafic", decisionReference: "CONASAFIC/2026/014", decisionLe: "2026-11-05", motif: "Inscription sur la liste nationale" };
@@ -753,8 +772,16 @@ describe("journée de guichet", () => {
     await expect(viserClient(k.id, { representantLegal: { ...pere, copiePouvoir: "" } })).rejects.toThrow("Représentant légal : copie du pouvoir de représentation à charger");
     await expect(viserClient(k.id, { representantLegal: { ...pere, copiePiece: undefined } })).rejects.toThrow("Représentant légal : copie de la pièce d'identité à charger");
     await expect(viserClient(k.id, { representantLegal: { ...pere, qualite: "" } })).rejects.toThrow("qualité ou pouvoir");
+    // le représentant légal passe aussi au rapprochement des listes de gel, sous son rôle (loi 22/068, art. 158 bis, 4° ; registre T295), comme le serveur
+    await connecter("rngoy");
+    await api.conformite.importerListeGel({ source: "conasafic", reference: "CONASAFIC/LN/2026/09", publieLe: "2026-11-02",
+      contenu: "Nom;Autres noms;Date de naissance;N° de pièce;Référence de désignation;Date de désignation\nMBUYI Jean;;;;CDi.009;01/11/2026\n" });
+    await connecter("jpmukendi");
     const w = await viserClient(k.id, { representantLegal: pere });
     expect([w.statut, w.representantLegal]).toEqual(["actif", "Mbuyi Jean, Père"]);
+    await connecter("rngoy");
+    expect((await api.conformite.listesGel()).correspondances.filter((x) => x.tiersId === k.id).map((x) => x.personne))
+      .toEqual(["Représentant légal : Mbuyi Jean"]);   // le mineur lui-même (Mbuyi Junior) ne correspond pas
   });
 
   it("parts à rembourser (écart E19) et membres auxiliaires (écart E20)", async () => {

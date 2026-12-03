@@ -1495,6 +1495,8 @@ def viser_tiers(u: dict, tid: int, d: dict | None = None) -> dict:
              (u["id"], date_visa, intitule, depot, adm_le, adm_ref, eman, rep and libelle_representant(rep), auxiliaire, tid))
     if rep:
         inserer_representants(tid, [("representant_legal", rep)])
+        from .gel import rapprocher
+        rapprocher(u, [tid])                                         # A13 : le représentant légal aussi (loi 22/068, art. 158 bis, 4°)
     return lire_tiers(tid)
 
 

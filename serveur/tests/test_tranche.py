@@ -4576,6 +4576,34 @@ def test_operations_atypiques(clients, journee):
     assert any(x["compte"] == "Parts sociales" for x in clients["conf"].get("/api/conformite/atypiques" + P + "&statut=", **H).json())
 
 
+def test_atypique_donneur_ordre_et_analyse_ancienne(clients, journee):
+    """Instr. BCC 15, art. 62 (identité du donneur d'ordre) et art. 36, 4e tiret (déclaration rapide) : registre T300"""
+    from noyau.bd import executer
+    caisse, conf = clients["caisse"], clients["conf"]
+    P = "?du=2026-01-01&au=2026-11-05"
+    conf.post("/api/conformite/atypiques/criteres", {"montantUsd": "0.01"}, **H)
+    assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": "Ilunga Paul"},
+                       **H).status_code == 200
+    assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 2000000, "coupures": {"10000": 2}, "mandataire": ""},
+                       **H).status_code == 200
+    al = {x["montant"]: x for x in conf.get("/api/conformite/atypiques" + P, **H).json() if x["compte"] == "0412-000318-02" and x["date"] == "2026-11-05"}
+    assert (al[1000000]["donneurOrdre"], al[2000000]["donneurOrdre"]) == ("Ilunga Paul", al[2000000]["client"])   # versé par un tiers ; par le titulaire
+    # une analyse conclue atypique avant l'examen renforcé (sans origine, destination ni objet) se déclare encore à la CENAREF
+    e, r = (int(x) for x in al[1000000]["cle"].split(":"))
+    u = ident("select id from utilisateur where login = 'rngoy'")
+    executer("""insert into analyse_atypique (institution_id, ecriture_id, rang, criteres, conclusion, justification, analyse_par, analyse_le, examen_exige)
+                select institution_id, %s, %s, 'Montant', 'atypique', 'Versement par un tiers', %s, '2026-11-05', false from utilisateur where id = %s""", (e, r, u, u))
+    d = conf.post("/api/conformite/atypiques/declarations", {"cle": al[1000000]["cle"], "date": "2026-11-05", "reference": "CENAREF-DOS-07"}, **H).json()
+    assert (d["declareLe"], d["origineFonds"], d["donneurOrdre"]) == ("2026-11-05", "", "Ilunga Paul"), d
+    rp = conf.get("/api/conformite/atypiques/rapport" + P, **H).json()["operations"]
+    assert [(x["reference"], x["donneurOrdre"]) for x in rp] == [("CENAREF-DOS-07", "Ilunga Paul")]
+    # une nouvelle analyse atypique sans examen renforcé reste refusée par la base
+    e, r = (int(x) for x in al[2000000]["cle"].split(":"))
+    with pytest.raises(Exception, match="analyse_atypique_examen_renforce"):
+        executer("""insert into analyse_atypique (institution_id, ecriture_id, rang, criteres, conclusion, justification, analyse_par, analyse_le)
+                    select institution_id, %s, %s, 'Montant', 'atypique', 'x', %s, '2026-11-05' from utilisateur where id = %s""", (e, r, u, u))
+
+
 def test_gel_des_avoirs(clients, journee):
     """Écart E10 : loi 22/068 modifiée, art. 158 bis et 162 ; loi 22/069, art. 71 à 77"""
     agent, chef, caisse = clients["agent"], clients["chef"], clients["caisse"]
@@ -4985,10 +5013,16 @@ def test_client_mineur(clients, journee):
     assert r.status_code == 422 and "Représentant légal : copie du pouvoir de représentation à charger" in r.json()["message"]
     r = chef.post(f"/api/tiers/{k['id']}/visa", {"representantLegal": {**pere, "qualite": ""}}, **H)
     assert r.status_code == 422 and "qualité ou pouvoir" in r.json()["message"]
+    # le représentant légal passe aussi au rapprochement des listes de gel, sous son rôle (loi 22/068, art. 158 bis, 4° ; registre T295)
+    liste = "Nom;Autres noms;Date de naissance;N° de pièce;Référence de désignation;Date de désignation\nMBUYI Jean;;;;CDi.009;01/11/2026\n"
+    assert clients["conf"].post("/api/conformite/listes-gel", {"source": "conasafic", "reference": "CONASAFIC/LN/2026/09", "publieLe": "2026-11-02", "contenu": liste},
+                                **H).status_code == 200
     v = chef.post(f"/api/tiers/{k['id']}/visa", {"representantLegal": pere}, **H).json()
     assert (v["statut"], v["representantLegal"]) == ("actif", "Mbuyi Jean, Père")
     assert ident("select count(*) from representant where tiers_id = %s and role = 'representant_legal' and copie_piece is not null and copie_pouvoir is not null",
                  (k["id"],)) == 1
+    c = [x["personne"] for x in clients["conf"].get("/api/conformite/listes-gel", **H).json()["correspondances"] if x["tiersId"] == k["id"]]
+    assert c == ["Représentant légal : Mbuyi Jean"], c                    # le mineur lui-même (Mbuyi Junior) ne correspond pas
 
 
 def test_retrait_mineur_representant(clients, journee):

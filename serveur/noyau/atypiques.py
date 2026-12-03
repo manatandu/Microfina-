@@ -120,8 +120,27 @@ def alertes(u: dict, du: str, au: str, statut: str = "a_analyser") -> list[dict]
              "origineFonds": (a["origine_fonds"] or "") if a else "", "destinationFonds": (a["destination_fonds"] or "") if a else "",
              "objet": (a["objet"] or "") if a else "", "acteurs": (a["acteurs"] or "") if a else ""}
         if statut == "" or v["statut"] == statut or (statut == "analysee" and v["statut"] != "a_analyser"):
-            sortie.append(v)
-    return sortie
+            sortie.append((v, m))
+    ops = defaultdict(list)
+    if sortie:
+        for o in lignes("""select o.ecriture_id, o.contrat_ref, o.remis_par, rm.nom as r_nom, rm.postnom as r_postnom, rm.prenom as r_prenom,
+                                  pr.nom as p_nom, pr.postnom as p_postnom, pr.prenom as p_prenom
+                           from operation o left join remettant rm on rm.operation_id = o.id left join procuration pr on pr.id = o.procuration_id
+                           where o.ecriture_id = any(%s) order by o.id""", (list({m["ecriture_id"] for _, m in sortie}),)):
+            ops[o["ecriture_id"]].append(o)
+    for v, m in sortie:
+        v["donneurOrdre"] = _donneur(ops[m["ecriture_id"]], m["compte_id"]) or v["client"]
+    return [v for v, _ in sortie]
+
+
+def _donneur(ops: list[dict], contrat: str) -> str:
+    """Art. 62, 2e tiret : l'identité du donneur d'ordre. L'opération de guichet du mouvement (celle du même compte d'abord) : remettant identifié,
+    sinon « Versé par » ou mandataire noté sur l'opération, sinon mandataire de la procuration ; à défaut, le client (registre T300)"""
+    o = next((x for x in ops if x["contrat_ref"] == contrat), ops[0] if ops else None)
+    if not o:
+        return ""
+    nom = lambda a, b, c: " ".join(x for x in (a, b, c) if x)
+    return nom(o["r_nom"], o["r_postnom"], o["r_prenom"]) or (o["remis_par"] or "").strip() or nom(o["p_nom"], o["p_postnom"], o["p_prenom"])
 
 
 def _alerte(u: dict, cle: str, jour: str) -> dict:
