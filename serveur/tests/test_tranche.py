@@ -3902,6 +3902,9 @@ def test_declarations_de_soupcon(clients, journee):
     assert "N° client inconnu" in refus({**d, "membre": "9999-999999"})
     assert "journée ouverte" in refus({**d, "transmiseLe": "2026-12-01"})
     assert "moyen" in refus({**d, "moyen": "fax"})
+    # Loi 22/068, art. 94 ; Instr. BCC 15, art. 94 : opération déjà exécutée ou à exécuter ; pour celle-ci, le délai dans lequel elle doit l'être
+    assert refus({**d, "nature": "inconnue"}) == "À remplir : nature (opération exécutée, opération à exécuter ou tentative)."
+    assert refus({**d, "nature": "a_executer"}) == "À remplir (loi 22/068, art. 94 ; Instr. BCC 15, art. 94) : délai d'exécution."
     x = chef.post(S, d, **H).json()
     assert (x["numero"], x["origine"], x["natureLibelle"], x["client"] != "", x["moyenLibelle"], x["accuseLe"]) == (1, "Registre", "Tentative", True, "Téléphone", "")
     sans_client = chef.post(S, {**d, "membre": "", "nature": "operation", "moyen": "ecrit"}, **H).json()         # une personne qui n'est pas cliente
@@ -3917,6 +3920,12 @@ def test_declarations_de_soupcon(clients, journee):
     assert (a["accuseReference"], a["accuseLe"]) == ("AR-2026-17", "2026-11-05")
     assert "déjà noté" in refus({"accuseLe": "2026-11-05", "accuseReference": "AR-2"}, suivi)
     assert [r["numero"] for r in chef.get(S, **H).json()] == [2, 1]
+    e = chef.post(S, {**d, "nature": "a_executer", "delai": "Retrait annoncé pour le 10/11/2026", "moyen": "ecrit"}, **H).json()
+    assert (e["numero"], e["natureLibelle"], e["delai"]) == (3, "Opération à exécuter", "Retrait annoncé pour le 10/11/2026")
+    from django.db import transaction
+    from noyau.bd import executer
+    with pytest.raises(Exception, match="declaration_soupcon_delai_check"), transaction.atomic():     # la base refuse aussi l'opération à exécuter sans délai
+        executer("update declaration_soupcon set delai = null where id = %s", (e["id"],))
     assert agent.post(S, d, **H).status_code == 403
 
 

@@ -328,6 +328,9 @@ describe("journée de guichet", () => {
     await expect(api.conformite.declarerSoupcon({ ...d, membre: "9999-999999" })).rejects.toThrow("N° client inconnu");
     await expect(api.conformite.declarerSoupcon({ ...d, transmiseLe: "2026-12-01" })).rejects.toThrow("journée ouverte");
     await expect(api.conformite.declarerSoupcon({ ...d, moyen: "fax" })).rejects.toThrow("moyen");
+    // Loi 22/068, art. 94 ; Instr. BCC 15, art. 94 : opération déjà exécutée ou à exécuter ; pour celle-ci, le délai dans lequel elle doit l'être
+    await expect(api.conformite.declarerSoupcon({ ...d, nature: "inconnue" })).rejects.toThrow("À remplir : nature (opération exécutée, opération à exécuter ou tentative).");
+    await expect(api.conformite.declarerSoupcon({ ...d, nature: "a_executer" })).rejects.toThrow("À remplir (loi 22/068, art. 94 ; Instr. BCC 15, art. 94) : délai d'exécution.");
     const x = await api.conformite.declarerSoupcon(d);
     expect([x.numero, x.origine, x.natureLibelle, x.client !== "", x.moyenLibelle, x.accuseLe]).toEqual([1, "Registre", "Tentative", true, "Téléphone", ""]);
     const sansClient = await api.conformite.declarerSoupcon({ ...d, membre: "", nature: "operation", moyen: "ecrit" });   // une personne qui n'est pas cliente
@@ -342,6 +345,8 @@ describe("journée de guichet", () => {
     expect([a.accuseReference, a.accuseLe]).toEqual(["AR-2026-17", "2026-11-05"]);
     await expect(api.conformite.suivreSoupcon(x.id!, { accuseLe: "2026-11-05", accuseReference: "AR-2" })).rejects.toThrow("déjà noté");
     expect((await api.conformite.soupcons()).map((r) => r.numero)).toEqual([2, 1]);
+    const e = await api.conformite.declarerSoupcon({ ...d, nature: "a_executer", delai: "Retrait annoncé pour le 10/11/2026", moyen: "ecrit" });
+    expect([e.numero, e.natureLibelle, e.delai]).toEqual([3, "Opération à exécuter", "Retrait annoncé pour le 10/11/2026"]);
   });
 
   it("personne politiquement exposée (écart E02) : dossier, autorisation de la conformité avant le visa, quatre yeux, information de la CENAREF", async () => {

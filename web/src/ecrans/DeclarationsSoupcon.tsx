@@ -8,7 +8,7 @@ import { fr } from "../lib/dates";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, type Boite, Formulaire } from "../composants";
 
 type Ligne = Awaited<ReturnType<typeof api.conformite.soupcons>>[number];
-const NATURES = [["", ""], ["operation", "Opération exécutée"], ["tentative", "Tentative"]] as const;
+const NATURES = [["", ""], ["operation", "Opération exécutée"], ["a_executer", "Opération à exécuter"], ["tentative", "Tentative"]] as const;
 const MOYENS = [["", ""], ["ecrit", "Écrit"], ["numerique", "Numérique"], ["electronique", "Électronique"], ["telephone", "Téléphone"]] as const;
 const VIDE = { membre: "", nature: "", description: "", personnes: "", raisons: "", delai: "", transmiseLe: "", moyen: "" };
 
@@ -54,7 +54,7 @@ export default function DeclarationsSoupcon({ jour }: { jour: string }) {
             {zone("description", "Description de l'opération : *")}
             {zone("personnes", "Personnes qui y participent : *")}
             {zone("raisons", "Raisons : *")}
-            {zone("delai", "Délai d'exécution :")}
+            {zone("delai", nouveau.nature === "a_executer" ? "Délai d'exécution : *" : "Délai d'exécution :")}
           </fieldset>
           <fieldset className="pile cadre-champs">
             <legend>Transmission à la CENAREF</legend>

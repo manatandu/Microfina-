@@ -10,7 +10,7 @@ import re
 from .bd import ErreurMetier, executer, lignes, une, valeur, verrou_numero
 from .services import exiger, journee_courante, nom_utilisateur, titulaire
 
-NATURES = {"operation": "Opération exécutée", "tentative": "Tentative"}
+NATURES = {"operation": "Opération exécutée", "a_executer": "Opération à exécuter", "tentative": "Tentative"}   # art. 94 : opération exécutée ou à exécuter
 MOYENS = {"ecrit": "Écrit", "numerique": "Numérique", "electronique": "Électronique", "telephone": "Téléphone"}
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -59,10 +59,12 @@ def enregistrer(u: dict, d: dict) -> dict:
     d = d if isinstance(d, dict) else {}
     t = lambda k: str(d.get(k) or "").strip()
     if t("nature") not in NATURES:
-        raise ErreurMetier("À remplir : nature (opération exécutée ou tentative).")
+        raise ErreurMetier("À remplir : nature (opération exécutée, opération à exécuter ou tentative).")
     manque = [n for k, n in (("description", "Description de l'opération"), ("personnes", "Personnes qui y participent"), ("raisons", "Raisons")) if not t(k)]
     if manque:
         raise ErreurMetier("À remplir (loi 22/068, art. 94) : " + ", ".join(manque) + ".")
+    if t("nature") == "a_executer" and not t("delai"):
+        raise ErreurMetier("À remplir (loi 22/068, art. 94 ; Instr. BCC 15, art. 94) : délai d'exécution.")
     tid = None
     if t("membre"):
         tid = valeur("select id from tiers where institution_id = %s and numero = %s", (u["institution_id"], t("membre")))

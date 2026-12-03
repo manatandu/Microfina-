@@ -6881,7 +6881,7 @@ const declarationsSystematiques = {
 // Art. 94 : description de l'opération, personnes qui y participent, raisons, délai ; par téléphone, confirmation écrite ; accusé de réception de la
 // CENAREF. Art. 93 : confidentiel. Le registre réunit les déclarations saisies ici et celles déjà notées sur un examen renforcé ou une opération
 // atypique. Comme le serveur (soupcons.py).
-const NATURES_SOUPCON = { operation: "Opération exécutée", tentative: "Tentative" } as const;
+const NATURES_SOUPCON = { operation: "Opération exécutée", a_executer: "Opération à exécuter", tentative: "Tentative" } as const;   // art. 94 : opération exécutée ou à exécuter
 const MOYENS_SOUPCON = { ecrit: "Écrit", numerique: "Numérique", electronique: "Électronique", telephone: "Téléphone" } as const;
 const soupcons = {
   vue(x: NonNullable<Etat["declarationsSoupcon"]>[number]) {
@@ -6913,16 +6913,17 @@ const soupcons = {
   /** Nouvelle déclaration : les rubriques de l'art. 94 ; le client est facultatif (une tentative peut venir d'une personne qui n'est pas cliente) */
   enregistrer(d: { membre?: string; nature?: string; description?: string; personnes?: string; raisons?: string; delai?: string; transmiseLe?: string; moyen?: string }) {
     const u = exiger(), t = (v: unknown) => String(v ?? "").trim();
-    if (!(t(d?.nature) in NATURES_SOUPCON)) throw new ErreurMetier("À remplir : nature (opération exécutée ou tentative).");
+    if (!(t(d?.nature) in NATURES_SOUPCON)) throw new ErreurMetier("À remplir : nature (opération exécutée, opération à exécuter ou tentative).");
     const manque = ([["description", "Description de l'opération"], ["personnes", "Personnes qui y participent"], ["raisons", "Raisons"]] as const).filter(([k]) => !t(d[k])).map(([, n]) => n);
     if (manque.length) throw new ErreurMetier(`À remplir (loi 22/068, art. 94) : ${manque.join(", ")}.`);
+    if (t(d.nature) === "a_executer" && !t(d.delai)) throw new ErreurMetier("À remplir (loi 22/068, art. 94 ; Instr. BCC 15, art. 94) : délai d'exécution.");
     let tiersId: number | null = null;
     if (t(d.membre)) { const c = E.tiers.find((x) => x.numero === t(d.membre)); if (!c) throw new ErreurMetier("N° client inconnu."); tiersId = c.id; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(t(d.transmiseLe))) throw new ErreurMetier("À remplir : date de transmission à la CENAREF.");
     const j = journees.courante(); if (j && t(d.transmiseLe) > j.date) throw new ErreurMetier("La date de transmission ne peut pas dépasser la journée ouverte.");
     if (!(t(d.moyen) in MOYENS_SOUPCON)) throw new ErreurMetier("À remplir : moyen de transmission (écrit, numérique, électronique ou téléphone).");
     const liste = (E.declarationsSoupcon ??= []);
-    const x = { id: prochain(liste), numero: liste.reduce((m, y) => Math.max(m, y.numero), 0) + 1, tiersId, nature: t(d.nature) as "operation" | "tentative", description: t(d.description),
+    const x = { id: prochain(liste), numero: liste.reduce((m, y) => Math.max(m, y.numero), 0) + 1, tiersId, nature: t(d.nature) as keyof typeof NATURES_SOUPCON, description: t(d.description),
       personnes: t(d.personnes), raisons: t(d.raisons), delai: t(d.delai), transmiseLe: t(d.transmiseLe), moyen: t(d.moyen) as keyof typeof MOYENS_SOUPCON, confirmeeLe: "", accuseReference: "", accuseLe: "",
       saisiPar: u.id };
     liste.push(x);
