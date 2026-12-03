@@ -80,7 +80,7 @@ def hors_bilan(u, c: dict, d: date, montant: int, sens: str, libelle: str) -> in
     """Caution reçue : C 0112 / D 091 à l'ajout ; l'inverse à la libération (PCCI, comptes 01 et 09)"""
     dv = c["devise"].strip()
     a, b = ("091", "0112") if sens == "ajout" else ("0112", "091")
-    return poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=libelle, piece=nouvelle_piece(u, "OD", d), evenement="garantie_caution",
+    return poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=libelle, piece=nouvelle_piece(u, "OD", d), evenement="garantie_caution", date_valeur=d,
                   cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=[{"compte": a, "contrat": f"credit:{c['id']}", "sens": "D", "devise": dv, "montant": montant},
                                                            {"compte": b, "contrat": f"credit:{c['id']}", "sens": "C", "devise": dv, "montant": montant}])
 

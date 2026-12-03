@@ -640,7 +640,7 @@ def en_attente(u, j: dict) -> list[dict]:
     for o in lignes("""select o.*, jn.code as journal from operation_comptable o left join journal jn on jn.id = o.journal_id
                        where o.institution_id = %s and o.agence_id = %s and o.statut = 'validee' and o.date_validation <= %s order by o.date_validation, o.id""", (i, a, d)):
         out.append({"source": "operation_comptable", "id": o["id"], "type": o["type"], "libelle": o["libelle"], "journal": o["journal"] or "OD",
-                    "lignes": lignes_ecriture(o), "date": o["date_validation"], "evenement": "ecriture_manuelle" if o["type"] == "ecriture" else "operation_comptable"})
+                    "lignes": lignes_ecriture(o), "date": o["date_validation"], "valeur": o["date_operation"], "evenement": "ecriture_manuelle" if o["type"] == "ecriture" else "operation_comptable"})
     for o in lignes("""select * from operation_comptable where institution_id = %s and agence_client_id = %s and type = 'deplacee' and statut = 'payee'
                        and reflet_ecriture_id is null and date_validation <= %s order by date_validation, id""", (i, a, d)):
         out.append({"source": "reflet", "id": o["id"], "type": "reflet", "libelle": o["libelle"], "journal": "OD", "lignes": lignes_reflet(o),

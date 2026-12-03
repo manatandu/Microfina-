@@ -64,7 +64,7 @@ def en_attente(u, j: dict) -> list[dict]:
         else:                                                         # adhesion_banque : lignes écrites à la comptabilisation (le compte s'ouvre alors)
             l = [L(b["compte"], "D", dv, m), L("", "C", dv, m)]
         out.append({"source": "operation_banque", "id": o["id"], "type": t, "libelle": o["libelle"], "journal": b["journal"], "lignes": l,
-                    "date": o["date_validation"], "o": o})
+                    "date": o["date_validation"], "valeur": o["date_operation"], "o": o})
     for c in lignes("""select * from cheque_client where institution_id = %s and agence_id = %s and statut = 'encaisse' and ecriture_id is null
                        and date_encaissement <= %s order by date_encaissement, id""", (i, a, d)):
         b, dv, k = banque(c["compte_bancaire_id"]), c["devise"].strip(), depot(c["compte_depot_id"])
@@ -132,7 +132,7 @@ def passer(u, j: dict) -> int:
                 raise ErreurMetier(f"Adhésion par banque de {t['numero']} : les frais ou la valeur de la part ont changé depuis la saisie ; refuser l'opération et la ressaisir.")
             apres = (a["tid"], a["nb"])
         eid = poster(u, journal=x["journal"], journee_id=j["id"], libelle=x["libelle"], piece=piece, evenement=x.get("evenement", "comptabilisation_banque"), cle=cle,
-                     valide_par=u["id"], lignes_ecr=lg)
+                     valide_par=u["id"], lignes_ecr=lg, date_valeur=x.get("valeur") or x["date"])      # PCCI § 3.4 : date de valeur au libellé
         if apres and apres[1]:
             executer("insert into mouvement_parts (tiers_id, sens, nombre, valeur_unitaire, devise, ecriture_id) values (%s, 'achat', %s, %s, 'CDF', %s)",
                      (apres[0], apres[1], valeur_part(u["institution_id"]), eid))

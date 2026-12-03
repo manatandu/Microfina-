@@ -4418,6 +4418,33 @@ describe("journée de guichet", () => {
     await expect(api.etatsCompta.schemas({})).rejects.toThrow("Exercice");
   });
 
+  it("date de valeur au libellé (PCCI § 3.4, al. 2 ; registre T343) : écriture saisie au jour de la veille et opération de banque datée de la veille, passées ce jour", async () => {
+    const { j, s } = await journeeOuverte();
+    await connecter("jpmukendi");
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
+      compte: "56010001", numeroBancaire: "R-USD-1", devise: "USD" });
+    await connecter("plumbala");
+    const od = (await api.operationsCompta.lire()).journaux.find((x) => x.code === "OD")!.id, base = { journalId: od, periode: "11/2026" };
+    const saisir = async (jour: number, libelle: string) => {
+      const e = await api.operationsCompta.ecritureAjouter({ ...base, jour, reference: `R-${jour}`, libelle, compte: "46100000", credit: 1000 });
+      return (await api.operationsCompta.ecritureAjouter({ ...base, id: e.id, libelle, compte: "61000000", debit: 1000 })).id!;
+    };
+    const veille = await saisir(4, "Régularisation"), duJour = await saisir(5, "Honoraires");
+    const usd = (await api.banqueOperations.lire()).comptes[0]!.id;
+    const enc = (date: string, libelle: string) => api.banqueOperations.enregistrer({ cle: cle(), type: "encaissement", date, compteBancaireId: usd, compte: "72700000", libelle, montant: 50000 });
+    const b1 = await enc("2026-11-04", "Commission de la veille"), b2 = await enc("2026-11-05", "Commission du jour");
+    await viserValider(veille, duJour);
+    await connecter("jpmukendi"); for (const o of [b1, b2]) await api.banqueOperations.suivre(o.id, "visa");
+    await connecter("lkabeya"); for (const o of [b1, b2]) await api.banqueOperations.suivre(o.id, "validation");
+    await comptabiliserJournee(j.id, s.id);
+    const ec = (id: number) => _etat().ecritures.find((x) => x.id === id)!.libelle;
+    const parPiece = (piece: string) => _etat().ecritures.find((x) => x.piece === piece)!.libelle;
+    const oc = (id: number) => ec(_etat().operationsCompta.find((o) => o.id === id)!.ecritureId!);
+    const ob = (id: number) => parPiece(_etat().operationsBanque.find((o) => o.id === id)!.piece!);
+    expect([oc(veille), oc(duJour), ob(b1.id), ob(b2.id)]).toEqual(["Régularisation, valeur 04/11/2026", "Honoraires", "Commission de la veille, valeur 04/11/2026", "Commission du jour"]);
+  });
+
   it("autres opérations (S116, p. 133 à 135) : virement, prélèvement, compte à compte ; le disponible tient compte des sorties saisies (T21) ; sans frais (Instr. BCC 37)", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("plumbala");

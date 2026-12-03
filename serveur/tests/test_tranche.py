@@ -5776,6 +5776,23 @@ def test_virement_banque_banque_592(clients, journee):
     assert [(x["compte"], x["debit"], x["credit"]) for x in att] == [("592", 20000, 0), (numero(ids["R-USD-1"]), 0, 20000), (numero(usd2), 20000, 0), ("592", 0, 20000)]
 
 
+def test_date_valeur_libelle(clients, journee):
+    """PCCI § 3.4, al. 2 : l'opération dont la date de valeur est déjà clôturée s'enregistre à la journée ouverte, sa date de valeur mentionnée dans le
+    libellé ; une opération du jour garde son libellé (registre T343)"""
+    chef, compta, agent = clients["chef"], clients["compta"], clients["agent"]
+    ids = banque_usd(chef)
+    from noyau.bd import executer
+    executer("insert into profil_droit (profil_id, droit_code) select id, 'S57' from profil where code = 'agent_credit'")
+    ops = [compta.post("/api/banque/operations", {"cle": cle(), "date": d, "type": "encaissement", "compteBancaireId": ids["R-USD-1"], "compte": "72700000",
+                                                    "libelle": lib, "montant": 50000}, **H).json() for d, lib in (("2026-11-04", "Commission de la veille"), ("2026-11-05", "Commission du jour"))]
+    for o in ops:
+        chef.post(f"/api/banque/visas/{o['id']}/visa", {}, **H)
+        agent.post(f"/api/banque/visas/{o['id']}/validation", {}, **H)
+    comptabiliser_journee(clients, journee)
+    libelle = lambda oid: ident("""select e.libelle from operation_banque o join piece p on p.numero = o.piece join ecriture e on e.piece_id = p.id where o.id = %s""", (oid,))
+    assert [libelle(o["id"]) for o in ops] == ["Commission de la veille, valeur 04/11/2026", "Commission du jour"]
+
+
 def test_comptabilisation_banque(clients, journee):
     """S111 (p. 130 et 155) : la grille montre les écritures de la journée et celles en attente ; Comptabiliser passe l'opération de banque validée,
     l'emprunt et son remboursement avec leur N° de pièce (registre S111-1 à S111-5, S52-2, S61-4), puis ferme la journée"""

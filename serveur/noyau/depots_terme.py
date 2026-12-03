@@ -189,7 +189,7 @@ def valider(u, did: int) -> dict:
     if x["montant"] > disponible(em["id"], x["devise"].strip()):
         raise ErreurMetier("Solde disponible insuffisant sur le compte émetteur.")
     dev = x["devise"].strip()
-    eid = poster(u, journal="OD", journee_id=j["id"], libelle=f"Constitution DAT n° {x['certificat']}" + (f", valeur {x['date_depot'].strftime('%d/%m/%Y')}" if x["date_depot"].isoformat() != j["date"] else ""),   # PCCI § 3.4
+    eid = poster(u, journal="OD", journee_id=j["id"], libelle=f"Constitution DAT n° {x['certificat']}", date_valeur=x["date_depot"],   # PCCI § 3.4
                  piece=nouvelle_piece(u, "OD", date.fromisoformat(j["date"])),
                  evenement="dat_constitution", cle=str(uuid.uuid4()), valide_par=u["id"],
                  lignes_ecr=[{"compte": compte_du_produit(em), "contrat": f"depot:{em['id']}", "sens": "D", "devise": dev, "montant": x["montant"]},
@@ -313,7 +313,7 @@ def rompre(u, did: int, d: dict) -> dict:
     if r["penalite"]:
         l.append({"compte": COMPTE_PENALITE, "sens": "C", "devise": dev, "montant": r["penalite"]})
     eid = poster(u, journal="OD", journee_id=j["id"], libelle=f"Rupture DAT n° {x['certificat']}", piece=nouvelle_piece(u, "OD", date.fromisoformat(j["date"])),
-                 evenement="dat_rupture", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=l)
+                 evenement="dat_rupture", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=l, date_valeur=date_r)
     executer("""update depot_terme set statut = 'rompu', date_rupture = %s, date_demande = %s, jours_courus = %s, interet_rupture = %s, penalite = %s,
                 taux_irc = %s, irc = %s, montant_verse = %s, rompu_par = %s, rompu_le = now(), ecriture_rupture_id = %s, interets_courus = 0 where id = %s""",
              (date_r, date_d, r["jours"], r["interet"], r["penalite"], Decimal(r["tauxIrc"].replace(",", ".")), r["irc"], r["montantAVerser"], u["id"], eid, did))

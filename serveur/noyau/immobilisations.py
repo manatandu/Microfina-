@@ -481,7 +481,7 @@ def sortir(u, d) -> dict:
         elif ecart > 0:
             lg.append({"compte": compte_gestion(v["comptes"]["produit"], "774"), "sens": "C", "devise": "CDF", "montant": ecart})
     eid = poster(u, journal="OD", journee_id=j["id"], libelle=f"Sortie du patrimoine ({d['type']}), bien {b['codification']}",
-                 piece=nouvelle_piece(u, "OD", date.fromisoformat(j["date"])), evenement="immo_sortie", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=lg)
+                 piece=nouvelle_piece(u, "OD", date.fromisoformat(j["date"])), evenement="immo_sortie", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=lg, date_valeur=q)
     obs = d.get("observation").strip() if isinstance(d.get("observation"), str) else ""
     if autorisation:
         obs = (obs + " " if obs else "") + f"Autorisation BCC : {autorisation}"

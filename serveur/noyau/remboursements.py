@@ -288,7 +288,7 @@ def enregistrer(u, c: dict, d: date, montant: int, rep: dict, contrepartie: dict
               {"compte": "0630", "contrat": f"credit:{c['id']}", "sens": "C", "devise": dv, "montant": hb}]
         executer("update credit set interets_hors_bilan = interets_hors_bilan - %s where id = %s", (hb, c["id"]))
     eid = poster(u, journal=journal, journee_id=journee_courante(u)["id"], libelle=(extra or {}).get("libelle") or f"Remboursement du crédit {c['numero']}", piece=nouvelle_piece(u, journal, d),
-                 evenement="remboursement_credit", cle=cle, valide_par=u["id"], lignes_ecr=l)
+                 evenement="remboursement_credit", cle=cle, valide_par=u["id"], lignes_ecr=l, date_valeur=d)
     rep_ = {k: r[k] for k in CLES + ("capitalAnticipe",)}
     rid = valeur("""insert into remboursement (credit_id, ecriture_id, date_reglement, montant, repartition, modifie, mandataire, mode, compte_bancaire_id, saisi_par,
                                                 ordre_client) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",

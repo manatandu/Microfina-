@@ -2004,12 +2004,22 @@ def controler_soldes_depot(lignes_ecr: list[dict]) -> None:
             raise ErreurMetier(f"Le compte {k['numero']} passerait en solde négatif : une épargne ne devient pas débitrice (PCCI, compte 33 ; registre S27-4).")
 
 
+def libelle_valeur(libelle: str, date_valeur, jour: date) -> str:
+    """PCCI § 3.4, al. 2 : l'opération dont la date de valeur est déjà clôturée s'enregistre à la journée ouverte ; sa date de valeur est mentionnée
+    distinctement dans le libellé (registre T131)"""
+    if isinstance(date_valeur, str):
+        date_valeur = date.fromisoformat(date_valeur)
+    return f"{libelle}, valeur {date_valeur:%d/%m/%Y}" if date_valeur and date_valeur < jour else libelle
+
+
 def poster(u: dict, *, journal: str, journee_id: int, libelle: str, piece: str, evenement: str, cle: str, valide_par: int, lignes_ecr: list[dict],
-           contre_passe: int | None = None) -> int:
-    """Écrit au grand livre. L'équilibre, la période et l'irréversibilité sont aussi garantis par PostgreSQL (replica/schema.sql)."""
+           contre_passe: int | None = None, date_valeur: date | str | None = None) -> int:
+    """Écrit au grand livre. L'équilibre, la période et l'irréversibilité sont aussi garantis par PostgreSQL (replica/schema.sql).
+    date_valeur : date de l'opération quand elle précède la journée ouverte, portée dans le libellé (PCCI § 3.4)."""
     j = une("select * from journee_comptable where id = %s", (journee_id,))
     if not j or j["statut"] != "ouverte":
         raise ErreurMetier("Journée fermée : aucune écriture possible.")
+    libelle = libelle_valeur(libelle, date_valeur, j["date_comptable"])
     from .gel import controler_lignes
     # écart E10 : rien ne sort des comptes d'un client gelé ; art. 164 : échéance DAT, fin de plan ; art. 169 et 170 : dans le reste d'une autorisation
     usages_gel = controler_lignes(lignes_ecr, u, evenement, j["date_comptable"])

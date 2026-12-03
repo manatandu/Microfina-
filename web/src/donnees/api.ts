@@ -179,7 +179,10 @@ export const nomUtilisateur = (id?: number) => E.utilisateurs.find((u) => u.id =
 // ---------- Grand livre ----------
 /** Une écriture se lit débits d'abord, puis crédits, chacun dans l'ordre de saisie (demande du porteur du 27/11/2026 ; registre T242 ; comme le serveur) */
 const debitsDabord = <L extends { sens?: string | null }>(l: readonly L[]): L[] => [...l].sort((a, b) => Number(a.sens !== "D") - Number(b.sens !== "D"));
-function poster(e: Omit<Ecriture, "id" | "numero"> & { evenement: string }): Ecriture {
+/** PCCI § 3.4, al. 2 : l'opération dont la date de valeur est déjà clôturée s'enregistre à la journée ouverte ; sa date de valeur est mentionnée
+ *  distinctement dans le libellé (registre T131). Comme services.libelle_valeur */
+const libelleValeur = (libelle: string, valeur: string | undefined, jour: string) => (valeur && valeur < jour ? `${libelle}, valeur ${valeur.split("-").reverse().join("/")}` : libelle);
+function poster({ valeur, ...e }: Omit<Ecriture, "id" | "numero"> & { evenement: string; valeur?: string }): Ecriture {
   let l = e.lignes;
   if (!l.some((x) => x.sens === "D") || !l.some((x) => x.sens === "C")) throw new ErreurMetier("Écriture sans débit ou sans crédit.");
   if (l.some((x) => !Number.isInteger(x.montant) || x.montant <= 0 || !Number.isInteger(x.montantCdf) || x.montantCdf <= 0)) throw new ErreurMetier("Montant d'écriture invalide.");
@@ -227,7 +230,7 @@ function poster(e: Omit<Ecriture, "id" | "numero"> & { evenement: string }): Ecr
       throw new ErreurMetier(`Le compte ${c.numero} passerait en solde négatif : une épargne ne devient pas débitrice (PCCI, compte 33 ; registre S27-4).`);
   }
   const id = prochain(E.ecritures);
-  const ecr: Ecriture = Object.freeze({ ...e, id, numero: numeroEcriture(e.journal, j.date), lignes: Object.freeze(l.map((x) => Object.freeze({ ...x }))) });
+  const ecr: Ecriture = Object.freeze({ ...e, libelle: libelleValeur(e.libelle, valeur, j.date), id, numero: numeroEcriture(e.journal, j.date), lignes: Object.freeze(l.map((x) => Object.freeze({ ...x }))) });
   E.ecritures.push(ecr);
   for (const [a, m] of usagesGel) a.usages.push({ ecritureId: id, montant: m, jour: j.date });   // art. 169 et 170 : l'usage est gardé avec son écriture
   return ecr;
@@ -322,7 +325,7 @@ const journees = {
 const VIREMENTS_INTERNES = "591";
 const VIREMENT_BANQUE_BANQUE = "592";   // PCCI, compte 59 : virements de banque à banque, compte d'attente soldé dans l'écriture (registre T193)
 type EnAttente = { source: "operation_banque" | "cheque_client" | "emprunt" | "remboursement_emprunt" | "operation_comptable" | "facture" | "reglement"; id: number; type: string; libelle: string; journal: string; date: string;
-  lignes: { compte: string; sens: "D" | "C"; devise: Devise; montant: number; contrat?: string; budget?: number }[]; o?: OperationBanque };
+  lignes: { compte: string; sens: "D" | "C"; devise: Devise; montant: number; contrat?: string; budget?: number }[]; o?: OperationBanque; valeur?: string };
 /** Évènement comptable de l'écriture en attente, comme le serveur (comptabilisation.py, operations_compta.py, factures_fournisseurs.py) */
 const evenementAttente = (x: EnAttente) => x.source === "facture" ? "facture" : x.source === "reglement" ? "reglement_facture"
   : x.source === "operation_comptable" ? (x.type === "ecriture" ? "ecriture_manuelle" : "operation_comptable") : "comptabilisation_banque";
@@ -342,7 +345,7 @@ function enAttenteBanque(j: Journee): EnAttente[] {
     else if (t === "virement_client" || t === "prelevement_client") { const k = depot(o.compteDepotId!);
       l = t === "virement_client" ? [L(b.compte, "D", dv, m), L(k.pcci, "C", dv, m, k.contrat)] : [L(k.pcci, "D", dv, m, k.contrat), L(b.compte, "C", dv, m)]; }
     else l = [L(b.compte, "D", dv, m), L("", "C", dv, m)];             // adhésion par banque : lignes écrites à la comptabilisation
-    out.push({ source: "operation_banque", id: o.id, type: t, libelle: o.libelle, journal: b.journal, lignes: l, date: o.dateValidation ?? o.date, o });
+    out.push({ source: "operation_banque", id: o.id, type: t, libelle: o.libelle, journal: b.journal, lignes: l, date: o.dateValidation ?? o.date, valeur: o.date, o });
   }
   for (const c of E.chequesClients.filter((x) => x.statut === "encaisse" && !x.ecritureId && x.dateEncaissement <= j.date).sort((a, b) => a.dateEncaissement.localeCompare(b.dateEncaissement) || a.id - b.id)) {
     const b = banque(c.compteBancaireId), k = depot(c.compteDepotId);
@@ -383,7 +386,7 @@ function passerEnAttente(j: Journee) {
       if (lg.slice(1).reduce((t, l) => t + l.montant, 0) !== o.montant) throw new ErreurMetier(`Adhésion par banque de ${a.t.numero} : les frais ou la valeur de la part ont changé depuis la saisie ; refuser l'opération et la ressaisir.`);
     }
     const pc = pieceJournee(x.journal, j);
-    const e = poster({ evenement: evenementAttente(x), journal: x.journal, journeeId: j.id, libelle: x.libelle, piece: pc, saisiPar: u, validePar: u, lignes: lg.map((l) => ({ ...l, montantCdf: l.devise === "CDF" ? l.montant : Math.round(l.montant * coursDe(l.devise, j.date)) })) });
+    const e = poster({ evenement: evenementAttente(x), journal: x.journal, journeeId: j.id, libelle: x.libelle, valeur: x.valeur ?? x.date, piece: pc, saisiPar: u, validePar: u, lignes: lg.map((l) => ({ ...l, montantCdf: l.devise === "CDF" ? l.montant : Math.round(l.montant * coursDe(l.devise, j.date)) })) });
     if (x.source === "operation_comptable") Object.assign(E.operationsCompta.find((y) => y.id === x.id)!, { statut: "comptabilisee", piece: pc, ecritureId: e.id });
     else if (x.source === "facture") Object.assign(E.facturesFournisseurs.find((y) => y.id === x.id)!, { statut: "comptabilisee", piece: pc, ecritureId: e.id });
     else if (x.source === "reglement") Object.assign(E.reglementsFournisseurs.find((y) => y.id === x.id)!, { statut: "comptabilisee", piece: pc, ecritureId: e.id });
@@ -2611,7 +2614,7 @@ const depotsTerme = {
     const em = E.comptes.find((c) => c.id === x.compteEmetteurId)!;
     if (x.montant > disponibleDat(em) + x.montant) throw new ErreurMetier("Solde disponible insuffisant sur le compte émetteur.");   // le DAT lui-même est compté « en attente »
     const pc = piece("OD");
-    const e = poster({ evenement: "dat_constitution", journal: "OD", journeeId: j.id, libelle: `Constitution DAT n° ${x.certificat}${x.dateDepot !== j.date ? `, valeur ${x.dateDepot.split("-").reverse().join("/")}` : ""}`, piece: pc, saisiPar: u.id, validePar: u.id, lignes: [
+    const e = poster({ evenement: "dat_constitution", journal: "OD", journeeId: j.id, libelle: `Constitution DAT n° ${x.certificat}`, valeur: x.dateDepot, piece: pc, saisiPar: u.id, validePar: u.id, lignes: [
       { compte: em.pcci, contrat: `depot:${em.id}`, sens: "D", devise: x.devise, montant: x.montant, montantCdf: cdf(x.montant, x.devise) },
       { compte: p.compteLie!, contrat: `depot:${x.compteDatId}`, sens: "C", devise: x.devise, montant: x.montant, montantCdf: cdf(x.montant, x.devise) },
     ] });
@@ -2660,7 +2663,7 @@ const depotsTerme = {
     if (r.montantAVerser) lignes.push(ligne(em.pcci, "C", r.montantAVerser, `depot:${em.id}`));
     if (r.irc) lignes.push(ligne("433", "C", r.irc));          // PCCI 433 « Impôts et taxes collectés »
     if (r.penalite) lignes.push(ligne("7791", "C", r.penalite));   // PCCI 7791 (produits exceptionnels : dédits, pénalités)
-    const e = poster({ evenement: "dat_rupture", journal: "OD", journeeId: j.id, libelle: `Rupture DAT n° ${x.certificat}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes });
+    const e = poster({ evenement: "dat_rupture", journal: "OD", journeeId: j.id, libelle: `Rupture DAT n° ${x.certificat}`, valeur: dr, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes });
     x.interetsCourus = 0; x.statut = "rompu"; x.rupture = { ...r, dateRupture: dr, dateDemande: dd, ecritureId: e.id, rompuPar: u.id }; enregistrer(); return vueDat(x);
   },
 };
@@ -4126,9 +4129,9 @@ function creditGarantie(id: number) {
 const vueGarantie = (g: GarantieCredit) => { const k = E.comptes.find((x) => x.id === g.compteId);
   return { id: g.id, type: g.type, ajoute: g.montant, libere: g.libere, reste: g.montant - g.libere, date: g.ajouteLe, membre: k ? titulaire(E.tiers.find((t) => t.id === k.tiersId)!) : "", compte: k?.numero ?? "",
     fusionCompte: !!g.fusionCompte }; };
-function horsBilanGarantie(c: CreditPret, montant: number, sens: "ajout" | "liberation", libelle: string, u: number) {
+function horsBilanGarantie(c: CreditPret, montant: number, sens: "ajout" | "liberation", libelle: string, u: number, valeur: string) {
   const [a, b] = sens === "ajout" ? ["091", "0112"] : ["0112", "091"];
-  return poster({ evenement: "garantie_caution", journal: "OD", journeeId: jourDeblocage().id, libelle, piece: piece("OD"), saisiPar: u, validePar: u, lignes: [
+  return poster({ evenement: "garantie_caution", journal: "OD", journeeId: jourDeblocage().id, libelle, valeur, piece: piece("OD"), saisiPar: u, validePar: u, lignes: [
     { compte: a!, contrat: `credit:${c.id}`, sens: "D", devise: c.devise, montant, montantCdf: cdf(montant, c.devise) },
     { compte: b!, contrat: `credit:${c.id}`, sens: "C", devise: c.devise, montant, montantCdf: cdf(montant, c.devise) }] });
 }
@@ -4203,7 +4206,7 @@ const garanties = {
     if (p.montant! > solde - bloqueDe(k, solde)) throw new ErreurMetier("Le montant dépasse le solde disponible du compte.");
     const bl: Etat["blocages"][number] = { id: prochain(E.blocages), compteId: k.id, montant: p.montant!, motif: `${TYPES_GARANTIE[t]} du crédit ${c.numero}`, debut: d, posePar: u.id, fin: "", levePar: null, motifLevee: "", garantieDe: c.id };
     E.blocages.push(bl);
-    const e = t === "caution" ? horsBilanGarantie(c, p.montant!, "ajout", `Caution reçue, crédit ${c.numero}`, u.id) : null;
+    const e = t === "caution" ? horsBilanGarantie(c, p.montant!, "ajout", `Caution reçue, crédit ${c.numero}`, u.id, d) : null;
     const g: GarantieCredit = { id: prochain(E.garanties), creditId: c.id, type: t, cautionId: t === "caution" ? p.cautionId! : null, compteId: k.id, montant: p.montant!, libere: 0,
       blocageId: bl.id, ajouteLe: d, ajoutePar: u.id, ecritureId: e?.id ?? null, libereeLe: "", fusionCompte: t === "depot_garantie" && p.fusionCompte === true };
     E.garanties.push(g); enregistrer();
@@ -4222,7 +4225,7 @@ const garanties = {
       Object.assign(b, { fin: d, levePar: u.id, motifLevee: `${TYPES_GARANTIE[g.type]} libérée : ${(p.montant! / 100).toFixed(2)}` });
       if (reste - p.montant! > 0) { nb = prochain(E.blocages); E.blocages.push({ ...b, id: nb, montant: reste - p.montant!, debut: d, posePar: u.id, fin: "", levePar: null, motifLevee: "" }); }
     }
-    const e = g.type === "caution" ? horsBilanGarantie(c, p.montant!, "liberation", `Caution libérée, crédit ${c.numero}`, u.id) : null;
+    const e = g.type === "caution" ? horsBilanGarantie(c, p.montant!, "liberation", `Caution libérée, crédit ${c.numero}`, u.id, d) : null;
     Object.assign(g, { libere: g.libere + p.montant!, blocageId: nb, libereeLe: reste - p.montant! === 0 ? d : "" });
     E.liberationsGarantie.push({ id: prochain(E.liberationsGarantie), garantieId: g.id, montant: p.montant!, date: d, ecritureId: e?.id ?? null, par: u.id });
     enregistrer();
@@ -5395,7 +5398,7 @@ function enregistrerRemboursement(c: CreditPret, d: string, montant: unknown, re
   for (const [k, cid] of [["epargne", c.compteEpargneId], ["solidarite", c.compteSolidariteId]] as [string, number | null][])
     if (r[k] && cid) ligne(E.comptes.find((x) => x.id === cid)!.pcci, r[k]!, `depot:${cid}`);
     else if (r[k] && k === "solidarite") ligne(fondsCommun(c), r[k]!);   // registre T143 : fonds mis en commun
-  const e = poster({ evenement: "remboursement_credit", journal, journeeId: jourDeblocage().id, libelle: extra.libelle ?? `Remboursement du crédit ${c.numero}`, piece: piece(journal), saisiPar: u, validePar: u, lignes: l });
+  const e = poster({ evenement: "remboursement_credit", journal, journeeId: jourDeblocage().id, libelle: extra.libelle ?? `Remboursement du crédit ${c.numero}`, valeur: d, piece: piece(journal), saisiPar: u, validePar: u, lignes: l });
   const repartition = Object.fromEntries([...CLES_REMB, "capitalAnticipe"].map((k) => [k, r[k] ?? 0]));
   // numéro jamais repris, même après une annulation, comme le serveur (T278)
   const rb: RemboursementCredit = { id: prochain([...E.remboursementsCredit, ...(E.remboursementsAnnules ?? [])]), creditId: c.id, ecritureId: e.id, operationId: null, date: d, montant: m, repartition,
@@ -8079,7 +8082,7 @@ function lignesRefletOc(o: OperationCompta): LigneGl[] {
 function enAttenteOc(j: Journee): EnAttente[] {
   return E.operationsCompta.filter((o) => o.statut === "validee" && (o.dateValidation ?? "") <= j.date).sort((a, b) => (a.dateValidation ?? "").localeCompare(b.dateValidation ?? "") || a.id - b.id)
     .map((o) => ({ source: "operation_comptable" as const, id: o.id, type: o.type, libelle: o.libelle, journal: E.journaux.find((x) => x.id === o.journalId)?.code ?? "OD",
-      lignes: lignesEcritureOc(o), date: o.dateValidation ?? o.date }));
+      lignes: lignesEcritureOc(o), date: o.dateValidation ?? o.date, valeur: o.date }));
 }
 const operationsCompta = {
   /** Ce que les écrans proposent : journaux et périodes (Choix du journal, p. 129), agences, budget, date de la journée */
@@ -11328,7 +11331,7 @@ const immobilisations = {
       if (ecart < 0) lg.push(l(gestion(v.comptes.chargeVcn, "674"), "D", -ecart));
       else if (ecart > 0) lg.push(l(gestion(v.comptes.produit, "774"), "C", ecart));
     }
-    const e = poster({ evenement: "immo_sortie", journal: "OD", journeeId: j.id, libelle: `Sortie du patrimoine (${d.type}), bien ${b.codification}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
+    const e = poster({ evenement: "immo_sortie", journal: "OD", journeeId: j.id, libelle: `Sortie du patrimoine (${d.type}), bien ${b.codification}`, valeur: d.date, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
     E.immoSorties.push({ id: prochain(E.immoSorties), bienId: b.id, type: d.type, date: d.date!, observation: [(d.observation ?? "").trim(), autorisation ? `Autorisation BCC : ${autorisation}` : ""].filter(Boolean).join(" "), vnc, cumul, ecritureId: e.id, par: u.id, prixCession: prix / C, compteContrepartie: contrepartie });
     b.statut = "SORTI"; enregistrer(); return { ...vueBien(b), vnc, prixCession: prix / C, resultatCession: d.type === "Cession" ? ecart / C : 0 };
   },
