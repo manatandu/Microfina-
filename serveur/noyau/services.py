@@ -2121,6 +2121,21 @@ def controler_especes_hors_clientele(montants: list[tuple[int, str]]) -> None:
         raise ErreurMetier(MSG_ESPECES_HORS_CLIENTELE)
 
 
+# Loi 22/068, art. 24 : « les paiements ci-après, quel qu'en soit le montant, doivent être effectués par un virement, par voie bancaire ou postale ou
+# par chèque : 1) les rémunérations, indemnités et autres prestations en argent dues par tout employeur à son personnel ainsi qu'aux prestataires ;
+# 2) les impôts, taxes et autres prestations en argent dus à l'Etat ou à ses démembrements ». Comptes du PCCI qui portent ces paiements : personnel
+# (420, 421, 65), prestataires (641 à 643 : transports, autres services consommés, assistance technique), État (433, 434, 435, 66, 670). Registre T305.
+COMPTES_ART24 = ("420", "421", "65", "641", "642", "643", "433", "434", "435", "66", "670")
+MSG_ESPECES_ART24 = ("Espèces refusées : les rémunérations et indemnités dues au personnel ou aux prestataires, les impôts et taxes dus à l'État se paient "
+                     "par virement, par la banque ou par chèque, quel qu'en soit le montant (loi 22/068, art. 24).")
+
+
+def controler_especes_art24(comptes) -> None:
+    """Un décaissement en espèces sur l'un des comptes de l'art. 24 est refusé, sans seuil"""
+    if any(str(c or "").strip().startswith(COMPTES_ART24) for c in comptes):
+        raise ErreurMetier(MSG_ESPECES_ART24)
+
+
 def session_ouverte(u: dict, devise: str) -> dict:
     exiger(u, "caissier")
     s = session_du_caissier(u)

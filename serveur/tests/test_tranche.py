@@ -7671,3 +7671,50 @@ def test_porte_entree(clients, settings):
     uid = valeur("select id from utilisateur where login = 'pessai'")
     assert chef.post(f"/api/gestion-utilisateurs/{uid}/activation", {"actif": False, "motif": "Départ"}, **H).status_code == 200
     assert c.get("/api/referentiel").status_code == 401 and c.get("/api/session").json() is None
+
+
+def test_especes_art24(clients, journee):
+    """Loi 22/068, art. 24 : rémunérations et indemnités du personnel et des prestataires, impôts et taxes dus à l'État, quel qu'en soit le montant,
+    ne se paient pas en espèces : ED divers (S78), opération diverse (S116) et règlement de facture (S107, S141). Registre T305."""
+    sans_donnees_demo()
+    chef, compta, caisse, agent = clients["chef"], clients["compta"], clients["caisse"], clients["agent"]
+    connecter(chef, "jpmukendi")
+    def refus(c, chemin, corps):
+        x = c.post(chemin, corps, **H); assert x.status_code in (403, 422), x.content; return x.json()["message"]
+    # ED divers au guichet : une prime au personnel (65) est refusée en espèces, même pour 1 000 CDF ; des fournitures (640) passent
+    ref = lambda compte, libelle: next(x for x in chef.post("/api/operations-diverses", {"sens": "CHARGE", "compte": compte, "statut": "ACTIF", "libelle": libelle}, **H)
+                                       .json()["operations"] if x["libelle"] == libelle)
+    prime, fourn = ref("65000000", "Prime de fin d'année"), ref("64000000", "Fournitures de bureau")
+    ed = lambda oid: caisse.post("/api/guichet/ed-divers", {"cle": cle(), "typeOperation": "DECAISSEMENT", "operationId": oid, "montants": {"CDF": 100000},
+                                                            "coupures": {"CDF": {"1000": 1}}, "libelle": ""}, **H)
+    r = ed(prime["id"])
+    assert r.status_code == 422 and "art. 24" in r.json()["message"], r.content
+    assert ed(fourn["id"]).json()["type"] == "ed_decaissement"
+    # Opération diverse payée en caisse : impôt retenu (433) et impôt foncier (66) refusés ; un encaissement au 433 et un décaissement au 640 passent
+    d = {"cle": cle(), "sens": "DECAISSEMENT", "date": "2026-11-05", "lignes": [{"compte": "43300000", "libelle": "IPR de novembre", "montant": 50000}]}
+    assert "art. 24" in refus(compta, f"{OC}/diverse", d)
+    assert "art. 24" in refus(compta, f"{OC}/diverse", {**d, "lignes": [{"compte": "66000000", "libelle": "Impôt foncier", "montant": 50000}]})
+    assert compta.post(f"{OC}/diverse", {**d, "cle": cle(), "sens": "ENCAISSEMENT"}, **H).status_code == 200
+    o = compta.post(f"{OC}/diverse", {**d, "cle": cle(), "lignes": [{"compte": "64000000", "libelle": "Fournitures", "montant": 50000}]}, **H).json()
+    assert chef.post(f"{OC}/{o['id']}/visa", **H).json()["statut"] == "visee"
+    # le paiement en caisse revérifie : une opération dont la ligne porte sur 421 (rémunérations dues) ne sort pas en espèces
+    from noyau.bd import executer
+    executer("""update operation_comptable set lignes = jsonb_set(lignes::jsonb, '{0,compte}', '"42100000"') where id = %s""", (o["id"],))
+    stock = caisse.get(f"/api/caisses/{journee[1]['id']}/theorique?devise=CDF").json()
+    cp, _ = billets(stock, 50000)
+    assert "art. 24" in refus(caisse, f"/api/caisse/operations-compta/{o['id']}/validation", {"cle": cle(), "coupures": cp})
+    executer("""update operation_comptable set lignes = jsonb_set(lignes::jsonb, '{0,compte}', '"64000000"') where id = %s""", (o["id"],))
+    assert caisse.post(f"/api/caisse/operations-compta/{o['id']}/validation", {"cle": cle(), "coupures": cp}, **H).json()["statut"] == "payee"
+    # Règlement de facture : honoraires (642) refusés en espèces, acceptés par virement ; fournitures (640) acceptées en espèces
+    ctx, four, tc, tx = socle_factures(clients)
+    def facture(compte, ref_f):
+        f = compta.post(f"{FF}/enregistrement", {"cle": cle(), "fournisseurId": four, "directe": True, "compte": compte, "montantHt": 300000, "reference": ref_f,
+                                                 "libelle": ref_f}, **H).json()
+        chef.post(f"{FF}/facture/{f['id']}/visa", **H); agent.post(f"{FF}/facture/{f['id']}/validation", {}, **H)
+        return f
+    fh, ff = facture("64250000", "HON-11"), facture("64000000", "FOU-11")
+    rg = lambda f, mode: compta.post(f"{FF}/reglements", {"cle": cle(), "factureId": f["id"], "montant": 100000, "mode": mode}, **H)
+    r = rg(fh, "ESPECE")
+    assert r.status_code == 422 and "art. 24" in r.json()["message"], r.content
+    assert rg(fh, "VIREMENT").json()["statut"] == "saisie"
+    assert rg(ff, "ESPECE").json()["statut"] == "saisie"

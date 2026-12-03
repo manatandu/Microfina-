@@ -3948,6 +3948,56 @@ describe("journée de guichet", () => {
     expect(await soldeCdfGrandLivre()).toBe(0);
   });
 
+  it("espèces refusées quel qu'en soit le montant (loi 22/068, art. 24 ; registre T305) : personnel, prestataires, impôts et taxes, comme le serveur", async () => {
+    sansDonneesDemo();
+    const { s } = await journeeOuverte();
+    await connecter("jpmukendi");
+    const ref = async (compte: string, libelle: string) =>
+      (await api.edDivers.enregistrer({ sens: "CHARGE", compte, statut: "ACTIF", libelle })).operations.find((x) => x.libelle === libelle)!;
+    const prime = await ref("65000000", "Prime de fin d'année"), fourn = await ref("64000000", "Fournitures de bureau");
+    const agent = (await adm.droits.lire()).profils.find((p) => p.nom === "AGENT DE CRÉDIT")!.id;
+    await adm.droits.enregistrer(agent, { droits: [...new Set([...(await adm.droits.lire(agent)).octroyes, "S114"])] });
+    await api.facture.enregistrerType({ code: "ACHA_M", libelle: "Achat de matériel" });
+    // ED divers au guichet : une prime au personnel (65) est refusée en espèces, même pour 1 000 CDF ; des fournitures (640) passent
+    await connecter("engalula");
+    const ed = (operationId: number) => api.guichet.edDivers({ cle: cle(), typeOperation: "DECAISSEMENT", operationId, montants: { CDF: 100000 }, coupures: { CDF: { 1000: 1 } }, libelle: "" });
+    await expect(ed(prime.id)).rejects.toThrow("art. 24");
+    expect((await ed(fourn.id)).type).toBe("ed_decaissement");
+    // Opération diverse payée en caisse : impôt retenu (433) et impôt foncier (66) refusés ; un encaissement au 433 et un décaissement au 640 passent
+    await connecter("plumbala");
+    const d = { cle: cle(), sens: "DECAISSEMENT", date: "2026-11-05", lignes: [{ compte: "43300000", libelle: "IPR de novembre", montant: 50000 }] };
+    await expect(api.operationsCompta.enregistrerDiverse(d)).rejects.toThrow("art. 24");
+    await expect(api.operationsCompta.enregistrerDiverse({ ...d, lignes: [{ compte: "66000000", libelle: "Impôt foncier", montant: 50000 }] })).rejects.toThrow("art. 24");
+    expect((await api.operationsCompta.enregistrerDiverse({ ...d, cle: cle(), sens: "ENCAISSEMENT" })).statut).toBe("saisie");
+    const o = await api.operationsCompta.enregistrerDiverse({ ...d, cle: cle(), lignes: [{ compte: "64000000", libelle: "Fournitures", montant: 50000 }] });
+    await connecter("jpmukendi"); expect((await api.operationsCompta.viser(o.id)).statut).toBe("visee");
+    // le paiement en caisse revérifie : une opération dont la ligne porte sur 421 (rémunérations dues) ne sort pas en espèces
+    const oc = _etat().operationsCompta.find((x) => x.id === o.id)!;
+    oc.lignes[0]!.compte = "42100000";
+    await connecter("engalula");
+    const cp = billets(await api.caisses.theorique(s.id, "CDF"), 50000);
+    await expect(api.operationsCompta.payer(o.id, { cle: cle(), coupures: cp })).rejects.toThrow("art. 24");
+    oc.lignes[0]!.compte = "64000000";
+    expect((await api.operationsCompta.payer(o.id, { cle: cle(), coupures: cp })).statut).toBe("payee");
+    // Règlement de facture : honoraires (642) refusés en espèces, acceptés par virement ; fournitures (640) acceptées en espèces
+    await connecter("plumbala");
+    await api.refTiers.enregistrer("tiers", { typeTiers: "FOURNISSEUR", intitule: "Papeterie du Fleuve", compte: "40000000" });
+    const four = (await api.facturesFournisseurs.contexte()).fournisseurs[0]!.id;
+    const facture = async (compte: string, reference: string) => {
+      await connecter("plumbala");
+      const f = await api.facturesFournisseurs.enregistrerFacture({ cle: cle(), fournisseurId: four, directe: true, compte, montantHt: 300000, reference, libelle: reference });
+      await connecter("jpmukendi"); await api.facturesFournisseurs.viser("facture", f.id);
+      await connecter("bkasongo"); await api.facturesFournisseurs.valider("facture", f.id);
+      return f;
+    };
+    const fh = await facture("64250000", "HON-11"), ff = await facture("64000000", "FOU-11");
+    await connecter("plumbala");
+    const rg = (factureId: number, mode: string) => api.facturesFournisseurs.enregistrerReglement({ cle: cle(), factureId, montant: 100000, mode });
+    await expect(rg(fh.id, "ESPECE")).rejects.toThrow("art. 24");
+    expect((await rg(fh.id, "VIREMENT")).statut).toBe("saisie");
+    expect((await rg(ff.id, "ESPECE")).statut).toBe("saisie");
+  });
+
   it("virements mensuels (S117, p. 135 et 136) : domiciliation de salaire et prélèvement automatique, sans commission (Instr. BCC 37)", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("plumbala");

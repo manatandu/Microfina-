@@ -49,7 +49,9 @@ def enregistrer(u: dict, p: dict) -> dict:
         saisis.append((d, m, nettoyer(coupures.get(d) or {})))
     if not saisis:
         raise ErreurMetier("À remplir : Montant.")
-    from .services import controler_especes_hors_clientele
+    from .services import controler_especes_art24, controler_especes_hors_clientele
+    if type_op == "DECAISSEMENT":
+        controler_especes_art24([od["compte"]])                                 # loi 22/068, art. 24 : quel qu'en soit le montant
     controler_especes_hors_clientele([(m, d) for d, m, _ in saisis])          # loi 22/068, art. 23 (confrontation du 21/11/2026, E4)
     s = session_ouverte(u, saisis[0][0])
     encaissement = type_op == "ENCAISSEMENT"

@@ -240,6 +240,14 @@ function controlerEspecesHorsClientele(montants: [number, Devise][]) {
   if (montants.reduce((t, [m, d]) => t + enUsd(m, d), 0) >= SEUIL_ESPECES_USD)
     throw new ErreurMetier("Espèces refusées : une opération de 10 000 USD ou plus ne se règle pas en espèces (loi 22/068, art. 23). La dérogation de l'Instr. BCC 15 bis ne vaut que pour les dépôts, les crédits et les moyens de paiement de la clientèle (art. 4 et 5). Régler par la banque.");
 }
+/** Loi 22/068, art. 24 : rémunérations et indemnités dues au personnel et aux prestataires, impôts et taxes dus à l'État, quel qu'en soit le montant, par
+ *  virement, par la banque ou par chèque. Comptes du PCCI : personnel (420, 421, 65), prestataires (641 à 643), État (433, 434, 435, 66, 670). Registre T305.
+ *  Comme le serveur (controler_especes_art24). */
+const COMPTES_ART24 = ["420", "421", "65", "641", "642", "643", "433", "434", "435", "66", "670"];
+function controlerEspecesArt24(comptes: (string | null | undefined)[]) {
+  if (comptes.some((c) => COMPTES_ART24.some((p) => (c ?? "").trim().startsWith(p))))
+    throw new ErreurMetier("Espèces refusées : les rémunérations et indemnités dues au personnel ou aux prestataires, les impôts et taxes dus à l'État se paient par virement, par la banque ou par chèque, quel qu'en soit le montant (loi 22/068, art. 24).");
+}
 
 /** Solde d'un contrat (compte de dépôt, parts, guichet) lu dans le grand livre : la vue auxiliaire n'a pas de solde à elle */
 function soldeContrat(contrat: string, devise: Devise, sensNormal: "D" | "C"): number {
@@ -3430,6 +3438,7 @@ const guichet = {
       saisis.push([d, m, nettoyer(p.coupures?.[d] ?? {})]);
     }
     if (saisis.length === 0) throw new ErreurMetier("À remplir : Montant.");
+    if (p.typeOperation === "DECAISSEMENT") controlerEspecesArt24([od.compte]);   // loi 22/068, art. 24 : quel qu'en soit le montant
     controlerEspecesHorsClientele(saisis.map(([d, m]) => [m, d]));   // loi 22/068, art. 23 (E4)
     const { u, s } = sessionOuverte(saisis[0]![0]);
     const enc = p.typeOperation === "ENCAISSEMENT";
@@ -7929,7 +7938,9 @@ const operationsCompta = {
   enregistrerDiverse(d: { cle: string; sens: string; date?: string; multiligne?: boolean; devise?: string; lignes: { compte: string; libelle: string; montant: number }[]; typeBudgetId?: number | null; ligneBudgetId?: number | null }) {
     const u = exiger(), cle = cleOc(d.cle), prec = dejaOc(cle); if (prec) return prec;
     if (d.sens !== "ENCAISSEMENT" && d.sens !== "DECAISSEMENT") throw new ErreurMetier("À remplir : Type opération.");
-    const date = dateOperationOc(d.date), l = lignesComptaOc(d), { tb, lb } = budgetOc(d), devise = (texteOc(d.devise) || "CDF") as Devise;
+    const date = dateOperationOc(d.date), l = lignesComptaOc(d);
+    if (d.sens === "DECAISSEMENT") controlerEspecesArt24(l.map((x) => x.compte));   // payée en caisse : loi 22/068, art. 24
+    const { tb, lb } = budgetOc(d), devise = (texteOc(d.devise) || "CDF") as Devise;
     if (!devisesTenues().includes(devise)) throw new ErreurMetier(`Devise ${devise} : le guichet ne la tient pas.`);
     return nouvelleOc(u, cle, "diverse", date, l[0]!.libelle!, l.reduce((t, x) => t + x.montant, 0), devise, { sens: d.sens, lignes: l, typeBudgetId: tb, ligneBudgetId: lb });
   },
@@ -8051,6 +8062,7 @@ const operationsCompta = {
     const caisse = L("570", entree ? "D" : "C", m, guichetDe(s));
     let autres: Ligne[], tiersId: number | null = null, examen: ReturnType<typeof autorisationExamen> = null;
     if (o.type === "diverse") {
+      if (!entree) controlerEspecesArt24(o.lignes.map((x) => x.compte));   // loi 22/068, art. 24 : quel qu'en soit le montant
       controlerEspecesHorsClientele([[m, dv]]);   // hors clientèle : loi 22/068, art. 23 (E4)
       autres = o.lignes.map((x) => ({ ...L(x.compte!, entree ? "C" : "D", x.montant), ...(o.ligneBudgetId ? { budget: o.ligneBudgetId } : {}) }));
     } else {
@@ -8351,7 +8363,10 @@ const facturesFournisseurs = {
     if (date > jour) throw new ErreurMetier("Date Règlement : pas après la journée ouverte.");
     if (date < f.date) throw new ErreurMetier("Date Règlement : pas avant la date de la facture.");
     const ch = retenuesReglement(f, m);
-    if (d.mode === "ESPECE") controlerEspecesHorsClientele([[m - ch.reduce((t, x) => t + x.montant, 0), "CDF"]]);   // loi 22/068, art. 23 (E4)
+    if (d.mode === "ESPECE") {
+      controlerEspecesArt24(f.imputation.filter((x) => x.montant).map((x) => x.compte));   // loi 22/068, art. 24 : prestataire, impôt
+      controlerEspecesHorsClientele([[m - ch.reduce((t, x) => t + x.montant, 0), "CDF"]]);   // loi 22/068, art. 23 (E4)
+    }
     const r: ReglementFournisseur = { id: prochain(E.reglementsFournisseurs), cle, factureId: f.id, montant: m, date, mode: d.mode as ReglementFournisseur["mode"], charges: ch,
       aPayer: m - ch.reduce((t, x) => t + x.montant, 0), observations: texteOc(d.observations), statut: "saisie", saisiPar: u.id, piece: "" };
     E.reglementsFournisseurs.push(r); enregistrer(); return vueReglementF(r);
@@ -8379,6 +8394,7 @@ const facturesFournisseurs = {
     if (!r || r.mode !== "ESPECE" || r.statut !== "validee") throw new ErreurMetier("Rien à régler.");
     const moi = exiger();
     if ([r.saisiPar, r.visePar, r.validePar].includes(moi.id)) throw new ErreurMetier("Quatre yeux : le paiement en caisse vient d'une autre personne que celles qui ont saisi, visé et validé.");
+    controlerEspecesArt24((E.facturesFournisseurs.find((x) => x.id === r.factureId)?.imputation ?? []).filter((x) => x.montant).map((x) => x.compte));   // loi 22/068, art. 24
     controlerEspecesHorsClientele([[r.aPayer, "CDF"]]);   // le cours a pu changer depuis la saisie du règlement
     const { u, s } = sessionOuverte("CDF"), cp = nettoyer(p.coupures ?? {});
     controlerCoupures(cp, r.aPayer, "CDF");

@@ -394,6 +394,9 @@ def enregistrer_diverse(u, d) -> dict:
         raise ErreurMetier("À remplir : Type opération.")
     date_op = date_operation(u, d)
     l = lignes_compta(u, d, bool(d.get("multiligne")))
+    if sens == "DECAISSEMENT":                                              # payée en caisse : loi 22/068, art. 24
+        from .services import controler_especes_art24
+        controler_especes_art24([x["compte"] for x in l])
     tb, lb = budget(u, d)
     devise = texte(d, "devise") or "CDF"
     if not une("select 1 from coupure where devise = %s limit 1", (devise,)):
@@ -695,7 +698,9 @@ def payer(u, oid: int, d) -> dict:
     caisse = L("570", "D" if entree else "C", dv, m, f"guichet:{s['guichetId']}")
     examen = None
     if o["type"] == "diverse":
-        from .services import controler_especes_hors_clientele
+        from .services import controler_especes_art24, controler_especes_hors_clientele
+        if not entree:
+            controler_especes_art24([x["compte"] for x in lg(o)])           # loi 22/068, art. 24 : quel qu'en soit le montant
         controler_especes_hors_clientele([(m, dv)])                         # hors clientèle : loi 22/068, art. 23 (confrontation du 21/11/2026, E4)
         autres = [L(x["compte"], "C" if entree else "D", dv, x["montant"], None, o["budget_ligne_id"]) for x in lg(o)]
         tiers_id, contrat = None, None
