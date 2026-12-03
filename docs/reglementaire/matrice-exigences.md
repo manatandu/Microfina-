@@ -72,9 +72,9 @@ Les normes se calculent sur la balance dans l'écran Normes prudentielles (SN01,
 | Art. 7 à 11 | Fonds propres de base et complémentaires, avec leurs comptes | Prudentiel | lu |
 | Art. 10 | Emprunt subordonné : durée initiale d'au moins cinq ans, autorisation préalable de la BCC ; remboursement anticipé sur accord préalable de la BCC | Emprunts bancaires (S61) : T98, T317 | en place |
 | Art. 12 à 15 | Solvabilité ≥ 10 % (hors entreprises de micro-crédit), pondérations 0, 20, 25, 100 % ; banques et institutions financières congolaises à 25 % ; crédits après déduction des dépôts de garantie sous convention de fusion de compte en cas d'impayés | Prudentiel (SN01) ; Banque Client (case « congolaise ») ; Ajout de dépôt de garantie (case « Convention de fusion de compte ») : T318 | en place |
-| Art. 16 à 18 | Liquidité immédiate ≥ 20 % : (56 + 57) / (330 + 331 + 332) | Prudentiel | lu |
+| Art. 16 à 18 | Liquidité immédiate ≥ 20 % : (56 + 57) / (330 + 331 + 332) ; disponibilités en soldes débiteurs, compte par compte | Prudentiel (SN01, T319) | en place |
 | Art. 19 | Réserve générale ≥ 15 % des excédents nets | Grand livre (affectation) | lu |
-| Art. 22 à 24 | COOPEC : risques ≤ 2 × dépôts | Prudentiel | lu |
+| Art. 22 à 24 | COOPEC : risques ≤ 2 × dépôts ; avoirs auprès des correspondants (53, 56) en soldes débiteurs | Prudentiel (SN01, T319) | en place |
 | Art. 25 à 27 | Apparentés ≤ 20 % des FPP (et ≤ 20 % des dépôts pour une COOPEC) | Tiers, Crédit | Contrôle **avant** déblocage | lu |
 | Art. 28 | IMF : un client ≤ 5 % des FPP, au-delà accord préalable BCC ; al. 4 : de même pour les avoirs chez un correspondant | Crédit ; Prudentiel (avoirs additionnés par correspondant, T97, T318) | Contrôle avant déblocage | lu |
 | Art. 29 | COOPEC : un membre ≤ 10 % des FPP ; al. 2 : de même pour les avoirs chez un correspondant | Crédit ; Prudentiel (avoirs additionnés par correspondant, T97, T318) | Contrôle avant déblocage | lu |

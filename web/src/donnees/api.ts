@@ -10170,6 +10170,8 @@ type LigneNorme = { code: string; libelle: string; reference: string; numerateur
   sens: "min" | "max" | "bande"; applicable: boolean; respect: boolean | null };
 const debitNormes = (s: Map<string, number>, pref: string[], sauf: string[] = []) => [...s].reduce((t, [k, v]) => t + (pref.some((p) => k.startsWith(p)) && !sauf.some((p) => k.startsWith(p)) ? v : 0), 0);
 const creditNormes = (s: Map<string, number>, pref: string[]) => -debitNormes(s, pref);
+/** Soldes débiteurs seuls, compte par compte : un solde créditeur est une dette (PCCI § 4.3.8 ; Instr. BCC 002, art. 17 et 23 ; T319), comme normes.debiteurs */
+const debiteursNormes = (s: Map<string, number>, pref: string[]) => [...s].reduce((t, [k, v]) => t + (v > 0 && pref.some((p) => k.startsWith(p)) ? v : 0), 0);
 function ligneNorme(code: string, libelle: string, reference: string, num: number, den: number, norme: number, sens: LigneNorme["sens"], applicable = true): LigneNorme {
   const ratio = den ? Math.round(num / den * 10000) / 100 : null;
   const respect = !applicable || ratio === null ? null : sens === "min" ? ratio >= norme : sens === "bande" ? Math.abs(ratio) <= norme : ratio <= norme;
@@ -10200,9 +10202,9 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
   pondere = Math.round(pondere) + debitNormes(s, ["00"]) - (tresorerieAssuree ? 0 : Math.floor(caisseCouverte * 20 / 100))   // base consolidée : encaisse des institutions assurées
     - fusion + Math.floor((etrangers * 75 + 50) / 100);   // art. 15 : dépôts de garantie sous convention de fusion déduits des crédits ; banques non congolaises à 100 % (T318)
   out.push(ligneNorme("solvabilite", "Solvabilité : fonds propres prudentiels / actifs pondérés", "Instr. BCC 002, art. 12 à 15", fpp, pondere, 10, "min", !emc));
-  out.push(ligneNorme("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", debitNormes(s, ["56", "57"]), creditNormes(s, ["330", "331", "332"]), 20, "min", !emc));
+  out.push(ligneNorme("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", debiteursNormes(s, ["56", "57"]), creditNormes(s, ["330", "331", "332"]), 20, "min", !emc));
   if (coopec) out.push(ligneNorme("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°",
-    debitNormes(s, ["30", "31", "32", "39"]) + debitNormes(s, ["25"]) + debitNormes(s, ["53", "56"]) + debitNormes(s, ["00"]), depots, 200, "max"));
+    debitNormes(s, ["30", "31", "32", "39"]) + debitNormes(s, ["25"]) + debiteursNormes(s, ["53", "56"]) + debitNormes(s, ["00"]), depots, 200, "max"));
   out.push(ligneNorme("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", "Instr. BCC 002, art. 25 et 27", apparentes, fpp, 20, "max"));
   if (coopec) out.push(ligneNorme("apparentes_depots", "Crédits et engagements aux apparentés / dépôts des membres", "Instr. BCC 002, art. 26 ; loi 002/2002, art. 59, 4°", apparentes, depots, 20, "max"));
   const plusGros = Math.max(0, ...encours.values());

@@ -4722,6 +4722,20 @@ describe("journée de guichet", () => {
     E.liberationsGarantie.push({ id: 9001, garantieId: g.id, montant: g.montant, date: "2026-11-05", ecritureId: null, par: 1 });
     expect(await den()).toBe(d0);                                                   // libéré : plus rien à déduire
   });
+  it("liquidité immédiate et risques d'une COOPEC : disponibilités et avoirs en soldes débiteurs ; un compte LORI ou un emprunt à terme créditeur ne vient pas en moins (Conformité C1, V031-6, V031-8 ; Instr. BCC 002, art. 17 et 23 ; PCCI § 4.3.8 ; T319), comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    await connecter("plumbala");
+    const etat = async () => Object.fromEntries((await api.normes.etat({ date: "2026-11-05" })).normes.map((z) => [z.code, z]));
+    expect(_etat().institution.profil).toBe("coopec");
+    const avant = await etat();
+    const ligne = (compte: string, sens: "D" | "C", m: number) => ({ compte, sens, devise: "CDF" as const, montant: m, montantCdf: m });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Emprunt à terme et compte LORI", piece: "ESSAI-319", saisiPar: 1, validePar: 2,
+      lignes: [ligne("5601", "D", 10_000_000), ligne("570", "D", 8_000_000), ligne("533", "C", 10_000_000), ligne("5620", "C", 8_000_000)] });
+    await comptabiliserJournee(j.id, s.id);
+    await connecter("plumbala");
+    const apres = await etat();
+    expect([apres.liquidite!.numerateur - avant.liquidite!.numerateur, apres.risques!.numerateur - avant.risques!.numerateur]).toEqual([18_000_000, 10_000_000]);
+  });
   it("avoirs chez un même correspondant additionnés ; banque non congolaise à 100 % (Conformité C1, V031-5, V031-11, V031-12 ; Instr. BCC 002, art. 15, 28 et 29 ; T318), comme le serveur", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("plumbala");
@@ -4848,8 +4862,9 @@ describe("journée de guichet", () => {
     const seules = await api.normes.etat({ date: "2026-11-05" });
     const nc = Object.fromEntries(r.normes!.normes.map((z) => [z.code, z])), ns = Object.fromEntries(seules.normes.map((z) => [z.code, z]));
     expect(["capital" in nc, r.normes!.depots]).toEqual([false, seules.depots + 30_000_000]);
-    // liquidité : la caisse de l'affiliée s'ajoute ; les comptes que les deux institutions tiennent l'une chez l'autre sont retirés
-    expect([nc.liquidite!.numerateur, nc.liquidite!.denominateur]).toEqual([ns.liquidite!.numerateur + 10_000_000 + 25_000_000, ns.liquidite!.denominateur + 30_000_000]);
+    // liquidité : la caisse de l'affiliée s'ajoute ; les comptes que les deux institutions tiennent l'une chez l'autre sont retirés ; le compte LORI créditeur
+    // de la faîtière (5622) ne vient pas en moins de ses disponibilités (Instr. BCC 002, art. 17 ; T319)
+    expect([nc.liquidite!.numerateur, nc.liquidite!.denominateur]).toEqual([ns.liquidite!.numerateur + 25_000_000, ns.liquidite!.denominateur + 30_000_000]);
     // ce que la balance ne dit pas vient des fichiers : les apparentés s'additionnent, le plus gros risque est le plus gros de ceux déclarés, les positions de change s'additionnent
     expect([nc.apparentes!.numerateur, nc.division!.numerateur]).toEqual([ns.apparentes!.numerateur + 400_000, 900_000_000]);
     expect([nc.change_USD!.numerateur, nc.change_EUR!.numerateur]).toEqual([ns.change_USD!.numerateur - 150_000, 25_000]);

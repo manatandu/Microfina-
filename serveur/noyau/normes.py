@@ -33,6 +33,11 @@ def c(s: dict, *pref, sauf=()) -> int:
     return -d(s, *pref, sauf=sauf)
 
 
+def debiteurs(s: dict, *pref) -> int:
+    """Soldes débiteurs seuls, compte par compte : un solde créditeur est une dette (PCCI § 4.3.8 ; Instr. BCC 002, art. 17 et 23 ; registre T319)"""
+    return sum(v for k, v in s.items() if k.startswith(pref) and v > 0)
+
+
 def fonds_propres(s: dict, resultat: int, decote: int = 0) -> dict:
     """Art. 8 : base ; art. 9 : complémentaires ; art. 11 : complémentaires dans la limite de la base, dettes subordonnées dans la limite de 50 % de la base.
     Le résultat de l'exercice pas encore affecté se lit comme les excédents non affectés ou la perte (sous-comptes 130 et 131)."""
@@ -74,9 +79,9 @@ def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: 
     pondere = round(sum(v * (0 if k.startswith("57") and tresorerie_assuree else 20 if k.startswith("57") else 25 if k.startswith(("53", "56", "581", "582")) else 100) / 100
                         for k, v in actif.items())) + d(s, "00") - (0 if tresorerie_assuree else caisse_couverte * 20 // 100) - fusion + (etrangers * 75 + 50) // 100
     out.append(ligne("solvabilite", "Solvabilité : fonds propres prudentiels / actifs pondérés", "Instr. BCC 002, art. 12 à 15", fpp, pondere, 10, "min", not emc))
-    out.append(ligne("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", d(s, "56", "57"), c(s, "330", "331", "332"), 20, "min", not emc))
+    out.append(ligne("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", debiteurs(s, "56", "57"), c(s, "330", "331", "332"), 20, "min", not emc))
     if coopec:
-        risques = d(s, *CREDITS) + d(s, "25") + d(s, "53", "56") + d(s, "00")
+        risques = d(s, *CREDITS) + d(s, "25") + debiteurs(s, "53", "56") + d(s, "00")
         out.append(ligne("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°", risques, depots, 200, "max"))
     out.append(ligne("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", "Instr. BCC 002, art. 25 et 27", apparentes, fpp, 20, "max"))
     if coopec:

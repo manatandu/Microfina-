@@ -6640,6 +6640,11 @@ def test_normes_prudentielles_calcul():
     assert sol(s, etrangers=8_000_000) == pondere + 6_000_000
     assert sol({**s, "5810": -4_000_000}) == pondere - 1_000_000 and sol({**s, "5820": -4_000_000}) == pondere - 1_000_000
     assert sol({**s, "5800": -4_000_000}) == pondere - 4_000_000                                  # titres à court terme : 100 %
+    # Conformité C1 (V031-6, V031-8) : art. 17 et 23, les disponibilités et les avoirs se prennent en soldes débiteurs ; un compte LORI (562) ou un emprunt
+    # à terme (533) créditeur est une dette, il ne vient pas en moins (PCCI § 4.3.8 ; registre T319)
+    y = {n["code"]: n for n in calculer("coopec", {**s, "5620": -8_000_000, "5330": -12_000_000}, -1_000_000, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}
+    assert (y["liquidite"]["numerateur"], y["risques"]["numerateur"]) == (40_000_000, 89_000_000)
+    assert {n["code"]: n for n in calculer("coopec", {**s, "5300": 2_000_000}, -1_000_000, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}["risques"]["numerateur"] == 91_000_000
 
 
 def test_normes_correspondants_par_banque(clients):
@@ -7621,8 +7626,9 @@ def test_consolidation_du_reseau(clients, journee):
     seules = compta.get("/api/comptabilite/normes-prudentielles", {"date": "2026-11-05"}, **H).json()
     nc, ns = {z["code"]: z for z in r["normes"]["normes"]}, {z["code"]: z for z in seules["normes"]}
     assert "capital" not in nc and r["normes"]["depots"] == seules["depots"] + 30_000_000
-    # liquidité : la caisse de l'affiliée s'ajoute ; les comptes que les deux institutions tiennent l'une chez l'autre sont retirés
-    assert (nc["liquidite"]["numerateur"], nc["liquidite"]["denominateur"]) == (ns["liquidite"]["numerateur"] + 10_000_000 + 25_000_000, ns["liquidite"]["denominateur"] + 30_000_000)
+    # liquidité : la caisse de l'affiliée s'ajoute ; les comptes que les deux institutions tiennent l'une chez l'autre sont retirés ; le compte LORI créditeur
+    # de la faîtière (5622) ne vient pas en moins de ses disponibilités (Instr. BCC 002, art. 17 ; registre T319)
+    assert (nc["liquidite"]["numerateur"], nc["liquidite"]["denominateur"]) == (ns["liquidite"]["numerateur"] + 25_000_000, ns["liquidite"]["denominateur"] + 30_000_000)
     # ce que la balance ne dit pas vient des fichiers : les apparentés s'additionnent, le plus gros risque est le plus gros de ceux déclarés, les positions de change s'additionnent
     assert nc["apparentes"]["numerateur"] == ns["apparentes"]["numerateur"] + 400_000 and nc["division"]["numerateur"] == 900_000_000
     assert nc["change_USD"]["numerateur"] == ns["change_USD"]["numerateur"] - 150_000 and nc["change_EUR"]["numerateur"] == 25_000
