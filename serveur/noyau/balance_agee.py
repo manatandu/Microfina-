@@ -3,7 +3,8 @@ web/src/donnees/api.ts (balanceAgee). Registre S98-1 à S98-4, CR-16.
 
 « Sélectionner la date lancement puis cliquer [Lancer la balance âgée] » ; confirmation « Opération effectuée avec succès en … seconde ! ».
 Ce que la balance retient (manque de la capture, complété par l'Instr. BCC 003, art. 2 à 9) : pour chaque crédit en cours à la date, le capital restant,
-l'échu impayé, les jours de retard, le degré de S21 et la classe. Un crédit sain d'un client qui a un crédit litigieux est classé impayé (art. 6, al. 2).
+l'échu impayé, les jours de retard, le degré de S21 et la classe. Un crédit sain d'un client qui a un crédit litigieux, ou un compte courant douteux
+(art. 7, al. 2), est classé impayé (art. 6, al. 2).
 Une nouvelle génération à la même date remplace la précédente. Elle sert au déclassement (S99) et à la synthèse de la balance âgée (S101)."""
 import time
 from datetime import date
@@ -76,7 +77,8 @@ def classer(u, d: date) -> list[dict]:
         x = ligne_de(c, d)
         if x:
             out.append(x)
-    litigieux = {x["tiers_id"] for x in out if x["classe"] != "sain"}
+    from .decouverts import tiers_douteux                             # compte courant douteux : crédit litigieux (art. 4 et 7, al. 2)
+    litigieux = {x["tiers_id"] for x in out if x["classe"] != "sain"} | set(tiers_douteux(u, d))
     for x in out:
         if x["classe"] == "sain" and x["tiers_id"] in litigieux:
             x["classe"], x["assimile"] = "impaye", True

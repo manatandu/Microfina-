@@ -3501,6 +3501,27 @@ describe("journée de guichet", () => {
     expect(b()[0]!.lignes.find((x) => x.creditId === c1)!.classe).toBe("douteux");
   });
 
+  it("crédit sain d'un client dont le compte courant est douteux : assimilé impayé, sain une fois la créance recouvrée (V033-2 ; Instr. BCC 003, art. 6, al. 2, et art. 7, al. 2)", async () => {
+    const c1 = await creditDebloque();
+    const j = (await api.journees.courante())!.date;
+    const E = _etat(), modele = E.comptes.find((k) => k.numero === "0412-000318-02")!;
+    E.produits.find((x) => x.libelle === modele.intitule && x.devise === modele.devise)!.categorie = "Courant";
+    const k = { ...modele, id: 9001, numero: "0412-000318-09" };   // un compte courant de Kalala, débiteur sans versement depuis plus de 30 jours
+    E.comptes.push(k); E.journees.unshift({ id: 9001, date: "2026-09-01", statut: "fermee" });
+    const ligne = (compte: string, contrat: string | undefined, sens: "D" | "C", montant: number) => ({ compte, contrat, sens, devise: "CDF" as const, montant, montantCdf: montant });
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9001, numero: "ESSAI-1", journeeId: 9001, libelle: "Découvert d'essai", piece: "ESSAI-1",
+      lignes: [ligne(k.pcci, `depot:${k.id}`, "D", 3000000), ligne("570", undefined, "C", 3000000)] });
+    await connecter("bkasongo");
+    const classe = async () => { await api.balanceAgee.lancer({ date: j }); const x = E.balancesAgees.find((b) => b.date === j)!.lignes.find((y) => y.creditId === c1)!; return [x.classe, x.assimile]; };
+    expect(await classe()).toEqual(["impaye", true]);   // comme le serveur
+    const x = (await api.decouverts.classer()).creances[0]!;   // viré au 39 : la créance reste due
+    expect(await classe()).toEqual(["impaye", true]);
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9002, numero: "ESSAI-2", journeeId: 9001, libelle: "Versement d'essai", piece: "ESSAI-2",
+      lignes: [ligne("570", undefined, "D", 3000000), ligne(k.pcci, `depot:${k.id}`, "C", 3000000)] });
+    expect((await api.decouverts.recouvrer(x.id, { montant: 3000000 })).creances).toEqual([]);
+    expect(await classe()).toEqual(["sain", false]);
+  });
+
   it("irrécupérable au-delà de 12 mois de retard, comptés de date à date (Conformité C2, V033-3 ; Instr. BCC 003, art. 9), comme le serveur", async () => {
     const cid = await creditDebloque();
     const c = _etat().credits.find((x) => x.id === cid)!, j = (await api.journees.courante())!;

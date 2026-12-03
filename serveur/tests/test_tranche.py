@@ -4864,6 +4864,40 @@ def test_balance_agee(clients, journee):
     assert caisse.post("/api/credit/balance-agee", {"date": "2026-11-05"}, **H).status_code == 403
 
 
+def test_assimile_compte_courant_douteux(clients, journee, monkeypatch):
+    """V033-2 : le crédit sain d'un client dont le compte courant est douteux (débiteur sans versement depuis plus de 30 jours) est assimilé impayé,
+    avant comme après Classer et provisionner ; sain de nouveau une fois la créance recouvrée (Instr. BCC 003, art. 4, art. 6, al. 2, et art. 7, al. 2)"""
+    from datetime import date as D
+    from noyau import balance_agee as ba, decouverts as dc
+    from noyau.bd import executer, une
+    from noyau.services import compte_du_produit, solde_contrat
+    agent = clients["agent"]
+    c1 = credit_debloque(clients, journee)
+    kid = C("0412-000318-02")
+    k = une("select c.*, p.famille, p.compte_lie from compte_depot c join produit_epargne p on p.id = c.produit_id where c.id = %s", (kid,))
+    executer("update produit_epargne set categorie_compte = 'Courant', solde_negatif = true where id = %s", (k["produit_id"],))
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'")
+    util["roles"] = ["comptable"]
+    solde = solde_contrat(f"depot:{kid}", "CDF", "C")
+    dc.ecrire(util, D(2026, 11, 5), "Découvert d'essai", "provision_credit",        # le compte passe débiteur de 3 000 000
+              [{"compte": compte_du_produit(k), "contrat": f"depot:{kid}", "sens": "D", "devise": "CDF", "montant": solde + 3_000_000},
+               {"compte": "57000000", "contrat": "", "sens": "C", "devise": "CDF", "montant": solde + 3_000_000}])
+    executer("update echeance set date_due = (date_due + interval '60 days')::date where credit_id = %s", (c1,))     # le crédit reste sain au 20/12
+    for m in (ba, dc):
+        monkeypatch.setattr(m, "jour", lambda u: D(2026, 12, 20))                   # 45 jours sans versement : compte courant douteux (art. 7, al. 2)
+    def classe():
+        assert agent.post("/api/credit/balance-agee", {"date": "2026-12-20"}, **H).status_code == 200
+        return lignes_bd("select classe, assimile from balance_agee_ligne where credit_id = %s", (c1,))
+    assert classe() == [("impaye", True)]
+    x = agent.post("/api/credit/provisions/decouverts/classement", **H).json()["creances"][0]    # viré au 39 : la créance reste due
+    assert classe() == [("impaye", True)]
+    dc.ecrire(util, D(2026, 11, 5), "Versement d'essai", "provision_credit",
+              [{"compte": "57000000", "contrat": "", "sens": "D", "devise": "CDF", "montant": 3_000_000},
+               {"compte": compte_du_produit(k), "contrat": f"depot:{kid}", "sens": "C", "devise": "CDF", "montant": 3_000_000}])
+    assert agent.post(f"/api/credit/provisions/decouverts/{x['id']}/recouvrement", {"montant": 3_000_000}, **H).json()["creances"] == []
+    assert classe() == [("sain", False)]
+
+
 def test_irrecuperable_date_a_date():
     """Conformité C2 (V033-3) : irrécupérable au-delà de 12 mois de retard, comptés de date à date (Instr. BCC 003, art. 9)"""
     from datetime import date as D

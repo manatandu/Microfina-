@@ -4654,7 +4654,8 @@ const CLES_REMB = ["capital", "interet", "tva", "epargne", "solidarite", "penali
 const ELEMENTS_REMB: Record<string, string> = { C: "capital", I: "interet", P: "penalite", E: "epargne", S: "solidarite" };
 type EcheanceCredit = CreditPret["echeancier"][number] & { epargne?: number; solidarite?: number; tva?: number };
 // ---------- S98 : Crédit > Génération de balance âgée (manuel p. 120). Mêmes règles que serveur/noyau/balance_agee.py.
-// Crédits en cours à la date, classés selon l'Instr. BCC 003 (art. 2 à 9) ; sain d'un client qui a un crédit litigieux : impayé (art. 6, al. 2). Registre S98, CR-16. ----------
+// Crédits en cours à la date, classés selon l'Instr. BCC 003 (art. 2 à 9) ; sain d'un client qui a un crédit litigieux ou un compte courant douteux (art. 7, al. 2) :
+// impayé (art. 6, al. 2). Registre S98, CR-16. ----------
 /** La ligne de balance d'un crédit au jour d, ou null (plus de capital, ou passé en perte). Prorogé : retard compté sur l'échéancier initial ; contentieux :
  * dossier ouvert (Instr. BCC 003, art. 3 à 9 et 12 ; registre CR-16, CR-16b). Mêmes règles que serveur/noyau/balance_agee.py (ligne_de) */
 function ligneBalance(c: CreditPret, d: string): BalanceAgee["lignes"][number] | null {
@@ -4683,7 +4684,7 @@ const balanceAgee = {
     const d = p.date;
     const lignes = E.credits.filter((c) => ["debloque", "solde", "passe_en_perte"].includes(c.statut) && c.debloqueLe && c.debloqueLe <= d).sort((a, b) => a.id - b.id)
       .map((c) => ligneBalance(c, d)).filter((x): x is LigneBalanceAgee => x !== null);
-    const litigieux = new Set(lignes.filter((x) => x.classe !== "sain").map((x) => x.tiersId));
+    const litigieux = new Set([...lignes.filter((x) => x.classe !== "sain").map((x) => x.tiersId), ...tiersDouteux(d).keys()]);   // compte courant douteux (art. 7, al. 2)
     for (const x of lignes) if (x.classe === "sain" && litigieux.has(x.tiersId)) { x.classe = "impaye"; x.assimile = true; }
     E.balancesAgees = E.balancesAgees.filter((b) => b.date !== d);
     const id = prochain(E.balancesAgees);
