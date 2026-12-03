@@ -140,7 +140,9 @@ def mandataire_du_retrait(u, tiers_id: int, p: dict) -> tuple[str | None, int | 
     if pid is None or pid == "":
         if str(p.get("mandataire") or "").strip():
             raise ErreurMetier("Retrait par un mandataire : choisir sa procuration en cours (Client > Gestion des procurations ; loi 22/068, art. 31, al. 3).")
-        return None, None
+        from .services import journee_courante, representant_du_mineur
+        j = journee_courante(u)                           # titulaire mineur : payé à son représentant légal (Code civil, livre III, art. 139 ; T382)
+        return (representant_du_mineur(tiers_id, j["date"]) if j else None), None
     x = next((x for x in en_cours(u, tiers_id) if x["id"] == pid), None)
     if not x:
         raise ErreurMetier("Procuration inconnue, terminée ou pas encore en vigueur pour ce titulaire.")

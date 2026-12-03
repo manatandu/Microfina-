@@ -4879,6 +4879,26 @@ def test_client_mineur(clients, journee):
                  (k["id"],)) == 1
 
 
+def test_retrait_mineur_representant(clients, journee):
+    """V054-8 : le retrait d'un titulaire mineur non émancipé se paie à son représentant légal, enregistré au visa ; le paiement fait à un créancier
+    incapable n'est point valable (Code civil, livre III, art. 139 ; Code de la famille, art. 219 et 221, al. 2 ; registre T382)"""
+    from noyau.bd import executer
+    caisse = clients["caisse"]
+    k = T("0412-000318")
+    retrait = lambda: caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": C("0412-000318-01"), "montant": 100000, "coupures": {"100": 10}}, **H)
+    titulaire = retrait().json()["remisPar"]                               # majeur : le titulaire, comme avant
+    assert titulaire and "représentant" not in titulaire
+    executer("update tiers_personne set date_naissance = '2012-06-01' where tiers_id = %s", (k,))
+    r = retrait()                                                         # mineur sans représentant enregistré : refusé
+    assert r.status_code == 422 and "représentant légal" in r.json()["message"], r.content
+    executer("update tiers set representant_legal = 'Mbuyi Jean, Père' where id = %s", (k,))
+    assert retrait().json()["remisPar"] == "Mbuyi Jean, Père (représentant légal)"
+    p = caisse.post("/api/guichet/parts", {"cle": cle(), "tiersId": k, "sens": "retrait", "nombre": 1, "coupures": {"1000": 4}}, **H)   # COOPEC : parts
+    assert p.status_code == 200 and p.json()["remisPar"] == "Mbuyi Jean, Père (représentant légal)", p.content
+    executer("update tiers set emancipation_reference = 'TPE Matete RC 112/2026' where id = %s", (k,))
+    assert retrait().json()["remisPar"] == titulaire                     # émancipé : le titulaire
+
+
 def test_parts_a_rembourser_et_auxiliaires(clients, journee):
     """Écarts E19 (loi 002/2002, art. 27) et E20 (loi 002/2002, art. 23)"""
     from noyau.bd import executer

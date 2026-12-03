@@ -189,6 +189,7 @@ Note : l'art. 14 associe les pondérations à des niveaux de risque dans l'ordre
 | Code civil, livre III, art. 151 à 154 | Imputation des paiements : intérêts d'abord, sauf accord du créancier | Remboursement | registre CR-20 | lu |
 | Code civil, livre III, art. 33 et 50 | La convention tient lieu de loi ; la peine stipulée, ni plus forte ni moindre | Mise en place, remboursement, contrat de prêt | Conditions de pénalité figées sur le crédit (T380) | lu le 03/12/2026 |
 | Code civil, livre III, art. 38, 44, 124, 127 et 128 | Pas de dommages et intérêts ni de peine sans mise en demeure ; demeure par la seule échéance si la convention le porte | Contrat de prêt | Clause de demeure à l'article 4 (T381) | lu le 03/12/2026 |
+| Code civil, livre III, art. 137 et 139 ; Code de la famille, art. 219, 221 et 292 | Paiement au créancier incapable non valable ; le mineur est protégé pour ses intérêts pécuniaires par son représentant légal | Retrait au guichet, retrait de parts | Retrait d'un titulaire mineur payé à son représentant légal (T382) | lu le 03/12/2026 |
 | PCCI, hors bilan (00, 01, 09) | Engagements donnés et reçus, sans compensation | Engagement par signature, cautions | Engagement par signature (S100) : 0001 ou 0012 contre 090 ; cautions reçues (S94) ; fin de l'engagement à poser (S100-7) | en place |
 
 ## Exigences issues du terrain

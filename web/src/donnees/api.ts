@@ -1680,6 +1680,14 @@ function vueProcuration(p: NonNullable<Etat["procurations"]>[number]): Procurati
   const jour = aujourdhui();
   return { ...v, enCours: !p.finLe && p.dateDebut <= jour && (!p.dateFin || p.dateFin >= jour) };
 }
+/** V054-8 : le retrait d'un titulaire mineur non émancipé se paie à son représentant légal, enregistré au visa (Code civil, livre III, art. 139 ; Code de la famille,
+ *  art. 219 et 221, al. 2 ; registre T382). Comme services.representant_du_mineur */
+function representantDuMineur(tiersId: number, jour: string): string | null {
+  const t = E.tiers.find((x) => x.id === tiersId);
+  if (!t || t.type !== "physique" || !t.naissance || t.emancipationReference || ageAu(t.naissance, jour) >= MAJORITE) return null;
+  if (!t.representantLegal) throw new ErreurMetier("Titulaire mineur : le retrait se paie à son représentant légal, enregistré au visa (Code de la famille, art. 221 ; Code civil, livre III, art. 139).");
+  return `${t.representantLegal} (représentant légal)`;
+}
 /** Retrait (S74) : le titulaire, ou un mandataire choisi parmi ses procurations en cours (loi 22/068, art. 31, al. 3). Comme le serveur (mandataire_du_retrait). */
 function mandataireDuRetrait(tiersId: number, p: { mandataire?: string; procurationId?: number | null }) {
   const deces = E.tiers.find((t) => t.id === tiersId)?.decesLe;
@@ -1687,7 +1695,8 @@ function mandataireDuRetrait(tiersId: number, p: { mandataire?: string; procurat
     throw new ErreurMetier(`Titulaire décédé le ${fr(deces)} : retrait seulement par un ayant droit enregistré sur la pièce de succession (Client > Gestion des procurations).`);
   if (p.procurationId == null) {
     if (p.mandataire?.trim()) throw new ErreurMetier("Retrait par un mandataire : choisir sa procuration en cours (Client > Gestion des procurations ; loi 22/068, art. 31, al. 3).");
-    return null;
+    const j = journees.courante(), rep = j ? representantDuMineur(tiersId, j.date) : null;   // titulaire mineur : son représentant légal (T382)
+    return rep ? { nom: rep, id: undefined } : null;
   }
   const x = procurations.enCours(tiersId).find((y) => y.id === p.procurationId);
   if (!x) throw new ErreurMetier("Procuration inconnue, terminée ou pas encore en vigueur pour ce titulaire.");
@@ -3455,6 +3464,8 @@ const guichet = {
     }
     const montant = p.nombre * valeurPart();
     controlerCoupures(p.coupures, montant, "CDF");
+    // un membre mineur reçoit le remboursement de ses parts par son représentant légal (Code civil, livre III, art. 139 ; registre T382)
+    const remis = (p.sens === "retrait" ? representantDuMineur(t.id, E.journees.find((x) => x.id === s.journeeId)!.date) : null) ?? titulaire(t);
     if (p.sens === "retrait") {
       const th = caisses.theorique(s.id, "CDF");
       if (Object.entries(nettoyer(p.coupures)).some(([v, n]) => (n ?? 0) > (th[Number(v)] ?? 0))) throw new ErreurMetier("Pas assez de coupures en caisse.");
@@ -3467,7 +3478,7 @@ const guichet = {
     ];
     const e = poster({ evenement: achat ? "achat_parts" : "retrait_parts", journal: "CA", journeeId: s.journeeId, libelle: `${achat ? "Achat" : "Retrait"} de parts sociales ${t.numero}`, piece: piece(), saisiPar: u.id, validePar: u.id, lignes });
     const o: Operation = { id: prochain(E.operations), cle: p.cle, type: achat ? "achat_parts" : "retrait_parts", statut: "validee", sessionId: s.id, tiersId: t.id, montant, devise: "CDF",
-      parts: p.nombre, coupures: nettoyer(p.coupures), remisPar: titulaire(t), saisiPar: u.id, ecritureId: e.id, heure: heure() };
+      parts: p.nombre, coupures: nettoyer(p.coupures), remisPar: remis, saisiPar: u.id, ecritureId: e.id, heure: heure() };
     E.operations.push(o); lierExamen(examen, o.id); enregistrer(); return avecAvertissement(o, s, "CDF");   // registre S08-4
   },
 

@@ -1076,6 +1076,22 @@ describe("journée de guichet", () => {
     expect([r.statut, r.motif]).toEqual(["validee", "Loyer"]);
   });
 
+  it("V054-8 : le retrait d'un titulaire mineur non émancipé se paie à son représentant légal (Code civil, livre III, art. 139 ; Code de la famille, art. 221 ; registre T382), comme le serveur", async () => {
+    await journeeOuverte();
+    const retrait = () => api.guichet.retrait({ cle: cle(), compteId: 1, montant: 100000, coupures: { 100: 10 } });
+    const titulaire = (await retrait()).remisPar;                       // majeur : le titulaire, comme avant
+    expect(titulaire).not.toContain("représentant");
+    const k = _etat().tiers.find((t) => t.id === 1)!;
+    k.naissance = "2012-06-01";
+    await expect(retrait()).rejects.toThrow("représentant légal");     // mineur sans représentant enregistré : refusé
+    k.representantLegal = "Mbuyi Jean, Père";
+    expect((await retrait()).remisPar).toBe("Mbuyi Jean, Père (représentant légal)");
+    const p = await api.guichet.parts({ cle: cle(), tiersId: 1, sens: "retrait", nombre: 1, coupures: { 1000: 4 } });   // COOPEC : retrait de parts
+    expect(p.remisPar).toBe("Mbuyi Jean, Père (représentant légal)");
+    k.emancipationReference = "TPE Matete RC 112/2026";
+    expect((await retrait()).remisPar).toBe(titulaire);                 // émancipé : le titulaire
+  });
+
   it("enrôlement (S37) : champs obligatoires de la p. 49, personnes liées, photo et specimen", async () => {
     await connecter("bkasongo");
     const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, nom: "Tshala", pieceType: "Passeport", pieceNumero: "OP1" };

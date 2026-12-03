@@ -1360,6 +1360,21 @@ def age_au(naissance: date, jour: date) -> int:
     return jour.year - naissance.year - ((jour.month, jour.day) < (naissance.month, naissance.day))
 
 
+def representant_du_mineur(tid: int, jour) -> str | None:
+    """V054-8 : le paiement fait à un créancier incapable de le recevoir n'est point valable (Code civil, livre III, art. 139) ; le mineur non émancipé
+    est protégé, pour ses intérêts pécuniaires, par son représentant légal (Code de la famille, art. 219 et 221, al. 2). Le retrait d'un titulaire
+    mineur se paie à son représentant légal, enregistré au visa (registres E18-3, E20-1, T382). Rend « <représentant> (représentant légal) », ou None."""
+    t = une("""select t.type, t.representant_legal, t.emancipation_reference, p.date_naissance from tiers t
+               left join tiers_personne p on p.tiers_id = t.id where t.id = %s""", (tid,))
+    if not t or t["type"] != "physique" or not t["date_naissance"] or t["emancipation_reference"]:
+        return None
+    if age_au(t["date_naissance"], jour if isinstance(jour, date) else date.fromisoformat(str(jour))) >= MAJORITE:
+        return None
+    if not t["representant_legal"]:
+        raise ErreurMetier("Titulaire mineur : le retrait se paie à son représentant légal, enregistré au visa (Code de la famille, art. 221 ; Code civil, livre III, art. 139).")
+    return f"{t['representant_legal']} (représentant légal)"
+
+
 def refuser_tiers(u: dict, tid: int, d: dict | None = None) -> dict:
     """A5 : refus de la demande d'ouverture, motivé et gardé (loi 22/069, titre III, chap. Ier). Quatre yeux, comme le visa."""
     exiger(u, "chef_agence")
@@ -2509,13 +2524,15 @@ def operation_parts(u: dict, p: dict) -> dict:
     montant = nb * valeur_part(u["institution_id"])
     coupures = nettoyer(p.get("coupures") or {})
     controler_montant_coupures(coupures, montant, "CDF")
+    j = une("select date_comptable from journee_comptable where id = %s", (s["journeeId"],))
+    # un membre mineur reçoit le remboursement de ses parts par son représentant légal (Code civil, livre III, art. 139 ; registre T382)
+    remis = (representant_du_mineur(tid, j["date_comptable"]) if sens == "retrait" else None) or titulaire(tid)
     if sens == "retrait":
         th = theorique(s["id"], "CDF")
         if any(n > th.get(v_, 0) for v_, n in coupures.items()):
             raise ErreurMetier("Pas assez de coupures en caisse.")
     from . import conformite
     examen = conformite.autorisation(u, tid, s["journeeId"], "retrait_parts" if sens == "retrait" else "achat_parts", montant, "CDF")   # écart E01
-    j = une("select date_comptable from journee_comptable where id = %s", (s["journeeId"],))
     caisse = {"compte": "570", "contrat": f"guichet:{s['guichetId']}", "sens": "D" if sens == "achat" else "C", "devise": "CDF", "montant": montant}
     parts = {"compte": compte_parts(t), "contrat": f"parts:{tid}", "sens": "C" if sens == "achat" else "D", "devise": "CDF", "montant": montant}
     type_ = "achat_parts" if sens == "achat" else "retrait_parts"
@@ -2524,7 +2541,7 @@ def operation_parts(u: dict, p: dict) -> dict:
     executer("insert into mouvement_parts (tiers_id, sens, nombre, valeur_unitaire, devise, ecriture_id) values (%s, %s, %s, %s, 'CDF', %s)",
              (tid, sens, nb, valeur_part(u["institution_id"]), eid))
     oid = creer_operation(u, s, cle=p["cle"], type_=type_, statut="validee", tiers_id=tid, contrat=f"parts:{tid}", montant=montant, devise="CDF",
-                          coupures=coupures, remis_par=titulaire(tid), parts=nb, ecriture_id=eid)
+                          coupures=coupures, remis_par=remis, parts=nb, ecriture_id=eid)
     conformite.lier(examen, oid)
     return avec_avertissement(vue_operation(une("select * from operation where id = %s", (oid,))), s, "CDF")   # registre S08-4
 
