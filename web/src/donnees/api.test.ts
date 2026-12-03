@@ -927,6 +927,11 @@ describe("journée de guichet", () => {
     await expect(api.tiers.creerEntreprise({ ...base, email: "contact" }, null, [])).rejects.toThrow("Email invalide");
     await expect(api.tiers.creerEntreprise({ ...base, beneficiairesEffectifs: [morale] }, null, [])).rejects.toThrow("Bénéficiaire effectif");
     await expect(api.tiers.creerEntreprise({ ...base, liees: [1], beneficiairesEffectifs: [1] }, null, [])).rejects.toThrow("Bénéficiaire effectif");
+    // un prospect n'a pas de pièce relevée : il ne peut être bénéficiaire effectif (Instr. BCC 15, art. 18, al. 2). Comme le serveur.
+    const prospect = (await api.tiers.creerProspect({ nom: "Tshibangu", prenom: "Anne", naissance: "1995-03-01", lieuNaissance: "Kinshasa", sexe: "F", profession: "Commerçant",
+      pays: "République démocratique du Congo", ville: "Kinshasa", quartier: "Kinsaku", rue: "", email: "", bp: "", telephoneFixe: "", telephone: "+243 810 000 111" })).id;
+    await expect(api.tiers.creerEntreprise({ ...base, beneficiairesEffectifs: [prospect], controleEffectifs: [{ nature: "Dirigeant principal", part: "" }] }, dir, []))
+      .rejects.toThrow("sans pièce relevée (prospect)");
     // nature du contrôle (loi 22/068, art. 34 bis) ; participation de contrôle au-delà de 25 % (art. 39, al. 2)
     await expect(api.tiers.creerEntreprise({ ...base, beneficiairesEffectifs: [1] }, dir, [])).rejects.toThrow("nature du contrôle");
     await expect(api.tiers.creerEntreprise({ ...base, beneficiairesEffectifs: [1], controleEffectifs: [{ nature: "Participation de contrôle", part: "20" }] }, dir, [])).rejects.toThrow("25 %");

@@ -280,6 +280,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 | Personne qui verse pour un client au seuil de l'examen renforcé : identité, pièce, adresse et copie de la pièce | S74 Dépôt ; S76 Remboursement de crédit | Cadre Remettant, table remettant, services.remettant_de (registre T294) | en place |
 | Instr. BCC 15, art. 12, al. 2, 16 et 29 ; loi 22/068, art. 33, al. 2 | Copie de la pièce de chaque représentant et, le cas échéant, de son pouvoir ; représentant légal d'un mineur identifié avec ces copies | S38, S39, S46, S40 | services.controler_representant (copies), representant.copie_piece et copie_pouvoir, rôle representant_legal (registre T295) | en place |
 | Instr. BCC 15, art. 11, 16, 17 a, b et dernier alinéa, 21, 29 ; loi 22/068, art. 34, al. 1, 3 et 4, art. 34 bis, 3° | Groupe doté de la personnalité juridique identifié comme une personne morale (acte, activité, origine des fonds, dirigeant, pouvoir des membres, statuts) ; activité d'une personne morale exigée | S37 Nouveau membre ; S46 ; S40 ; S49 | services.personnalite_juridique, controler_groupe, controler_activite, controler_dirigeant (registre T296) | en place |
+| Instr. BCC 15, art. 18, al. 2 | Identité du bénéficiaire effectif vérifiée sur document écrit probant : un prospect sans pièce relevée n'est pas admis | S37 ; S46 | services.controler_base, ctxControle (registre T297) | en place |
 
 ## Sources retenues (21/11/2026)
 

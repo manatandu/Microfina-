@@ -570,7 +570,7 @@ function controlerBase(d: NouveauTiers, obligatoires: [string, string | undefine
   if (new Set(d.liees).size !== d.liees.length || d.liees.some((id) => !ctx.existe(id))) throw new ErreurMetier("Personne liée inconnue ou en double.");
   const effectifs = d.beneficiairesEffectifs ?? [];
   if (new Set(effectifs).size !== effectifs.length || effectifs.some((id) => !ctx.physique(id) || d.liees.includes(id)))
-    throw new ErreurMetier("Bénéficiaire effectif : personne physique inconnue ou en double (Instr. BCC 15, art. 18).");
+    throw new ErreurMetier("Bénéficiaire effectif : personne physique inconnue, en double ou sans pièce relevée (prospect) (Instr. BCC 15, art. 18).");
   controlerEffectifs(d);
 }
 /** Nature du contrôle exercé par le bénéficiaire effectif (loi 22/068, art. 34 bis, 1° à 3°) */
@@ -879,7 +879,7 @@ function controlerProspect(d: Prospect): Prospect {
 }
 function ctxControle() {
   return { produits: produitsProposes(), zones: zonesActives(), jour: journees.courante()?.date ?? "", existe: (id: number) => E.tiers.some((t) => t.id === id),
-    physique: (id: number) => E.tiers.some((t) => t.id === id && t.type === "physique") };
+    physique: (id: number) => E.tiers.some((t) => t.id === id && t.type === "physique" && t.statut !== "prospect") };   // Instr. BCC 15, art. 18, al. 2 : pièce relevée
 }
 function nouveauTiers(d: NouveauTiers, creePar: number, reste: Pick<Tiers, "type" | "dirigeant" | "signataires" | "membres" | "photo" | "specimen">): Tiers {
   const t: Tiers = { ...d, ...reste, intitule: "", dateVisa: "", motifDepart: "", resilieLe: "", creeLe: aujourdhui(), id: prochain(E.tiers), numero: reste.type === "groupe" ? numeroClient(categorieGroupe(d.nbHommes, d.nbFemmes), "categorie_groupe") : numeroClient(d.categorie ?? ""), statut: "a_viser", creePar };

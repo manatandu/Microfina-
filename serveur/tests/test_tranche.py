@@ -449,6 +449,11 @@ def test_fiche_entreprise(clients, journee):
     assert "Email invalide" in refus({**base, "email": "contact"})
     assert "Bénéficiaire effectif" in refus({**base, "beneficiairesEffectifs": [morale]})
     assert "Bénéficiaire effectif" in refus({**base, "liees": [physique], "beneficiairesEffectifs": [physique]})
+    # un prospect n'a pas de pièce relevée : il ne peut être bénéficiaire effectif (Instr. BCC 15, art. 18, al. 2)
+    prospect = agent.post("/api/prospects", {"nom": "Tshibangu", "prenom": "Anne", "naissance": "1995-03-01", "lieuNaissance": "Kinshasa", "sexe": "F",
+                                             "profession": "Commerçant", "pays": "République démocratique du Congo", "ville": "Kinshasa", "quartier": "Kinsaku",
+                                             "telephone": "+243 810 000 111"}, **H).json()["id"]
+    assert "sans pièce relevée (prospect)" in refus({**base, "beneficiairesEffectifs": [prospect], "controleEffectifs": [{"nature": "Dirigeant principal", "part": ""}]})
     # nature du contrôle (loi 22/068, art. 34 bis) ; participation de contrôle au-delà de 25 % (art. 39, al. 2)
     assert "nature du contrôle" in refus({**base, "beneficiairesEffectifs": [physique]})
     assert "25 %" in refus({**base, "beneficiairesEffectifs": [physique], "controleEffectifs": [{"nature": "Participation de contrôle", "part": "20"}]})

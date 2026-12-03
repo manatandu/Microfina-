@@ -781,8 +781,10 @@ def controler_base(u: dict, d: dict, obligatoires: list[tuple[str, str]], types:
     effectifs = d.get("beneficiairesEffectifs") or []
     if (not isinstance(effectifs, list) or any(not isinstance(x, int) or isinstance(x, bool) for x in effectifs) or len(set(effectifs)) != len(effectifs)
             or set(effectifs) & set(liees)
-            or valeur("select count(*) from tiers where institution_id = %s and type = 'physique' and id = any(%s)", (u["institution_id"], effectifs)) != len(effectifs)):
-        raise ErreurMetier("Bénéficiaire effectif : personne physique inconnue ou en double (Instr. BCC 15, art. 18).")
+            or valeur("select count(*) from tiers where institution_id = %s and type = 'physique' and statut <> 'prospect' and id = any(%s)",
+                      (u["institution_id"], effectifs)) != len(effectifs)):
+        # identité vérifiée sur document écrit probant (Instr. BCC 15, art. 18, al. 2) : un prospect n'a pas de pièce relevée
+        raise ErreurMetier("Bénéficiaire effectif : personne physique inconnue, en double ou sans pièce relevée (prospect) (Instr. BCC 15, art. 18).")
     controles = controler_effectifs(d, effectifs)
     return {"produit": produit, "zone": zone, "depot": depot, "liees": liees, "effectifs": effectifs, "controles": controles, "texte": texte}
 
