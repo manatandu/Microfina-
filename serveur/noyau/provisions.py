@@ -180,6 +180,44 @@ def compenser(u, c: dict, d: date) -> int:
     return total
 
 
+def compenser_echus(u, journee: dict) -> int:
+    """V054-10 : la compensation s'opère de plein droit, à l'instant où les deux dettes existent à la fois (Code civil, livre III, art. 182) ; pour le
+    dépôt nanti, les règles de la compensation s'appliquent de plein droit (loi 11/020, art. 48 ; art. 3, al. 3 pour les COOPEC). À l'ouverture de la
+    journée, comme les DAT et les plans (S65, S69) : chaque crédit débloqué de l'agence qui a un dépôt nanti encore bloqué et un échu impayé la veille
+    se compense à la date de chaque échéance impayée, de la plus ancienne à la plus récente ; au plus tôt le dernier remboursement et le dernier
+    provisionnement (S99-5). Une compensation qui ne peut s'écrire (journal de l'exercice de l'échéance fermé) se fera au provisionnement (registre T383).
+    Rend le nombre de compensations."""
+    from datetime import timedelta
+    from django.db import transaction
+    jour = date.fromisoformat(str(journee["date"]))
+    veille = jour - timedelta(days=1)
+    n = 0
+    for x in lignes("""select c.id from credit c join tiers t on t.id = c.tiers_id
+                       where c.institution_id = %s and t.agence_id = %s and c.statut = 'debloque'
+                         and exists (select 1 from blocage b join compte_depot cd on cd.id = b.compte_id
+                                     where b.garantie_de = c.id and b.fin is null and cd.tiers_id = c.tiers_id)
+                         and exists (select 1 from echeance e where e.credit_id = c.id and e.date_due < %s)
+                       order by c.id""", (u["institution_id"], u["agence_id"], jour)):
+        c = une("select * from credit where id = %s", (x["id"],))
+        if not any(etat(c, veille)["du"][k] for k in ("penalite", "capital", "interet", "tva")):
+            continue
+        for d in [r["date_due"] for r in lignes("select distinct date_due from echeance where credit_id = %s and date_due < %s order by date_due", (c["id"], jour))]:
+            c = une("select * from credit where id = %s", (c["id"],))
+            if c["statut"] != "debloque":
+                break
+            dernier = valeur("select max(date_reglement) from remboursement where credit_id = %s", (c["id"],))
+            dd = max(v for v in (d, dernier, c["provisionne_le"]) if v)
+            if dd >= jour or not any(etat(c, dd)["du"][k] for k in ("penalite", "capital", "interet", "tva")):
+                continue
+            try:
+                with transaction.atomic():
+                    if compenser(u, c, dd):
+                        n += 1
+            except ErreurMetier:
+                break
+    return n
+
+
 def provisionner(u, p, tout: bool = False) -> dict:
     exiger(u)
     p = p if isinstance(p, dict) else {}

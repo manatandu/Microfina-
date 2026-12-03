@@ -6268,6 +6268,43 @@ def test_recouvrement(clients, journee):
     assert "Appel téléphonique" in [n["libelle"] for n in agent.get(f"/api/credit/litigieux/{cid}", **H).json()["natures"]]
 
 
+def test_compensation_a_l_echeance(clients, journee):
+    """V054-10 : à l'ouverture de la journée, le dépôt nanti se compense avec l'échu impayé, à la date de chaque échéance impayée ; aucune pénalité ne
+    court sur la part éteinte (Code civil, livre III, art. 182 ; loi 11/020, art. 48 ; registre T383)"""
+    from django.db import connection
+    from noyau.bd import executer, une
+    from noyau.provisions import compenser_echus
+    j, _ = journee
+    caisse = clients["caisse"]
+    u = une("select * from utilisateur where login = 'jpmukendi'")
+    cid = credit_debloque(clients, journee, {**PRODUIT, "penaliteRetard": 3})
+    oblig = ident("select epargne_obligatoire from credit where id = %s", (cid,))
+    sans = credit_debloque(clients, journee, {**PRODUIT, "numero": "L002", "nom": "Crédit 2"})   # son dépôt nanti déjà levé : rien à compenser
+    with connection.cursor() as cur:                                     # deux échéances impayées avant la journée : 05/09 et 05/10
+        cur.execute("update blocage set fin = now() where garantie_de = %s", (sans,))
+        cur.execute("update echeance set date_due = (date_due - interval '3 months')::date where credit_id = any(%s)", ([cid, sans],))
+    d = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()
+    e1, e2 = d["echeancier"][0], d["echeancier"][1]
+    assert (e1["date"], e2["date"]) == ("2026-09-05", "2026-10-05") and e1["capital"] + e1["interet"] < oblig < e1["capital"] + e1["interet"] + e2["capital"] + e2["interet"]
+    sans_avant = caisse.get(f"/api/credit/remboursement/{sans}", **H).json()["du"]["penalite"]
+    # avoirs gelés : pas de compensation (loi 11/020, art. 46, 1°)
+    g = clients["conf"].post("/api/conformite/gels", {"membre": "0412-000318", "source": "conasafic", "decisionReference": "CONASAFIC/2026/014",
+                                                      "decisionLe": "2026-11-05", "motif": "Inscription sur la liste nationale"}, **H)
+    assert g.status_code == 200, g.content
+    assert compenser_echus(u, {"id": j["id"], "date": j["date"]}) == 0
+    executer("update gel_avoirs set leve_le = '2026-11-05' where tiers_id = %s", (T("0412-000318"),))
+    assert compenser_echus(u, {"id": j["id"], "date": j["date"]}) == 2   # une compensation à la date de chaque échéance impayée
+    rb = lignes_bd("select mode, date_reglement::text, montant, (repartition->>'penalite')::bigint from remboursement where credit_id = %s order by id", (cid,))
+    assert rb == [("compensation", "2026-09-05", e1["capital"] + e1["interet"], 0), ("compensation", "2026-10-05", oblig - e1["capital"] - e1["interet"], 0)]
+    assert ident("select coalesce(sum(montant), 0) from blocage where garantie_de = %s and fin is null", (cid,)) == 0
+    d = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()
+    assert 0 < d["du"]["penalite"] <= round(e2["capital"] * 0.03 * 31 / 30)          # pas de pénalité sur la première échéance, éteinte le 05/09
+    assert caisse.get(f"/api/credit/remboursement/{sans}", **H).json()["du"]["penalite"] == sans_avant
+    assert ident("select count(*) from remboursement where credit_id = %s", (sans,)) == 0
+    assert compenser_echus(u, {"id": j["id"], "date": j["date"]}) == 0   # rien deux fois
+    assert balance_equilibree(caisse)
+
+
 def test_credits_litigieux(clients, journee):
     """Fin des partiels du Crédit : compensation du dépôt nanti (CR-21b ; loi 11/020, art. 48), intérêts en hors bilan (CR-19 ; Instr. BCC 003, art. 11),
     prorogation une seule fois et contentieux (CR-16b ; art. 5, 8 et 12), dirigeants et associés d'une société indexée (S97-4 ; Instr. BCC 13, art. 7 b)"""

@@ -310,6 +310,7 @@ const journees = {
     E.journees.push(j);
     traiterEcheancesDat(j);   // S65
     traiterFinsPlans(j);      // S69 : plans d'épargne arrivés à leur fin (registre S69-7) : les DAT échus à cette date sont reconduits ou versés au compte émetteur (manuel p. 75 ; décision du porteur, 19/11/2026)
+    compenserEchus(j, E.session ?? 0);   // V054-10 : dépôt nanti compensé à la date de l'échéance impayée (Code civil, livre III, art. 182 ; loi 11/020, art. 48 ; T383)
     enregistrer(); return j;
   },
   controles(id: number) { return controlesJournee(id); },
@@ -4937,6 +4938,26 @@ function compenserCredit(c: CreditPret, d: string, u: number) {
     total += a;
   }
   return total;
+}
+/** V054-10 : à l'ouverture de la journée, le dépôt nanti se compense avec l'échu impayé, à la date de chaque échéance impayée, de la plus ancienne à la plus
+ *  récente ; au plus tôt le dernier remboursement et le dernier provisionnement (Code civil, livre III, art. 182 ; loi 11/020, art. 48 ; registre T383).
+ *  Comme provisions.compenser_echus */
+function compenserEchus(j: Journee, u: number) {
+  const veille = new Date(Date.UTC(Number(j.date.slice(0, 4)), Number(j.date.slice(5, 7)) - 1, Number(j.date.slice(8, 10)) - 1)).toISOString().slice(0, 10);
+  const du = (c: CreditPret, d: string) => { const x = etatCredit(c, d).du; return (x.penalite ?? 0) + (x.capital ?? 0) + (x.interet ?? 0) + (x.tva ?? 0); };
+  let n = 0;
+  for (const c of E.credits.filter((x) => x.statut === "debloque" && x.echeancier.some((e) => e.date < j.date)
+    && E.blocages.some((b) => b.garantieDe === x.id && !b.fin && E.comptes.find((k) => k.id === b.compteId)?.tiersId === x.tiersId))) {
+    if (!du(c, veille)) continue;
+    for (const d of [...new Set(c.echeancier.filter((e) => e.date < j.date).map((e) => e.date))].sort()) {
+      if ((c.statut as string) !== "debloque") break;
+      const dernier = E.remboursementsCredit.filter((r) => r.creditId === c.id).reduce((m, r) => (r.date > m ? r.date : m), "");
+      const dd = [d, dernier, c.provisionneLe ?? ""].reduce((m, x) => (x > m ? x : m), "");
+      if (dd >= j.date || !du(c, dd)) continue;
+      try { if (compenserCredit(c, dd, u)) n++; } catch (e) { if (e instanceof ErreurMetier) break; throw e; }
+    }
+  }
+  return n;
 }
 function idsCoches(p: { credits?: unknown[] }) {
   const ids = (p.credits ?? []).filter((x): x is number => Number.isInteger(x));

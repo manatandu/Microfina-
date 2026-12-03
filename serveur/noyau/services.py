@@ -402,6 +402,9 @@ def ouvrir_journee(u: dict, jour: str) -> dict:
     # S69 : les plans d'épargne arrivés à leur fin sont clos, le versé et l'intérêt acquis vont au compte épargne (registre S69-7)
     from .plans_epargne import traiter_fins
     traiter_fins(u, {"id": jid, "date": str(jour)})
+    # V054-10 : le dépôt nanti se compense avec l'échu impayé, à la date de l'échéance (Code civil, livre III, art. 182 ; loi 11/020, art. 48 ; T383)
+    from .provisions import compenser_echus
+    compenser_echus(u, {"id": jid, "date": str(jour)})
     return vue_journee(une("select * from journee_comptable where id = %s", (jid,)))
 
 

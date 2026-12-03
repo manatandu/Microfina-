@@ -4413,6 +4413,35 @@ describe("journée de guichet", () => {
     expect([l.joursRetard, l.derniereDemarche, l.derniereLe, l.joursDepuis]).toEqual([10, "Lettre de rappel", j, 0]);
   });
 
+  it("V054-10 : à l'ouverture de la journée, le dépôt nanti se compense à la date de chaque échéance impayée ; pas de pénalité sur la part éteinte (Code civil, livre III, art. 182 ; loi 11/020, art. 48 ; registre T383), comme le serveur", async () => {
+    const cid = await creditDebloque({ ...PRODUIT_CREDIT, penaliteRetard: 3 });
+    const c = _etat().credits.find((x) => x.id === cid)!, oblig = c.epargneObligatoire;
+    for (const e of c.echeancier) { const [a, m, j] = e.date.split("-").map(Number) as [number, number, number]; e.date = new Date(Date.UTC(a, m - 4, j)).toISOString().slice(0, 10); }
+    const [e1, e2] = [c.echeancier[0]!, c.echeancier[1]!];
+    expect([e1.date, e2.date]).toEqual(["2026-09-05", "2026-10-05"]);   // échéances impayées avant la journée
+    expect(e1.capital + e1.interet < oblig && oblig < e1.capital + e1.interet + e2.capital + e2.interet).toBe(true);
+    await connecter("rngoy");                                             // avoirs gelés : pas de compensation (loi 11/020, art. 46, 1°)
+    const g = await api.conformite.geler({ membre: "0412-000318", source: "conasafic", decisionReference: "CONASAFIC/2026/014", decisionLe: "2026-11-05", motif: "Inscription sur la liste nationale" });
+    await connecter("jpmukendi");
+    _etat().institution.journeeMax = 3;
+    for (const x of _etat().sessions) x.statut = "arretee";
+    await api.journees.ouvrir("2026-11-06");
+    expect(_etat().remboursementsCredit.filter((r) => r.creditId === cid)).toHaveLength(0);
+    await connecter("rngoy");
+    await api.conformite.informerGel(g.id, { date: "2026-11-06", reference: "CENAREF-GEL-02" });
+    await api.conformite.leverGel(g.id, { date: "2026-11-06", reference: "CONASAFIC/2026/020" });
+    await connecter("jpmukendi");
+    await api.journees.ouvrir("2026-11-09");
+    const rb = _etat().remboursementsCredit.filter((r) => r.creditId === cid);
+    expect(rb.map((r) => [r.mode, r.date, r.montant, r.repartition.penalite])).toEqual([
+      ["compensation", "2026-09-05", e1.capital + e1.interet, 0], ["compensation", "2026-10-05", oblig - e1.capital - e1.interet, 0]]);
+    expect(_etat().blocages.filter((b) => b.garantieDe === cid && !b.fin).reduce((t, b) => t + (b.montant ?? 0), 0)).toBe(0);
+    await connecter("engalula");
+    const d = await api.remboursementsCredit.detail(cid, "2026-11-05");
+    expect(d.du.penalite! > 0 && d.du.penalite! <= Math.round(e2.capital * 0.03 * 31 / 30)).toBe(true);   // pas de pénalité sur la première échéance
+    expect(await soldeCdfGrandLivre()).toBe(0);
+  });
+
   it("crédits litigieux : prorogation une seule fois, compensation du dépôt nanti (loi 11/020, art. 48), contentieux, intérêts en hors bilan (Instr. BCC 003, art. 5, 8, 11, 12)", async () => {
     const cid = await creditDebloque();
     const j = (await api.journees.courante())!.date;
