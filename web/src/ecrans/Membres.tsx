@@ -412,6 +412,9 @@ function AutresRenseignements({ f, maj, ctx, physique, activiteRequise }: { f: N
         {physique ? <Champ libelle="Adresse électronique :">{(p) => <input {...p} className="saisie" type="email" autoComplete="off" value={f.email ?? ""} onChange={(e) => maj({ email: e.target.value })} />}</Champ>
           : texte("email", "Email :")}
         {texte("bp", "BP :", "saisie code")}
+        {/* Instr. BCC 15, art. 39 : courrier domicilié chez un tiers ou aux guichets d'un établissement de crédit, vigilance renforcée */}
+        <Champ libelle="Courrier domicilié :">{(p) => <select {...p} className="saisie" value={f.courrierDomicilie ?? ""} onChange={(e) => maj({ courrierDomicilie: e.target.value })}>
+          <option value=""></option><option value="chez_tiers">Chez un tiers</option><option value="guichet_etablissement">Aux guichets d'un établissement de crédit</option></select>}</Champ>
         <label className="case"><input type="checkbox" checked={f.resident} onChange={(e) => maj({ resident: e.target.checked })} /><span>Résident</span></label>
       </div>
       <div className="pile">

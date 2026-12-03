@@ -688,6 +688,9 @@ export function categorieGroupe(hommes?: number | null, femmes?: number | null) 
   const h = Number(hommes ?? 0), f = Number(femmes ?? 0);
   return f && !h ? "Groupe de femmes" : h && !f ? "Groupe d'hommes" : h && f ? "Groupe mixte" : "";
 }
+/** Instr. BCC 15, art. 39 : courrier domicilié chez un tiers ou aux guichets d'un établissement de crédit (la boîte postale a son champ). Comme le serveur. */
+export const COURRIER_DOMICILIE: Record<string, string> = { chez_tiers: "Courrier domicilié chez un tiers (Instr. BCC 15, art. 39)",
+  guichet_etablissement: "Courrier domicilié aux guichets d'un établissement de crédit (Instr. BCC 15, art. 39)" };
 export function controlerFichePhysique(d: NouveauTiers, jour: string, identite = true, categorie = "categorie") {
   const txt = (k: keyof NouveauTiers) => (typeof d[k] === "string" ? (d[k] as string).trim() : "");
   const jourReel = aujourdhui();
@@ -712,6 +715,7 @@ export function controlerFichePhysique(d: NouveauTiers, jour: string, identite =
   if (txt("piecePays") && !localites().some((p) => p.pays === txt("piecePays"))) throw new ErreurMetier("Pays de délivrance : pays inconnu (Paramétrage > Localisation).");
   controlerLieu(d);
   if (txt("email") && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(txt("email"))) throw new ErreurMetier("Email invalide.");
+  if (txt("courrierDomicilie") && !(txt("courrierDomicilie") in COURRIER_DOMICILIE)) throw new ErreurMetier("Courrier domicilié : valeur inconnue.");   // Instr. BCC 15, art. 39
   if (d.gestionnaireId != null && !E.agents.some((a) => a.id === d.gestionnaireId && aLeRole(a, "gestionnaire") && a.actif)) throw new ErreurMetier("Agent de crédit inconnu.");
   agentsProspect(d);
   const filiations = valeursListe("filiation").map((l) => l.libelle);
@@ -943,7 +947,8 @@ function modifierPhysique(t: Tiers, d: NouveauTiers, ctx: CtxControle) {
     "naissance", "lieuNaissance", "pieceType", "pieceNumero", "pieceDelivreeLe", "pieceLieu", "pieceAutorite", "pieceExpire", "piecePays", "adresse", "telephone", "liees",
     // S37 : fiche du client (registre S37-1 à S37-3)
     "civilite", "nationalite", "situationMatrimoniale", "pere", "mere", "profession", "pays", "province", "ville", "commune", "quartier", "rue", "numeroRue", "email", "bp", "telephoneFixe",
-    "secteurActivite", "typeActivite", "categorie", "sousTypeClient", "gestionnaireId", "sensibilisateurId", "commercialId", "beneficiaires", "objetRelation", "origineFonds", "habilitationReference"] as const;
+    "secteurActivite", "typeActivite", "categorie", "sousTypeClient", "gestionnaireId", "sensibilisateurId", "commercialId", "beneficiaires", "objetRelation", "origineFonds", "habilitationReference",
+    "courrierDomicilie"] as const;
   // comme le serveur (ecrire_fiche_physique, ecrire_relation) : une case vide de la fiche garde la valeur en place (registre S37-6)
   const gardes = new Set(["objetRelation", "origineFonds", "habilitationReference", "civilite", "nationalite", "situationMatrimoniale", "pere", "mere", "profession", "pays", "province", "ville", "commune", "quartier", "rue", "numeroRue", "email", "bp", "telephoneFixe"]);
   for (const k of champs) (t as unknown as Record<string, unknown>)[k] = gardes.has(k) && !d[k] ? t[k] : d[k];
@@ -1086,7 +1091,7 @@ const tiers = {
     const dd = { ...d, produitCode: t.produitCode || "EAV-CDF", premierDepot: t.premierDepot };
     const fiche = ["dateDemande", "typeClient", "zone", "resident", "preleverAgios", "calculerInteret", "personneExposee", "nom", "adresse", "formeJuridique", "registre", "objetRelation", "origineFonds",
       "liees", "pays", "province", "ville", "commune", "quartier", "rue", "numeroRue", "email", "bp", "telephoneFixe", "secteurActivite", "typeActivite", "categorie", "sousTypeClient",
-      "gestionnaireId", "sensibilisateurId", "commercialId"] as const;
+      "gestionnaireId", "sensibilisateurId", "commercialId", "courrierDomicilie"] as const;
     const ecrire = (champs: readonly (keyof NouveauTiers)[]) => { for (const k of champs) (t as unknown as Record<string, unknown>)[k] = d[k]; };
     // Personne politiquement exposée : personne physique seulement (loi 22/068, art. 3, 40° ; plan 3.9). Identique au serveur.
     if (t.type !== "physique") d = { ...d, personneExposee: false };
@@ -5909,10 +5914,12 @@ function exigerProfilAdmission(tid: number) {
   if (p.niveau === "eleve" && !p.admissionApprouveePar && !ppeActive(tid))
     throw new ErreurMetier("Risque élevé : l'admission attend l'approbation (Conformité > Lutte anti-blanchiment, onglet Vigilance, Profils de risque, bouton Approuver l'admission ; Instr. BCC 15, art. 33, al. 2).");
 }
-/** A10 : vigilance renforcée (Instr. BCC 15, art. 39) : boîte postale ; adresse changée plusieurs fois en douze mois. Comme le serveur (signaux_profil). */
+/** A10 : vigilance renforcée (Instr. BCC 15, art. 39) : boîte postale, courrier chez un tiers ou aux guichets d'un établissement de crédit ; adresse changée
+ *  plusieurs fois en douze mois. Comme le serveur (signaux_profil). */
 function signauxProfil(t: Tiers, jour: string) {
   const s: string[] = [];
   if (t.bp?.trim()) s.push("Courrier domicilié dans une boîte postale (Instr. BCC 15, art. 39)");
+  if (t.courrierDomicilie) s.push(COURRIER_DOMICILIE[t.courrierDomicilie] ?? "");
   const debut = ajouterMois(jour, -12), cles = ["adresse", "province", "ville", "commune", "quartier", "rue", "numeroRue"] as const;
   const n = E.modifications.filter((m) => m.tiersId === t.id && jourDe(m.modifieLe) >= debut && cles.some((k) => (m.avant[k] ?? "") !== (m.apres[k] ?? ""))).length;
   if (n >= 2) s.push(`Adresse changée ${n} fois en douze mois (Instr. BCC 15, art. 39)`);

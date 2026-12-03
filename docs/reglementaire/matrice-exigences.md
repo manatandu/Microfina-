@@ -282,6 +282,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 15, art. 11, 16, 17 a, b et dernier alinéa, 21, 29 ; loi 22/068, art. 34, al. 1, 3 et 4, art. 34 bis, 3° | Groupe doté de la personnalité juridique identifié comme une personne morale (acte, activité, origine des fonds, dirigeant, pouvoir des membres, statuts) ; activité d'une personne morale exigée | S37 Nouveau membre ; S46 ; S40 ; S49 | services.personnalite_juridique, controler_groupe, controler_activite, controler_dirigeant (registre T296) | en place |
 | Instr. BCC 15, art. 18, al. 2 | Identité du bénéficiaire effectif vérifiée sur document écrit probant : un prospect sans pièce relevée n'est pas admis | S37 ; S46 | services.controler_base, ctxControle (registre T297) | en place |
 | Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1 ; Instr. BCC 008, art. 66 | Profil de risque évalué avant l'entrée en relation ; admission du client à risque élevé approuvée par une autre personne que l'évaluateur | E08 Profil de risque ; S40 Visa | conformite.exiger_profil_admission et profil_approuver, profil_risque.admission_approuvee_par et admission_approuvee_le (registre T298) | en place |
+| Instr. BCC 15, art. 39 | Vigilance renforcée : courrier domicilié chez un tiers, dans une boîte postale ou aux guichets d'un établissement de crédit | S37 ; S46 ; E08 Profil de risque | tiers.courrier_domicilie, services.COURRIER_DOMICILIE, conformite.signaux_profil et profils_lister (registre T299) | en place |
 
 ## Sources retenues (21/11/2026)
 

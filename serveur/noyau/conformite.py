@@ -11,7 +11,7 @@ from django.conf import settings
 
 from .cloison import agence, clause
 from .bd import ErreurMetier, executer, lignes, une, valeur, verrou_numero
-from .services import SEUIL_ESPECES_USD, en_usd, especes_du_jour_usd, exiger, journee_courante, json_lu, nom_utilisateur, titulaire
+from .services import COURRIER_DOMICILIE, SEUIL_ESPECES_USD, en_usd, especes_du_jour_usd, exiger, journee_courante, json_lu, nom_utilisateur, titulaire
 
 TYPES = {"depot": "Dépôt en espèces", "retrait": "Retrait en espèces", "adhesion": "Adhésion", "achat_parts": "Achat de parts", "retrait_parts": "Retrait de parts",
          "deblocage_credit": "Déblocage de crédit", "remboursement_credit": "Remboursement de crédit"}
@@ -309,11 +309,15 @@ def vue_profil(t: dict, jour: str) -> dict:
 
 
 def signaux_profil(tid: int, jour: str) -> list[str]:
-    """A10 : vigilance renforcée (Instr. BCC 15, art. 39) : courrier domicilié dans une boîte postale ; adresse changée plusieurs fois en douze mois"""
+    """A10 : vigilance renforcée (Instr. BCC 15, art. 39) : courrier domicilié dans une boîte postale, chez un tiers ou aux guichets d'un établissement de crédit ;
+    adresse changée plusieurs fois en douze mois"""
     s = []
-    if valeur("select coalesce(p.bp, m.bp, '') <> '' from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id where t.id = %s",
-              (tid,)):
+    r = une("""select coalesce(p.bp, m.bp, '') <> '' as bp, t.courrier_domicilie from tiers t left join tiers_personne p on p.tiers_id = t.id
+               left join tiers_morale m on m.tiers_id = t.id where t.id = %s""", (tid,)) or {}
+    if r.get("bp"):
         s.append("Courrier domicilié dans une boîte postale (Instr. BCC 15, art. 39)")
+    if r.get("courrier_domicilie"):
+        s.append(COURRIER_DOMICILIE[r["courrier_domicilie"]])
     cles = ("adresse", "province", "ville", "commune", "quartier", "rue", "numeroRue")
     n = sum(1 for r in lignes("select avant, apres from tiers_modification where tiers_id = %s and modifie_le >= %s::date - interval '12 months'", (tid, jour))
             if any(((json_lu(r["avant"]) or {}).get(k) or "") != ((json_lu(r["apres"]) or {}).get(k) or "") for k in cles))
@@ -331,7 +335,7 @@ def profils_lister(u: dict, filtre: str = "echues") -> list[dict]:
     # Essai en charge (registre T230) : la liste se lit par ensembles ; la fiche d'un seul membre garde vue_profil
     membres = f"t.institution_id = %s and t.statut in ('a_viser', 'actif', 'modifie_a_revalider'){ag}"
     params = (u["institution_id"], *pa)
-    tous = lignes(f"""select t.id, t.numero, t.statut, t.personne_exposee, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom, coalesce(p.bp, m.bp, '') <> '' as bp,
+    tous = lignes(f"""select t.id, t.numero, t.statut, t.personne_exposee, t.courrier_domicilie, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom, coalesce(p.bp, m.bp, '') <> '' as bp,
                              (select d.fin_fonction from dossier_ppe d where d.tiers_id = t.id limit 1) as fin_fonction
                       from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id where {membres} order by t.numero""", params)
     dernier = {r["tiers_id"]: r for r in lignes(f"""select distinct on (r.tiers_id) r.*, (r.evalue_le + interval '6 months')::date::text as prochaine, x.nom as evaluateur,
@@ -358,6 +362,7 @@ def profils_lister(u: dict, filtre: str = "echues") -> list[dict]:
     for t in tous:
         pr = dernier.get(t["id"])
         signaux = (["Courrier domicilié dans une boîte postale (Instr. BCC 15, art. 39)"] if t["bp"] else []) + \
+            ([COURRIER_DOMICILIE[t["courrier_domicilie"]]] if t["courrier_domicilie"] else []) + \
             ([f"Adresse changée {changements[t['id']]} fois en douze mois (Instr. BCC 15, art. 39)"] if changements.get(t["id"], 0) >= 2 else [])
         vues.append({"tiersId": t["id"], "membre": t["numero"], "client": " ".join(x for x in (t["nom"], t["postnom"], t["prenom"]) if x),
                      "exposee": t["id"] in exposes or t["id"] in lies, "niveau": pr["niveau"] if pr else "", "niveauLibelle": NIVEAUX.get(pr["niveau"], "") if pr else "",

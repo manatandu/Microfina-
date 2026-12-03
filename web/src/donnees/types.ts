@@ -151,6 +151,7 @@ export interface Tiers {
   email: string;
   bp: string;
   telephoneFixe: string;
+  courrierDomicilie?: string;   // Instr. BCC 15, art. 39 : « chez_tiers », « guichet_etablissement » ou vide
   // S33 : sensibilisateur et commercial (prospect S45, fiche S37)
   sensibilisateurId?: number | null;
   commercialId?: number | null;

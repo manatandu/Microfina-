@@ -392,6 +392,16 @@ describe("journée de guichet", () => {
     expect([v.niveauLibelle, v.evalueLe, v.prochaineRevue, v.echue]).toEqual(["Moyen", "2026-11-05", "2027-05-05", false]);
     expect((await api.conformite.profils()).some((x) => x.membre === "0412-000318")).toBe(false);
     expect((await api.conformite.profils("tous")).some((x) => x.membre === "0412-000318")).toBe(true);
+    // Instr. BCC 15, art. 39 : courrier domicilié chez un tiers, puis aux guichets d'un établissement de crédit ; une autre valeur est refusée
+    await connecter("bkasongo");
+    const fiche = { ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Courrier", pieceType: "Passeport", pieceNumero: "CD-1" };
+    await expect(api.tiers.creer({ ...fiche, courrierDomicilie: "boite" })).rejects.toThrow("Courrier domicilié : valeur inconnue");
+    const c = await api.tiers.creer({ ...fiche, courrierDomicilie: "chez_tiers" });
+    await connecter("rngoy");
+    expect((await api.conformite.profils()).find((x) => x.tiersId === c.id)?.signaux).toEqual(["Courrier domicilié chez un tiers (Instr. BCC 15, art. 39)"]);
+    _etat().tiers.find((x) => x.id === c.id)!.courrierDomicilie = "guichet_etablissement";
+    expect((await api.conformite.evaluerProfil(c.id, { niveau: "moyen", motif: "Courrier aux guichets", donneesRevues: true })).signaux)
+      .toEqual(["Courrier domicilié aux guichets d'un établissement de crédit (Instr. BCC 15, art. 39)"]);
     await connecter("bkasongo");
     await expect(api.conformite.profils()).rejects.toThrow("Droit manquant");
     await expect(api.conformite.evaluerProfil(k.tiersId, { niveau: "faible", motif: "x", donneesRevues: true })).rejects.toThrow("Droit manquant");

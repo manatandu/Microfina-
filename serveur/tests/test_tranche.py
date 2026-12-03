@@ -3964,6 +3964,17 @@ def test_profil_risque(clients, journee):
     ex_("update tiers_personne set bp = 'BP 1234 Kinshasa' where tiers_id = %s", (k["tiersId"],))
     k = next(x for x in clients["conf"].get("/api/conformite/profils", **H).json() if x["membre"] == "0412-000318")
     assert any("boîte postale" in x for x in k["signaux"]), k
+    # Instr. BCC 15, art. 39 : courrier domicilié chez un tiers, puis aux guichets d'un établissement de crédit ; une autre valeur est refusée
+    fiche = {**FICHE, "nom": "Courrier", "pieceType": "Passeport", "pieceNumero": "CD-1"}
+    r = agent.post("/api/tiers", {**fiche, "courrierDomicilie": "boite"}, **H)
+    assert r.status_code == 422 and "Courrier domicilié : valeur inconnue" in r.json()["message"], r.content
+    c = agent.post("/api/tiers", {**fiche, "courrierDomicilie": "chez_tiers"}, **H).json()
+    assert c["courrierDomicilie"] == "chez_tiers"
+    x = next(x for x in clients["conf"].get("/api/conformite/profils", **H).json() if x["tiersId"] == c["id"])
+    assert x["signaux"] == ["Courrier domicilié chez un tiers (Instr. BCC 15, art. 39)"]
+    ex_("update tiers set courrier_domicilie = 'guichet_etablissement' where id = %s", (c["id"],))
+    v = clients["conf"].post(f"/api/conformite/profils/{c['id']}", {"niveau": "moyen", "motif": "Courrier aux guichets", "donneesRevues": True}, **H).json()
+    assert v["signaux"] == ["Courrier domicilié aux guichets d'un établissement de crédit (Instr. BCC 15, art. 39)"]
     assert agent.get("/api/conformite/profils", **H).status_code == 403
     assert agent.post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible", "motif": "x", "donneesRevues": True}, **H).status_code == 403
     assert "Motif" in clients["conf"].post(f"/api/conformite/profils/{k['tiersId']}", {"niveau": "faible"}, **H).json()["message"]

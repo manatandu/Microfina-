@@ -685,6 +685,7 @@ def vue_tiers(t: dict) -> dict:
             "profession": t["profession"] or "", "pays": t["pays"] or "", "ville": t["ville"] or "", "quartier": t["quartier"] or "", "rue": t["rue"] or "",
             "province": t["province"] or "", "numeroRue": t["numero_rue"] or "",   # adresse unique (registre T41)
             "email": t["email"] or "", "bp": t["bp"] or "", "telephoneFixe": t["telephone_fixe"] or "",
+            "courrierDomicilie": t.get("courrier_domicilie") or "",   # Instr. BCC 15, art. 39
             "type": t["type"], "formeJuridique": t["forme"] or "", "registre": t["rccm"] or "", "centreActivite": t["centre_activite"] or "", "activite": t["activite"] or "",
             "dirigeant": dirigeant, "signataires": signataires, "membres": membres, "nbHommes": t["nb_hommes"] or 0, "nbFemmes": t["nb_femmes"] or 0,
             "photo": bool(sp and sp["photo"]), "specimen": bool(sp and sp["signature"]) or any(x["specimen"] for x in signataires),
@@ -941,6 +942,11 @@ def categorie_groupe(hommes, femmes) -> str:
     return "Groupe de femmes" if f and not h else "Groupe d'hommes" if h and not f else "Groupe mixte" if h and f else ""
 
 
+# Instr. BCC 15, art. 39 : courrier domicilié chez un tiers ou aux guichets d'un établissement de crédit (la boîte postale a son champ, bp)
+COURRIER_DOMICILIE = {"chez_tiers": "Courrier domicilié chez un tiers (Instr. BCC 15, art. 39)",
+                      "guichet_etablissement": "Courrier domicilié aux guichets d'un établissement de crédit (Instr. BCC 15, art. 39)"}
+
+
 def controler_fiche_physique(u: dict, d: dict, texte, j: dict | None, identite: bool = True, categorie: str = "categorie") -> dict:
     """Onglets Renseignements généraux et Autres renseignements (registre S37-1, S37-2) ; bénéficiaires (S37-3). Mêmes règles que api.ts.
     identite=False : entreprise et groupe, sans mentions d'une personne physique."""
@@ -974,6 +980,8 @@ def controler_fiche_physique(u: dict, d: dict, texte, j: dict | None, identite: 
     controler_lieu(texte)
     if texte("email") and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", texte("email")):
         raise ErreurMetier("Email invalide.")
+    if texte("courrierDomicilie") not in ("", *COURRIER_DOMICILIE):    # Instr. BCC 15, art. 39
+        raise ErreurMetier("Courrier domicilié : valeur inconnue.")
     g = d.get("gestionnaireId")
     if g is not None and not __import__("noyau.agents", fromlist=["a_le_role"]).a_le_role(u, g, "gestionnaire"):
         raise ErreurMetier("Agent de crédit inconnu.")
@@ -1005,8 +1013,8 @@ def ecrire_fiche_physique(tid: int, texte, f: dict):
              (*[texte(k) or None for k in ("civilite", "nationalite", "situationMatrimoniale", "pere", "mere", "profession", "pays", "ville", "commune",
                                            "quartier", "rue", "email", "bp", "telephoneFixe", "province", "numeroRue", "habilitationReference")], tid))
     executer("""update tiers set secteur_activite = %s, type_activite = %s, categorie = %s, sous_type_client = (case type when 'physique' then 'Personne physique' when 'morale' then 'Entreprise' else 'Groupe' end), gestionnaire_agent_id = %s,
-                                 sensibilisateur_id = %s, commercial_id = %s where id = %s""",
-             (*[texte(k) or None for k in ("secteurActivite", "typeActivite", "categorie")], f["gestionnaire"], *f["agents"], tid))
+                                 sensibilisateur_id = %s, commercial_id = %s, courrier_domicilie = %s where id = %s""",
+             (*[texte(k) or None for k in ("secteurActivite", "typeActivite", "categorie")], f["gestionnaire"], *f["agents"], texte("courrierDomicilie") or None, tid))
     executer("delete from tiers_beneficiaire where tiers_id = %s", (tid,))
     for t in f["beneficiaires"]:
         executer("""insert into tiers_beneficiaire (tiers_id, nom, postnom, prenom, sexe, date_naissance, filiation, telephone) values (%s, %s, %s, %s, %s, %s, %s, %s)""",
@@ -1244,8 +1252,8 @@ def ecrire_fiche_morale(tid: int, texte, f: dict):
                                         numero_rue = %s where tiers_id = %s""",
              (*[texte(k) or None for k in ("pays", "ville", "commune", "quartier", "rue", "email", "bp", "telephoneFixe", "province", "numeroRue")], tid))
     executer("""update tiers set secteur_activite = %s, type_activite = %s, categorie = %s, sous_type_client = (case type when 'physique' then 'Personne physique' when 'morale' then 'Entreprise' else 'Groupe' end), gestionnaire_agent_id = %s,
-                                 sensibilisateur_id = %s, commercial_id = %s where id = %s""",
-             (*[texte(k) or None for k in ("secteurActivite", "typeActivite", "categorie")], f["gestionnaire"], *f["agents"], tid))
+                                 sensibilisateur_id = %s, commercial_id = %s, courrier_domicilie = %s where id = %s""",
+             (*[texte(k) or None for k in ("secteurActivite", "typeActivite", "categorie")], f["gestionnaire"], *f["agents"], texte("courrierDomicilie") or None, tid))
 
 
 def inserer_representants(tid: int, liste: list[tuple[str, dict]]):
