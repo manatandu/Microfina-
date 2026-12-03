@@ -4946,7 +4946,8 @@ const decouverts = {
 
 // ---------- S100 : Crédit > Engagement par signature (manuel p. 121). Mêmes règles que serveur/noyau/engagements.py.
 // Hors bilan 0001 ou 0012 contre 090 ; frais = montant × pourcentage + forfait au compte 727 ; garantie saisie bloquée sur le compte garanti ;
-// plafonds avec les crédits (Instr. BCC 002, art. 23, 25 à 29) ; liste rouge et gel. Registre S100-1 à S100-7, CR-22, CR-14. ----------
+// plafonds avec les crédits (Instr. BCC 002, art. 23, 25 à 29) ; apparenté d'une société de microfinance ou d'une entreprise de microcrédit : accord préalable
+// du Conseil d'administration (Instr. BCC 51, art. 2 et 8) ; liste rouge et gel. Registre S100-1 à S100-7, CR-22, CR-14. ----------
 const TYPES_ENGAGEMENT: Record<string, [string, string]> = { financement: ["Engagement de financement", "0001"], aval: ["Aval", "0012"], caution: ["Caution", "0012"] };
 const plusMois = (d: string, n: number) => { const [a, m, j] = d.split("-").map(Number) as [number, number, number]; const t = m - 1 + n, aa = a + Math.floor(t / 12), mm = t % 12 + 1;
   const fin = new Date(Date.UTC(aa, mm, 0)).getUTCDate(); return `${aa}-${String(mm).padStart(2, "0")}-${String(Math.min(j, fin)).padStart(2, "0")}`; };
@@ -4960,7 +4961,8 @@ const vueEngagement = (e: EngagementSignature) => { const t = E.tiers.find((x) =
     dateDebut: e.dateDebut, dateFin: e.dateFin, duree: e.duree, montant: e.montant, devise: e.devise as string, pourcentage: e.pourcentage, forfait: e.forfait, frais: e.frais, garantie: e.garantie,
     compteEpargne: E.comptes.find((k) => k.id === e.compteEpargneId)!.numero, compteGaranti: E.comptes.find((k) => k.id === e.compteGarantiId)!.numero,
     banque: cb ? `${E.banques.find((b) => b.id === cb.banqueId)?.libelle ?? ""} ${cb.numeroBancaire}` : "", observation: e.observation, utilise: e.utilise ?? 0, clotureLe: e.clotureLe ?? "", motifFin: MOTIFS_FIN[e.motifFin ?? ""] ?? "",
-    consultationCrLe: e.consultationCrLe ?? "", consultationCrRef: e.consultationCrRef ?? "", accordBccRef: e.accordBccRef ?? "", piece: pieceDe(e.ecritureId) }; };
+    consultationCrLe: e.consultationCrLe ?? "", consultationCrRef: e.consultationCrRef ?? "", accordBccRef: e.accordBccRef ?? "", accordConseilRef: e.accordConseilRef ?? "",
+    piece: pieceDe(e.ecritureId) }; };
 const MOTIFS_FIN: Record<string, string> = { echeance: "Échéance", mainlevee: "Mainlevée", mise_en_jeu: "Mise en jeu de la garantie" };
 const engagements = {
   lister() { lectureAdmin(["S100"]); return [...E.engagementsSignature].sort((a, b) => b.dateDebut.localeCompare(a.dateDebut) || b.id - a.id).map(vueEngagement); },
@@ -4975,7 +4977,7 @@ const engagements = {
   },
   enregistrer(p: { tiersId?: number | null; reference?: string; type?: string; description?: string; dateDebut?: string; montant?: number | null; duree?: number | null;
     pourcentage?: string; forfait?: number | null; garantie?: number | null; compteEpargneId?: number | null; compteGarantiId?: number | null; compteBancaireId?: number | null; observation?: string;
-    consultationCrLe?: string; consultationCrRef?: string; consentementLe?: string; consentementRef?: string; accordBccRef?: string }) {
+    consultationCrLe?: string; consultationCrRef?: string; consentementLe?: string; consentementRef?: string; accordBccRef?: string; accordConseilRef?: string }) {
     const u = exiger(), j = jourDeblocage().date;
     const tid = p.tiersId ?? 0;
     if (!E.tiers.some((t) => t.id === tid)) throw new ErreurMetier("À remplir : N° Client.");
@@ -5011,7 +5013,10 @@ const engagements = {
     if (E.gels.some((g) => g.tiersId === tid && !g.leveLe)) throw new ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).");
     controlerListeRouge(tid);
     const bcc = typeof p.accordBccRef === "string" ? p.accordBccRef.trim() : "";   // au-delà du plafond, l'accord préalable de la BCC (Instr. BCC 002, art. 28, al. 2 ; T321)
-    controlerPlafonds(tid, Math.round(m * coursDe(dv, j)), !!E.tiers.find((t) => t.id === tid)!.apparente, bcc);
+    const conseil = typeof p.accordConseilRef === "string" ? p.accordConseilRef.trim() : "", apparente = !!E.tiers.find((t) => t.id === tid)!.apparente;
+    if (apparente && !conseil && !estCoopec())                            // société de microfinance, entreprise de microcrédit (Instr. BCC 51, art. 2)
+      throw new ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51, art. 8).");
+    controlerPlafonds(tid, Math.round(m * coursDe(dv, j)), apparente, bcc);
     E.consentements.push({ id: prochain(E.consentements), tiersId: tid, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Engagement par signature ${ref}` });
     const [libelle, compte] = TYPES_ENGAGEMENT[type!]!, k = `engagement:${ref}`;
     const ln = (c: string, sens: "D" | "C", v: number, contrat = k): Ligne => ({ compte: c, contrat, sens, devise: dv, montant: v, montantCdf: cdf(v, dv) });
@@ -5023,7 +5028,7 @@ const engagements = {
     const x: EngagementSignature = { id: prochain(E.engagementsSignature), reference: ref, tiersId: tid, type: type!, description: p.description!.trim(), dateDebut: debut, dateFin: plusMois(debut, duree),
       duree, montant: m, devise: dv, pourcentage: String(p.pourcentage || "0"), forfait, frais, garantie, compteEpargneId: ce.id, compteGarantiId: cg.id,
       compteBancaireId: p.compteBancaireId ?? null, observation: (p.observation ?? "").trim(), blocageId: bid, ecritureId: e.id, saisiPar: u.id,
-      consultationCrLe: cr, consultationCrRef: crRef, accordBccRef: bcc };
+      consultationCrLe: cr, consultationCrRef: crRef, accordBccRef: bcc, accordConseilRef: conseil };
     E.engagementsSignature.push(x); enregistrer();
     return vueEngagement(x);
   },

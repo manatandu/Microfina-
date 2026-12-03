@@ -5080,6 +5080,32 @@ def test_engagement_signature(clients, journee):
     assert lignes_bd("select montant from incident where type = 'depassement_limite' and description like %s", ("%Référence BCC : BCC/2026/40",)) == [(50000000,)]
 
 
+def test_engagement_apparente_conseil(clients, journee):
+    """Conformité C3 (V024-3) : société de microfinance ou entreprise de microcrédit, l'engagement par signature d'une personne apparentée porte la
+    référence de l'approbation préalable du Conseil d'administration (Instr. BCC 51, art. 2 et 8) ; une COOPEC n'est pas visée par l'Instr. 51"""
+    from noyau.bd import executer
+    agent = clients["agent"]
+    k = T("0412-000318")
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    base = {"tiersId": k, "type": "caution", "description": "Caution de marché", "montant": 50000000, "duree": 6, "pourcentage": "0", "forfait": 0, "garantie": 0,
+            "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101", "consentementLe": "2026-11-03"}
+    eng = lambda ref, **x: agent.post("/api/credit/engagements", {**base, "reference": ref, "consentementRef": f"CS-{ref}", **x}, **H)
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    executer("update tiers set apparente = 'administrateur' where id = %s", (k,))
+    r = eng("ES-C1")                                                     # COOPEC : comme avant
+    assert r.status_code == 200, r.content
+    assert r.json()["accordConseilRef"] == ""
+    executer("update institution set profil = 'societe_microfinance'")
+    assert eng("ES-S1").json()["message"] == "Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51, art. 8)."
+    assert ident("select count(*) from engagement_signature where reference = 'ES-S1'") == 0
+    r = eng("ES-S1", accordConseilRef=" CA/2026/7 ")
+    assert r.status_code == 200, r.content
+    assert r.json()["accordConseilRef"] == "CA/2026/7"
+    assert ident("select accord_conseil_ref from engagement_signature where reference = 'ES-S1'") == "CA/2026/7"
+    executer("update tiers set apparente = null where id = %s", (k,))   # client non apparenté : sans référence
+    assert eng("ES-S2").status_code == 200
+
+
 def test_rapports_credit(clients, journee):
     """S101 (p. 121, menu seul) : huit rapports (registre S101-1 à S101-10, CR-13) ; indicateur de gestion selon l'annexe de l'Instr. BCC 004 (CR-26)"""
     from django.db import connection

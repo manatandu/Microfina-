@@ -3622,6 +3622,27 @@ describe("journée de guichet", () => {
     expect((_etat().incidents ?? []).filter((x) => x.description.endsWith("Référence BCC : BCC/2026/40")).length).toBe(1);
   });
 
+  it("engagement par signature d'une personne apparentée : accord préalable du Conseil d'administration, société de microfinance (Conformité C3, V024-3 ; Instr. BCC 51, art. 2 et 8), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-10-31", 100000000000);
+    await connecter("bkasongo");
+    const ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
+    const eng = (reference: string, x: Record<string, string> = {}) => api.engagements.enregistrer({ tiersId: 1, reference, type: "caution", description: "Caution de marché",
+      montant: 50000000, duree: 6, pourcentage: "0", forfait: 0, garantie: 0, compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04",
+      consultationCrRef: "CR-2026-0101", consentementLe: "2026-11-03", consentementRef: `CS-${reference}`, ...x });
+    const t = _etat().tiers.find((x) => x.id === 1)!;
+    t.apparente = "administrateur";
+    expect((await eng("ES-C1")).accordConseilRef).toBe("");                     // COOPEC : comme avant
+    _etat().institution.profil = "societe_microfinance";
+    await expect(eng("ES-S1")).rejects.toThrow("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51, art. 8).");
+    expect(_etat().engagementsSignature.some((x) => x.reference === "ES-S1")).toBe(false);
+    expect((await eng("ES-S1", { accordConseilRef: " CA/2026/7 " })).accordConseilRef).toBe("CA/2026/7");
+    expect(_etat().engagementsSignature.find((x) => x.reference === "ES-S1")!.accordConseilRef).toBe("CA/2026/7");
+    t.apparente = null;                                                          // client non apparenté : sans référence
+    expect((await eng("ES-S2")).reference).toBe("ES-S2");
+  });
+
   it("rapports crédit (S101, p. 121) : huit rapports (CR-13) ; indicateur de gestion selon l'annexe de l'Instr. BCC 004 (CR-26)", async () => {
     const cid = await creditDebloque();
     const j = (await api.journees.courante())!.date;

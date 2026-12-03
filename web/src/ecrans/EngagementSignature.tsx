@@ -16,7 +16,7 @@ type Benef = Awaited<ReturnType<typeof api.engagements.beneficiaire>>;
 type Engagement = Awaited<ReturnType<typeof api.engagements.lister>>[number];
 const VIDE = { reference: "", type: "", description: "", dateDebut: "", montant: "", duree: "", pourcentage: "", forfait: "", garantie: "", compteEpargneId: "", compteGarantiId: "",
   banque: "", compteBancaireId: "", observation: "", consultationCrLe: "", consultationCrRef: "",
-  consentementLe: "", consentementRef: "", accordBccRef: "" };
+  consentementLe: "", consentementRef: "", accordBccRef: "", accordConseilRef: "" };
 
 function plusMois(d: string, n: number) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !n) return "";
@@ -56,7 +56,7 @@ export default function EngagementSignature() {
           garantie: f.garantie.trim() ? lireMontant(f.garantie) : null, compteEpargneId: f.compteEpargneId ? Number(f.compteEpargneId) : null,
           compteGarantiId: f.compteGarantiId ? Number(f.compteGarantiId) : null, compteBancaireId: f.compteBancaireId ? Number(f.compteBancaireId) : null, observation: f.observation,
           consultationCrLe: crLe, consultationCrRef: f.consultationCrRef.trim(), consentementLe: f.consentementLe, consentementRef: f.consentementRef.trim(),
-          accordBccRef: f.accordBccRef.trim() });
+          accordBccRef: f.accordBccRef.trim(), accordConseilRef: f.accordConseilRef.trim() });
         setChoisi(e); setRelu((x) => x + 1); setBoite({ type: "succes", message: "Opération effectuée avec succès !" });
       } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
@@ -89,6 +89,7 @@ export default function EngagementSignature() {
           <ChampDate libelle="Consultation de la Centrale des risques le *" valeur={crLe} onChange={(x) => maj({ consultationCrLe: x })} />
           <Champ libelle="Référence du rapport de la Centrale *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.consultationCrRef} onChange={(e) => maj({ consultationCrRef: e.target.value })} />}</Champ>
           <Champ libelle="Accord ou dérogation de la BCC (au-delà du plafond)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.accordBccRef} onChange={(e) => maj({ accordBccRef: e.target.value })} />}</Champ>
+          {!ctx.coopec && <Champ libelle="Accord du Conseil d'administration (personne apparentée)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.accordConseilRef} onChange={(e) => maj({ accordConseilRef: e.target.value })} />}</Champ>}
         </fieldset>
         <fieldset className="cadre-champs formulaire"><legend>Consentement à la Centrale des risques</legend>
           <ChampDate libelle="Signé le *" valeur={f.consentementLe} onChange={(x) => maj({ consentementLe: x })} requis />
