@@ -2384,6 +2384,17 @@ def test_appel_montant_reduit(clients, journee):
     assert appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 60000000}).json()["message"] == borne
     assert appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 100000001}).json()["message"] == borne
     assert hist() == [(did, True, "")]                                  # refus : rien n'est écrit
+    # la hausse passe le plafond par emprunteur : sans référence de la BCC, refusée, rien ne change (Instr. BCC 002, art. 29 ; registre T370)
+    arreter_fonds_propres("2026-10-31", 800000000)                    # 10 % = 80 000 000, sous l'encours de 90 000 000 après la hausse
+    assert "Plafond par emprunteur dépassé" in appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 90000000}).json()["message"]
+    assert montants() == (60000000, 60000000, 60000000) and hist() == [(did, True, "")]
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    # commissaire aux comptes client, dans les douze mois avant la prise d'effet du contrat : l'appel accordé est refusé (Instr. BCC 19, art. 23 ; T366)
+    cac = lambda d: clients["conf"].post(f"/api/conformite/commissaires/{T('0412-000318')}", d, **H)
+    assert cac({"effet": "2027-10-05"}).status_code == 200
+    assert "Instr. BCC 19, art. 23" in appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 90000000}).json()["message"]
+    assert montants() == (60000000, 60000000, 60000000) and hist() == [(did, True, "")]
+    assert cac({"effet": ""}).status_code == 200
     r = appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 90000000})
     assert r.status_code == 200, r.content
     assert (r.json()["montantApprouve"], r.json()["statut"], r.json()["creditId"]) == (90000000, "mise_en_place", cid)
@@ -2770,11 +2781,11 @@ def test_profils_instruction_008(clients):
     ecrits = {c for _, e in ROUTES for c in e}
     assert not (d["controle_permanent"] | d["auditeur"]) & ecrits and d["gestion_risques"] & ecrits == {"SC06"} and d["conformite"] & ecrits == {"SC01"}
     lectures = {c for c in d["auditeur"]}                                       # registre T272 : art. 26, 33 et 56, tous les écrans de lecture
-    assert {"S143", "SA01", "SA02"} <= lectures and all(lectures <= d[k] for k in ("controle_permanent", "conformite", "gestion_risques"))
+    assert {"S143", "SA01", "SA02"} <= LECTURES_AUDIT and all(lectures <= d[k] for k in ("controle_permanent", "conformite", "gestion_risques"))
     connecter(clients["chef"], "gmbuyi")
     pid = lambda code: ident("select id from profil where code = %s", (code,))
     for code in ("conformite", "controle_permanent", "gestion_risques", "auditeur"):
-        r = clients["chef"].post(f"/api/droits/{pid(code)}", {"droits": sorted(d[code] | {"S74"} | (LECTURES_AUDIT if code == "auditeur" else set()))}, **H)
+        r = clients["chef"].post(f"/api/droits/{pid(code)}", {"droits": sorted(d[code] | {"S31"} | (LECTURES_AUDIT if code == "auditeur" else set()))}, **H)
         assert r.status_code == 422 and "art. 17 et 18" in r.json()["message"], code
     # Art. 16 : sans responsable attitré, la gestion des risques assume la sécurité informatique ; un profil d'opération, jamais
     r = clients["chef"].post(f"/api/droits/{pid('gestion_risques')}", {"droits": sorted(d["gestion_risques"] | {"S03", "S04", "S05"})}, **H)
@@ -3636,7 +3647,7 @@ def test_droits_profils(clients):
     la = chef.get(f"/api/droits?profil={aud}", **H).json()["octroyes"]
     assert {"S86", "S88", "SC01", "SC06", "SN01"} <= set(la)
     assert chef.post(f"/api/droits/{aud}", {"droits": la}, **H).json()["octroyes"] == la
-    assert "Un profil de contrôle" in chef.post(f"/api/droits/{aud}", {"droits": la + ["S73"]}, **H).json()["message"]
+    assert "Un profil de contrôle" in chef.post(f"/api/droits/{aud}", {"droits": la + ["S31"]}, **H).json()["message"]   # opérations diverses : aucune lecture
 
 
 def test_utilisateurs_creation(clients):
@@ -6566,7 +6577,9 @@ def test_profil_auditeur(clients):
                                    where utilisateur_id = (select id from utilisateur where login = 'bkasongo')""")
     a = clients["agent"]; connecter(a, "bkasongo")
     assert set(a.get("/api/session", **H).json()["droits"]) == lus
-    r = a.post("/api/credit-referentiels/demarches", {"libelle": "Essai"}, **H)
+    r = a.post("/api/credit-referentiels/demarches", {"libelle": "Essai"}, **H)   # S21 : il lit le portefeuille d'un gestionnaire, sans rien écrire
+    assert r.status_code == 403 and "Lecture seule" in r.json()["message"]
+    r = a.post("/api/operations-diverses", {"libelle": "Essai"}, **H)               # S31 : aucune lecture, aucun droit
     assert r.status_code == 403 and "Droit manquant" in r.json()["message"]
     assert a.get("/api/referentiel", **H).status_code == 200
     # V038-4 : il lit les dossiers de crédit, les incidents, les normes, les plaintes, les provisions, les engagements, le litigieux, la conformité, le relevé
@@ -6576,6 +6589,13 @@ def test_profil_auditeur(clients):
         assert r.status_code == 200, (route, r.content)
     for route in ("/api/credit/provisions?date=2026-12-31", "/api/credit/litigieux/retards"):   # le droit passe ; il faut une journée
         assert "Aucune journée ouverte" in a.get(route, **H).json()["message"], route
+    # V038-4 (reprise) : toutes les lectures reliées à un droit, hors gestion des accès (Instr. BCC 008, art. 16 et 56) : garanties, comptes inactifs,
+    # liste rouge, emprunts bancaires, lettrage, paie, budget
+    for route in (f"/api/credit/garanties/clients/{T('0412-000318')}", "/api/epargne/inactifs", "/api/credit/liste-rouge", "/api/banque/emprunts/en-cours",
+                  "/api/comptabilite/lettrage/comptes", "/api/paie/contexte", "/api/budget/contexte"):
+        r = a.get(route, **H)
+        assert r.status_code == 200, (route, r.content)
+    assert a.get("/api/profils", **H).status_code == 403 and a.get("/api/connexions", **H).status_code == 403
     # ... sans rien modifier
     lecture_seule = "Lecture seule : l'audit interne accède aux dossiers et données sans les modifier (Instr. BCC 008, art. 56)."
     for route, corps in ((f"/api/credit/dossiers/1/approbation", {"montantApprouve": 1}), ("/api/conformite/incidents/1/traitement", {"traitement": "x"}),

@@ -1,6 +1,6 @@
 """Génère web/src/donnees/droits.gen.ts depuis serveur/noyau/droits.py et web/src/donnees/http.ts (registre S04-3) :
 pour chaque méthode d'écriture de la façade (objet.méthode), les écrans de sa route (ROUTES) ; pour chaque lecture, les écrans de sa route
-dans LECTURES_ADMIN (registre T212) ; et les droits des profils de départ.
+dans LECTURES_ADMIN (registre T212) ; les droits des profils de départ ; et les lectures de l'audit interne (registre T372).
 Les deux côtés appliquent ainsi la même table. Relancer après tout ajout de route : python3 replica/droits_gen.py"""
 import json
 import re
@@ -16,6 +16,9 @@ def table_de(nom: str):
     return [(re.compile(m), json.loads(e.replace("'", '"'))) for m, e in re.findall(r'\(r"([^"]+)", (\[[^\]]*\])\)', bloc)]
 routes, lectures = table_de("ROUTES"), table_de("LECTURES_ADMIN")
 depart = json.loads(re.search(r"DROITS_DEPART = (\{.*\})\n", src).group(1))
+# L'audit interne lit les écrans de toutes les lectures de LECTURES_ADMIN, hors gestion des accès (Instr. BCC 008, art. 16 et 56 ; registre T372),
+# comme droits.LECTURES_AUDIT
+audit = sorted({c for _, e in lectures for c in e} - {"S03", "S04", "S05", "S06", "S07"})
 
 http = (RACINE / "web" / "src" / "donnees" / "http.ts").read_text(encoding="utf-8")
 table, lecture, objet = {}, {}, None
@@ -57,5 +60,6 @@ sortie = RACINE / "web" / "src" / "donnees" / "droits.gen.ts"
 sortie.write_text("// Généré par replica/droits_gen.py depuis serveur/noyau/droits.py et http.ts : ne pas modifier à la main (registre S04-3).\n"
                   f"export const DROITS_METHODES: Record<string, string[]> = {json.dumps(table, ensure_ascii=False, indent=0, sort_keys=True)};\n"
                   f"export const DROITS_LECTURES: Record<string, string[]> = {json.dumps(lecture, ensure_ascii=False, indent=0, sort_keys=True)};\n"
-                  f"export const DROITS_DEPART: Record<string, string[]> = {json.dumps(depart, ensure_ascii=False)};\n", encoding="utf-8")
+                  f"export const DROITS_DEPART: Record<string, string[]> = {json.dumps(depart, ensure_ascii=False)};\n"
+                  f"export const LECTURES_AUDIT: string[] = {json.dumps(audit, ensure_ascii=False)};\n", encoding="utf-8")
 print(len(table), "méthodes d'écriture et", len(lecture), "lectures reliées à un écran")

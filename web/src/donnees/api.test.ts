@@ -3311,6 +3311,18 @@ describe("journée de guichet", () => {
     await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 60000000 })).rejects.toThrow(borne);
     await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 100000001 })).rejects.toThrow(borne);
     expect(await hist()).toEqual([[did, true, ""]]);   // refus : rien n'est écrit
+    // la hausse passe le plafond par emprunteur : sans référence de la BCC, refusée, rien ne change (Instr. BCC 002, art. 29 ; registre T370)
+    arreterFondsPropres("2026-10-31", 800000000);   // 10 % = 80 000 000, sous l'encours de 90 000 000 après la hausse
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 90000000 })).rejects.toThrow("Plafond par emprunteur dépassé");
+    expect([montants(), await hist()]).toEqual([[60000000, 60000000, 60000000], [[did, true, ""]]]);
+    arreterFondsPropres("2026-10-31", 100000000000);
+    // commissaire aux comptes client, dans les douze mois avant la prise d'effet du contrat : l'appel accordé est refusé (Instr. BCC 19, art. 23 ; T366)
+    await connecter("rngoy"); await api.dossiers.marquerCommissaire(x.tiersId, { effet: "2027-10-05" });
+    await connecter("jpmukendi");
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 90000000 })).rejects.toThrow("Instr. BCC 19, art. 23");
+    expect([montants(), await hist()]).toEqual([[60000000, 60000000, 60000000], [[did, true, ""]]]);
+    await connecter("rngoy"); await api.dossiers.marquerCommissaire(x.tiersId, { effet: "" });
+    await connecter("jpmukendi");
     const r = await api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 90000000 });
     expect([r.montantApprouve, r.statut, r.creditId]).toEqual([90000000, "mise_en_place", cid]);
     expect([montants(), await hist()]).toEqual([[90000000, 90000000, 90000000], [[did, false, "Accordé (CA-9)"]]]);
@@ -6071,11 +6083,20 @@ describe("journée de guichet", () => {
     expect((await api.incidents.lister()).incidents.some((y) => y.id === x.id)).toBe(true);
     await expect(api.incidents.traiter(x.id, { traitement: "Revu" })).rejects.toThrow("Lecture seule : l'audit interne accède aux dossiers et données sans les modifier (Instr. BCC 008, art. 56).");
     await expect(api.incidents.declarer({ type: "incident_operationnel", description: "Contrôle" })).rejects.toThrow("Lecture seule");
+    // toutes les lectures reliées à un droit, hors gestion des accès (Instr. BCC 008, art. 16 et 56) : garanties, comptes inactifs, liste rouge, emprunts, lettrage
+    await expect(api.garanties.credits(1)).resolves.toBeDefined();
+    await expect(api.inactifs.comptes()).resolves.toBeDefined();
+    await expect(api.listeRouge.lister()).resolves.toBeDefined();
+    await expect(api.emprunts.enCours()).resolves.toBeDefined();
+    await expect(api.controlesCompta.comptesLettrables()).resolves.toBeDefined();
+    await expect(api.droits.lire(aud.id)).rejects.toThrow("Droit manquant");
+    await expect(api.connexions.lire()).rejects.toThrow("Droit manquant");
     await connecter("gmbuyi");
     const l = await api.droits.lire(aud.id);
-    expect(["S86", "SC06", "SN01", "SC01"].every((c) => l.octroyes.includes(c))).toBe(true);
+    expect(["S86", "SC06", "SN01", "SC01", "S94", "SE01", "S97", "S61", "S119"].every((c) => l.octroyes.includes(c))).toBe(true);
+    expect(["S03", "S04", "S05", "S06", "S07"].some((c) => l.octroyes.includes(c))).toBe(false);
     await api.droits.enregistrer(aud.id, { droits: l.octroyes });
-    await expect(api.droits.enregistrer(aud.id, { droits: [...l.octroyes, "S73"] })).rejects.toThrow("Un profil de contrôle");
+    await expect(api.droits.enregistrer(aud.id, { droits: [...l.octroyes, "S31"] })).rejects.toThrow("Un profil de contrôle");   // opérations diverses : aucune lecture
   });
 
   it("incidents et dépassements (B17 ; Instr. BCC 008, art. 43 et 49) : déclaration, traitement tracé, régularisation", async () => {

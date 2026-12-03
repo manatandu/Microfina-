@@ -12,7 +12,7 @@ import {
   type RegleNumerotation, type RegleNumeroCompte, type Produit, type AgentAgence, type ProduitEpargne, type LigneLieu, type NiveauLieu, type LigneBudget, type CriteresAtypiques, type GelAvoirs, type AutorisationGel,
   type AnalyseFinanciere, type LigneBic, type ExtractionBic, type DemandeCredit, type CreditPret, type GarantieCredit, type NantissementMateriel, type RemboursementCredit, type VisaCredit, type BalanceAgee, type Adresse, type Procuration, type DonneurOrdre, type BeneficiaireVirement, type InterdictionJudiciaire,
 } from "./types";
-import { DROITS_LECTURES, DROITS_METHODES } from "./droits.gen";
+import { DROITS_LECTURES, DROITS_METHODES, LECTURES_AUDIT as LECTURES_AUDIT_ } from "./droits.gen";
 import registreEcrans from "../ecrans/registre.json";
 import { coupuresDe, totalComptage, type Comptage, type Devise } from "@design/montant.js";
 import PCCI from "@pcci";
@@ -104,7 +104,7 @@ function verifierDroit(cle: string) {
   if (!u) throw new SessionFermee();
   const d = droitsDe(u);
   if (!e.some((x) => d.includes(x))) { noterSecurite("acces_refuse", u.login, u.id, `${cle} : droit manquant`); throw new ErreurMetier(`Droit manquant : ${NOMS_ECRANS[e[0]!] ?? e[0]} (Administration > Sécurité > Profils et droits).`); }
-  // L'audit interne lit les dossiers et données de LECTURES_AUDIT sans les modifier (Instr. BCC 008, art. 56 ; registre T372). Comme droits.droits_ecriture
+  // L'audit interne lit tous les dossiers et données de LECTURES_AUDIT sans les modifier (Instr. BCC 008, art. 56 ; registre T372). Comme droits.droits_ecriture
   const auditeur = E.profils.find((p) => p.id === u.profilId && !p.supprime)?.code === "auditeur";
   if (cle in DROITS_METHODES && auditeur && !e.some((x) => d.includes(x) && !LECTURES_AUDIT.has(x))) {
     noterSecurite("acces_refuse", u.login, u.id, `${cle} : lecture seule`);
@@ -113,8 +113,9 @@ function verifierDroit(cle: string) {
   return cle in DROITS_METHODES;
 }
 /** L'audit interne « accède, pour les besoins de sa mission, aux archives, dossiers et données » (Instr. BCC 008, art. 56 ; Instr. BCC 15, art. 81 ;
- *  loi 22/068, art. 44, 4°) : le profil auditeur lit ces écrans, qui ont des écritures, et n'en écrit aucune (registres T209, T372). Comme droits.LECTURES_AUDIT */
-const LECTURES_AUDIT = new Set(["S86", "S87", "S88", "S89", "SC06", "SN01", "SC03", "S99", "S100", "SL01", "S64", "SC01"]);
+ *  loi 22/068, art. 44, 4°) : le profil auditeur lit les écrans de toutes les lectures reliées à un droit, hors gestion des accès, et n'en écrit aucune
+ *  (registres T209, T372). Comme droits.LECTURES_AUDIT */
+const LECTURES_AUDIT = new Set(LECTURES_AUDIT_);
 // Écart E17 : journal de sécurité (Instr. BCC 008, art. 16). Le serveur note aussi les refus de mot de passe, les blocages et la limite de requêtes (noyau/securite.py).
 const EVENEMENTS_SECURITE: Record<string, string> = { connexion: "Connexion", connexion_refusee: "Connexion refusée (mot de passe)", connexion_impossible: "Connexion impossible",
   connexion_bloquee: "Connexion bloquée (trop d'essais)", acces_refuse: "Accès refusé (droit manquant)", limite_requetes: "Limite de requêtes dépassée",
