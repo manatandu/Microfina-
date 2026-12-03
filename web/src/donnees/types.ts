@@ -353,6 +353,7 @@ export interface Plainte {
   canal: string; provenance: string; nature: string; objet: string; enregistreePar: number; statut: "recue" | "repondue";
   fondee: boolean | null; reponse: string; reparation: string; repondueLe: string; repondueePar: number | null;
   operationExterieur?: boolean | null; repareeLe?: string;   // Instr. BCC 39, art. 15, al. 2 : opération avec l'extérieur, date de la réparation (registre T365)
+  bureau?: string;   // réclamation sur un rapport de bureau d'information sur le crédit : le bureau concerné (Instr. BCC 65, art. 22 ; registre T388)
 }
 export interface RuptureDat { jours: number; interet: number; penalite: number; tauxIrc: string; irc: number; montantAVerser: number }
 

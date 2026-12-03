@@ -1,6 +1,7 @@
 // Écart E07 (docs/reglementaire/ECARTS-2026-11-15.md) : Client > Conformité > Plaintes. Écran imposé par les textes, absent de Microfina++.
 // Instr. BCC 39 : art. 3 et 4 (reçues dans tous les points d'exploitation), 5 (suite sous 45 jours calendaires), 7 (référence unique remise au client),
 // 10 (canaux), 15 (réparation ; al. 2 : 45 jours ouvrables pour une opération avec l'extérieur, registre T365), 17 (dossier gardé dix ans), 19 (rapport trimestriel) ; loi 11/020, art. 61.
+// Instr. BCC 65, art. 21 et 22 : réclamation sur un rapport de bureau d'information sur le crédit, accusé de réception, transmission au bureau en cinq jours ouvrables (registre T388).
 import { useState } from "react";
 import { api } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
@@ -17,9 +18,9 @@ type Rapport = Awaited<ReturnType<typeof api.plaintes.rapport>>;
 const CANAUX = [["personne", "En personne"], ["lettre", "Lettre"], ["fax", "Fax"], ["courriel", "Courrier électronique"], ["formulaire", "Formulaire en ligne"], ["telephone", "Téléphone"], ["autre", "Autre canal"]] as const;
 const PROVENANCES = [["agence", "Agence"], ["guichet", "Guichet"], ["siege", "Siège"], ["autre", "Autre"]] as const;
 const NATURES = [["depot", "Dépôt"], ["retrait", "Retrait"], ["credit", "Crédit"], ["gestion_compte", "Gestion de compte"], ["frais", "Frais et commissions"], ["accueil", "Accueil et service"],
-  ["paiement", "Opération de paiement non autorisée ou mal exécutée"], ["autre", "Autre"]] as const;
+  ["paiement", "Opération de paiement non autorisée ou mal exécutée"], ["bic", "Rapport d'un bureau d'information sur le crédit"], ["autre", "Autre"]] as const;
 const ONGLETS = [["recue", "À traiter"], ["repondue", "Répondues"], ["rapport", "Rapport trimestriel"]] as const;
-const VIDE = { recueLe: "", plaignant: "", contact: "", canal: "personne", provenance: "agence", nature: "depot", objet: "" };
+const VIDE = { recueLe: "", plaignant: "", contact: "", canal: "personne", provenance: "agence", nature: "depot", objet: "", bureau: "" };
 const REPONSE_VIDE = { fondee: "", exterieur: "", reponse: "", reparation: "" } as const;
 const nomComplet = (t: Tiers) => t.intitule || [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ");
 
@@ -36,6 +37,7 @@ export default function Plaintes() {
   const [choisie, setChoisie] = useState<Plainte | null>(null);
   const [r, setR] = useState<{ fondee: "" | "oui" | "non"; exterieur: "" | "oui" | "non"; reponse: string; reparation: string }>(REPONSE_VIDE);
   const [repareeLe, setRepareeLe] = useState("");
+  const [transmiseLe, setTransmiseLe] = useState("");
   const [accuse, setAccuse] = useState<Plainte | null>(null);
   const imp = useImpression("accuse_plainte", accuse?.id, ".fiche .a-imprimer");   // original, puis duplicatas (registre T217)
   const entete = useEntete();
@@ -58,8 +60,9 @@ export default function Plaintes() {
   function repondre() {
     if (!choisie) return;
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer la réponse ?", oui: async () => {
-      try { setChoisie(await api.plaintes.repondre(choisie.id, { fondee: r.fondee === "" ? undefined : r.fondee === "oui", reponse: r.reponse, reparation: r.reparation,
-        operationExterieur: r.fondee !== "oui" || r.exterieur === "" ? undefined : r.exterieur === "oui" })); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+      try { setChoisie(await api.plaintes.repondre(choisie.id, choisie.nature === "bic" ? { repondueLe: transmiseLe || jour, reponse: r.reponse }
+        : { fondee: r.fondee === "" ? undefined : r.fondee === "oui", reponse: r.reponse, reparation: r.reparation,
+          operationExterieur: r.fondee !== "oui" || r.exterieur === "" ? undefined : r.exterieur === "oui" })); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
   }
@@ -84,8 +87,8 @@ export default function Plaintes() {
           <tbody>
             {(donnees ?? []).length === 0 && <tr><td colSpan={7}>Aucune ligne.</td></tr>}
             {(donnees ?? []).map((x) => (
-              <tr key={x.id} className="ligne-choix" tabIndex={0} aria-selected={choisie?.id === x.id} onClick={() => { setChoisie(x); setR(REPONSE_VIDE); setRepareeLe(""); }}
-                onKeyDown={(e) => { if (e.key === "Enter") { setChoisie(x); setR(REPONSE_VIDE); setRepareeLe(""); } }}>
+              <tr key={x.id} className="ligne-choix" tabIndex={0} aria-selected={choisie?.id === x.id} onClick={() => { setChoisie(x); setR(REPONSE_VIDE); setRepareeLe(""); setTransmiseLe(""); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { setChoisie(x); setR(REPONSE_VIDE); setRepareeLe(""); setTransmiseLe(""); } }}>
                 <td className="chiffres">{x.reference}</td><td className="chiffres">{fr(x.recueLe)}</td><td>{x.plaignant}</td><td>{x.canalLibelle}</td><td>{x.natureLibelle}</td><td>{x.objet}</td>
                 <td className="chiffres">{onglet === "recue" ? <>{fr(x.echeance)}{x.enRetard ? <strong> · en retard</strong> : ""}</> : <>{fr(x.repondueLe)}{x.reparationEnRetard ? <strong> · réparation en retard</strong> : ""}</>}</td>
               </tr>))}
@@ -111,6 +114,7 @@ export default function Plaintes() {
               {liste("canal", "Canal : *", CANAUX)}
               {liste("provenance", "Provenance : *", PROVENANCES)}
               {liste("nature", "Nature de l'opération : *", NATURES)}
+              {f.nature === "bic" && <Champ libelle="Bureau concerné : *">{(p) => <input {...p} className="saisie" value={f.bureau} onChange={(e) => maj({ bureau: e.target.value })} />}</Champ>}
             </div>
           </div>
           <Champ libelle="Objet de la plainte : *">{(p) => <textarea {...p} className="saisie" rows={3} value={f.objet} onChange={(e) => maj({ objet: e.target.value })} />}</Champ>
@@ -123,10 +127,16 @@ export default function Plaintes() {
             <div className="info-ligne"><dt>Plaignant</dt><dd>{choisie.plaignant}{choisie.membre ? ` (${choisie.membre})` : ""}{choisie.contact ? ` · ${choisie.contact}` : ""}</dd></div>
             <div className="info-ligne"><dt>Reçue</dt><dd>le {fr(choisie.recueLe)}, {choisie.canalLibelle.toLowerCase()}, {choisie.provenanceLibelle.toLowerCase()} {choisie.agence}, par {choisie.enregistreePar}</dd></div>
             <div className="info-ligne"><dt>Nature</dt><dd>{choisie.natureLibelle}</dd></div>
+            {choisie.bureau && <div className="info-ligne"><dt>Bureau concerné</dt><dd>{choisie.bureau}</dd></div>}
             <div className="info-ligne"><dt>Objet</dt><dd>{choisie.objet}</dd></div>
-            <div className="info-ligne"><dt>Réponse due le</dt><dd className="chiffres">{fr(choisie.echeance)}{choisie.enRetard ? " · en retard" : ""}</dd></div>
+            <div className="info-ligne"><dt>{choisie.nature === "bic" ? "Transmission due le" : "Réponse due le"}</dt><dd className="chiffres">{fr(choisie.echeance)}{choisie.enRetard ? " · en retard" : ""}</dd></div>
           </dl>
-          {choisie.statut === "repondue"
+          {choisie.statut === "repondue" && choisie.nature === "bic"
+            ? <dl className="info-ligne-liste">
+                <div className="info-ligne"><dt>Suite</dt><dd>Transmise au bureau le {fr(choisie.repondueLe)}, par {choisie.repondueePar}</dd></div>
+                <div className="info-ligne"><dt>Référence de la trace écrite</dt><dd>{choisie.reponse}</dd></div>
+              </dl>
+            : choisie.statut === "repondue"
             ? <dl className="info-ligne-liste">
                 <div className="info-ligne"><dt>Suite</dt><dd>{choisie.fondee ? "Plainte fondée" : "Plainte non fondée"}, le {fr(choisie.repondueLe)}, par {choisie.repondueePar}</dd></div>
                 <div className="info-ligne"><dt>Réponse</dt><dd>{choisie.reponse}</dd></div>
@@ -135,6 +145,12 @@ export default function Plaintes() {
                 {choisie.repareeLe ? <div className="info-ligne"><dt>Réparée le</dt><dd className="chiffres">{fr(choisie.repareeLe)}</dd></div>
                   : choisie.echeanceReparation && <div className="info-ligne"><dt>Réparation due le</dt><dd className="chiffres">{fr(choisie.echeanceReparation)}{choisie.reparationEnRetard ? " · en retard" : ""}</dd></div>}
               </dl>
+            : choisie.nature === "bic"
+            ? <fieldset className="pile cadre-champs">
+                <legend>Transmission au bureau (chef d'agence)</legend>
+                <ChampDate libelle="Transmise au bureau le : *" valeur={transmiseLe || jour} onChange={setTransmiseLe} />
+                <Champ libelle="Référence de la trace écrite : *">{(p) => <input {...p} className="saisie code" value={r.reponse} onChange={(e) => setR({ ...r, reponse: e.target.value })} />}</Champ>
+              </fieldset>
             : <fieldset className="pile cadre-champs">
                 <legend>Réponse (chef d'agence)</legend>
                 <fieldset className="oui-non"><legend>Plainte fondée : *</legend>
@@ -159,10 +175,12 @@ export default function Plaintes() {
       </Fiche>
       <Fiche titre="Accusé de réception" ouverte={!!accuse} fermer={() => setAccuse(null)}>
         {accuse && entete && <article className="releve-std contrat-dat a-imprimer" aria-label="Accusé de réception de la plainte">
-          <TeteA4 e={entete} num={<>Réf. <span className="chiffres">{accuse.reference}</span></>} titre="ACCUSÉ DE RÉCEPTION D'UNE PLAINTE" />
+          <TeteA4 e={entete} num={<>Réf. <span className="chiffres">{accuse.reference}</span></>} titre={accuse.nature === "bic" ? "ACCUSÉ DE RÉCEPTION D'UNE RÉCLAMATION" : "ACCUSÉ DE RÉCEPTION D'UNE PLAINTE"} />
           <p>Votre plainte, reçue le {fr(accuse.recueLe)} ({accuse.canalLibelle.toLowerCase()}), porte la référence <strong className="chiffres">{accuse.reference}</strong>. Rappelez-la pour suivre son traitement.</p>
           <p>Objet : {accuse.objet}</p>
-          <p>Une réponse vous sera donnée au plus tard le <strong className="chiffres">{fr(accuse.echeance)}</strong>. Sans réponse satisfaisante, vous pouvez saisir la Banque Centrale du Congo en citant cette référence (Instruction BCC n° 39, art. 5, 7 et 11). Le dépôt d'une plainte est gratuit.</p>
+          {accuse.nature === "bic"
+            ? <p>Votre réclamation sera transmise au bureau d'information sur le crédit {accuse.bureau} au plus tard le <strong className="chiffres">{fr(accuse.echeance)}</strong> (Instruction BCC n° 65, art. 22).</p>
+            : <p>Une réponse vous sera donnée au plus tard le <strong className="chiffres">{fr(accuse.echeance)}</strong>. Sans réponse satisfaisante, vous pouvez saisir la Banque Centrale du Congo en citant cette référence (Instruction BCC n° 39, art. 5, 7 et 11). Le dépôt d'une plainte est gratuit.</p>}
           <div className="releve-haut"><div><strong>Le plaignant</strong><br /><br />{accuse.plaignant}</div><div style={{ textAlign: "right" }}><strong>Reçu par</strong><br /><br />{accuse.enregistreePar}, {accuse.agence}</div></div>
           <MentionExemplaire x={imp.exemplaire} />
           <PiedDocument e={entete} />
@@ -198,7 +216,7 @@ function RapportPlaintes({ jour }: { jour: string }) {
         <p>Plaintes reçues : <strong className="chiffres">{r.total}</strong> · fondées : <strong className="chiffres">{r.suites.fondee}</strong> · non fondées : <strong className="chiffres">{r.suites.nonFondee}</strong> · en cours : <strong className="chiffres">{r.suites.enCours}</strong> · répondues hors délai : <strong className="chiffres">{r.suites.horsDelai}</strong></p>
         <div className="grille-cadres">{tableau("Provenance", r.provenances)}{tableau("Canal", r.canaux)}{tableau("Nature de l'opération", r.natures)}</div>
         <div className="actions-onglets"><button className="bouton secondaire" type="button" onClick={() => exporterExcel("plaintes", ["Référence", "Reçue le", "Plaignant", "Provenance", "Canal", "Nature", "Objet", "Suite", "Répondue le"],
-          r.plaintes.map((x) => [x.reference, fr(x.recueLe), x.plaignant, x.provenanceLibelle, x.canalLibelle, x.natureLibelle, x.objet, x.fondee === null ? "En cours" : x.fondee ? "Fondée" : "Non fondée", fr(x.repondueLe)]))}>Exporter</button></div>
+          r.plaintes.map((x) => [x.reference, fr(x.recueLe), x.plaignant, x.provenanceLibelle, x.canalLibelle, x.natureLibelle, x.objet, x.fondee === null ? (x.statut === "repondue" ? "Transmise au bureau" : "En cours") : x.fondee ? "Fondée" : "Non fondée", fr(x.repondueLe)]))}>Exporter</button></div>
       </>}
       <Textes sources={["Instr. BCC 39, art. 19 : rapport trimestriel à la BCC (Direction de la Surveillance des Intermédiaires Financiers) : nombre et dates, provenance, canaux, nature des transactions, suites"]} />
     </section>

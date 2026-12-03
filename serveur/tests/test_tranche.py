@@ -5313,6 +5313,42 @@ def test_plaintes(clients, journee):
     assert "nature de l'opération" in pl("2026-10-05", "virement").json()["message"]
 
 
+def test_plainte_bureau_credit(clients, journee):
+    """Instr. BCC 65, art. 21 et 22 (registre T388) : réclamation sur un rapport de bureau d'information sur le crédit, bureau concerné, accusé de réception,
+    transmission au bureau dans les cinq jours ouvrables de sa réception (hors samedi, dimanche et jours fériés), avec la référence de sa trace écrite"""
+    from datetime import date
+    from noyau.bd import executer
+    from noyau.cip import echeance
+    caisse, chef = clients["caisse"], clients["chef"]
+    assert echeance(date(2026, 12, 4), frozenset(), 5) == date(2026, 12, 11)                   # reçue un vendredi
+    assert echeance(date(2026, 12, 4), frozenset({date(2026, 12, 8)}), 5) == date(2026, 12, 14)
+    corps = {"recueLe": "2026-10-30", "tiersId": T("0412-000318"), "canal": "personne", "provenance": "guichet", "nature": "bic",
+             "objet": "Crédit soldé déclaré impayé", "bureau": "BIC Kinshasa"}
+    r = caisse.post("/api/plaintes", {**corps, "cle": cle(), "bureau": " "}, **H)
+    assert r.status_code == 422 and r.json()["message"] == "À remplir : bureau d'information sur le crédit concerné (Instr. BCC 65, art. 22)."
+    p = caisse.post("/api/plaintes", {**corps, "cle": cle()}, **H).json()
+    assert (p["natureLibelle"], p["bureau"], p["echeance"], p["enRetard"]) == ("Rapport d'un bureau d'information sur le crédit", "BIC Kinshasa", "2026-11-06", False)
+    executer("insert into jour_ferie (institution_id, date_ferie, description, annee) select institution_id, '2026-11-04', 'Essai', 2026 from utilisateur where login = 'jpmukendi'")
+    assert [y for y in chef.get("/api/plaintes?statut=recue", **H).json() if y["id"] == p["id"]][0]["echeance"] == "2026-11-09"
+    assert ident("select bureau from plainte where id = %s", (p["id"],)) == "BIC Kinshasa"
+    rep = lambda d: chef.post(f"/api/plaintes/{p['id']}/reponse", d, **H)
+    for d in ({"reponse": "LR-2026-41"}, {"repondueLe": "2026-11-05"}):
+        assert rep(d).json()["message"] == "À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22)."
+    for le in ("2026-10-29", "2026-11-06"):
+        assert rep({"repondueLe": le, "reponse": "LR-2026-41"}).json()["message"] == "La date de transmission ne peut pas précéder la réception ni dépasser la journée ouverte."
+    assert caisse.post(f"/api/plaintes/{p['id']}/reponse", {"repondueLe": "2026-11-05", "reponse": "LR-2026-41"}, **H).status_code == 403
+    r = rep({"repondueLe": "2026-11-05", "reponse": "LR-2026-41"}).json()
+    assert (r["statut"], r["fondee"], r["reponse"], r["repondueLe"], r["reparation"], r["echeanceReparation"]) == ("repondue", None, "LR-2026-41", "2026-11-05", "", "")
+    # les autres natures gardent leurs délais calendaires ; la base refuse une nature inconnue et une réclamation sans bureau
+    q = caisse.post("/api/plaintes", {**corps, "cle": cle(), "nature": "autre", "bureau": ""}, **H).json()
+    assert (q["echeance"], q["bureau"]) == ("2026-12-14", "")
+    import pytest
+    from django.db import IntegrityError, transaction
+    for sql in ("update plainte set nature = 'inconnue' where id = %s", "update plainte set bureau = null where id = %s"):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            executer(sql, (p["id"],))
+
+
 def test_plainte_unite_centrale(clients, journee):
     """Instr. BCC 39, art. 4 (registre T364) : le client peut s'adresser directement à l'Unité Centrale ; la plainte reçue par un utilisateur de
     « Toutes les agences » se rattache à l'agence cochée Siège, et l'Unité Centrale y répond"""

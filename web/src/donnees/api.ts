@@ -7347,21 +7347,22 @@ const bureauxCredit = {
 const CANAUX_PLAINTE: Record<string, string> = { personne: "En personne", lettre: "Lettre", fax: "Fax", courriel: "Courrier électronique", formulaire: "Formulaire en ligne", telephone: "Téléphone", autre: "Autre canal" };
 const PROVENANCES_PLAINTE: Record<string, string> = { siege: "Siège", agence: "Agence", guichet: "Guichet", autre: "Autre" };
 const NATURES_PLAINTE: Record<string, string> = { depot: "Dépôt", retrait: "Retrait", credit: "Crédit", gestion_compte: "Gestion de compte", frais: "Frais et commissions", accueil: "Accueil et service",
-  paiement: "Opération de paiement non autorisée ou mal exécutée", autre: "Autre" };
+  paiement: "Opération de paiement non autorisée ou mal exécutée", bic: "Rapport d'un bureau d'information sur le crédit", autre: "Autre" };
 const jourPlainte = () => journees.courante()?.date ?? aujourdhui();
 const plusJours = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // Loi 18/019, art. 45, al. 2 et art. 46 : trente jours calendaires pour une opération de paiement non autorisée ou mal exécutée ; Instr. BCC 39, art. 5 : 45 jours
 // Art. 15, al. 2 : réparation d'une plainte fondée portant sur une opération avec l'extérieur, dans les 45 jours ouvrables de la réponse (registre T365)
-const vuePlainte = (x: Plainte) => { const ech = plusJours(x.recueLe, x.nature === "paiement" ? 30 : 45); const nom = (id: number | null) => E.utilisateurs.find((u) => u.id === id)?.nom ?? "";
+// Instr. BCC 65, art. 22 : réclamation sur un rapport de bureau d'information sur le crédit, transmise au bureau dans les cinq jours ouvrables (registre T388)
+const vuePlainte = (x: Plainte) => { const ech = x.nature === "bic" ? echeanceCip(x.recueLe, 5) : plusJours(x.recueLe, x.nature === "paiement" ? 30 : 45); const nom = (id: number | null) => E.utilisateurs.find((u) => u.id === id)?.nom ?? "";
   const rep = x.fondee && x.operationExterieur ? echeanceCip(x.repondueLe, 45) : "";
   return { id: x.id, reference: x.reference, recueLe: x.recueLe, echeance: ech, enRetard: x.statut === "recue" && jourPlainte() > ech, tiersId: x.tiersId,
     membre: E.tiers.find((t) => t.id === x.tiersId)?.numero ?? "", plaignant: x.plaignant, contact: x.contact, canal: x.canal, canalLibelle: CANAUX_PLAINTE[x.canal]!,
-    provenance: x.provenance, provenanceLibelle: PROVENANCES_PLAINTE[x.provenance]!, nature: x.nature, natureLibelle: NATURES_PLAINTE[x.nature]!, objet: x.objet,
+    provenance: x.provenance, provenanceLibelle: PROVENANCES_PLAINTE[x.provenance]!, nature: x.nature, natureLibelle: NATURES_PLAINTE[x.nature]!, objet: x.objet, bureau: x.bureau ?? "",
     agence: E.agence.nom, enregistreePar: nom(x.enregistreePar), statut: x.statut, fondee: x.fondee, reponse: x.reponse, reparation: x.reparation,
     repondueLe: x.repondueLe, repondueePar: nom(x.repondueePar), operationExterieur: x.operationExterieur ?? null, repareeLe: x.repareeLe ?? "",
     echeanceReparation: rep, reparationEnRetard: !!rep && !x.repareeLe && jourPlainte() > rep }; };
 const plaintes = {
-  enregistrer(d: { cle: string; recueLe?: string; tiersId?: number | null; plaignant?: string; contact?: string; canal: string; provenance: string; nature: string; objet: string }) {
+  enregistrer(d: { cle: string; recueLe?: string; tiersId?: number | null; plaignant?: string; contact?: string; canal: string; provenance: string; nature: string; objet: string; bureau?: string }) {
     const u = exiger();
     const prec = E.plaintes.find((x) => x.cle === d.cle); if (prec) return vuePlainte(prec);
     const jour = jourPlainte(), recue = d.recueLe?.trim() || jour;
@@ -7373,13 +7374,14 @@ const plaintes = {
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
     if (!(d.canal in CANAUX_PLAINTE) || !(d.provenance in PROVENANCES_PLAINTE) || !(d.nature in NATURES_PLAINTE))
       throw new ErreurMetier("Choisir le canal, la provenance et la nature de l'opération (Instr. BCC 39, art. 10 et 19).");
+    if (d.nature === "bic" && !(d.bureau ?? "").trim()) throw new ErreurMetier("À remplir : bureau d'information sur le crédit concerné (Instr. BCC 65, art. 22).");
     // Art. 4 : reçue par l'Unité Centrale (utilisateur de « Toutes les agences »), la plainte se rattache à l'agence cochée Siège (registre T364). Comme le serveur.
     const agenceId = E.agence.id ?? E.agences.find((a) => a.siege && !a.supprime)?.id;
     if (agenceId == null) throw new ErreurMetier("Cocher l'agence Siège (Paramétrage > Info société > Agence) : la plainte reçue par l'Unité Centrale s'y rattache (Instr. BCC 39, art. 4).");
     const n = E.plaintes.filter((x) => x.recueLe.slice(0, 4) === recue.slice(0, 4)).length + 1;
     const x: Plainte = { id: prochain(E.plaintes), agenceId, reference: `PL-${recue.slice(0, 4)}-${String(n).padStart(6, "0")}`, cle: d.cle, recueLe: recue,
       tiersId: t?.id ?? null, plaignant, contact: (d.contact ?? "").trim(), canal: d.canal, provenance: d.provenance, nature: d.nature, objet: d.objet.trim(),
-      enregistreePar: u.id, statut: "recue", fondee: null, reponse: "", reparation: "", repondueLe: "", repondueePar: null };
+      enregistreePar: u.id, statut: "recue", fondee: null, reponse: "", reparation: "", repondueLe: "", repondueePar: null, ...(d.nature === "bic" ? { bureau: d.bureau!.trim() } : {}) };
     E.plaintes.push(x); enregistrer(); return vuePlainte(x);
   },
   lister(statut = "", du = "", au = "") {
@@ -7394,6 +7396,13 @@ const plaintes = {
     if (!u.roles.includes("chef_agence")) throw new ErreurMetier("Réservé au profil « chef d'agence » : la réponse engage l'institution.");   // le droit de l'écran ne suffit pas
     const x = E.plaintes.find((y) => y.id === id);
     if (!x || x.statut !== "recue") throw new ErreurMetier("Cette plainte n'attend plus de réponse.");
+    if (x.nature === "bic") {   // Instr. BCC 65, art. 22 : transmission au bureau, sa date et la référence de sa trace écrite ; ni « fondée » ni réparation
+      const jour = jourPlainte(), le = (d.repondueLe ?? "").trim(), ref = (d.reponse ?? "").trim();
+      if (!le || !ref) throw new ErreurMetier("À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22).");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(le) || le > jour || le < x.recueLe) throw new ErreurMetier("La date de transmission ne peut pas précéder la réception ni dépasser la journée ouverte.");
+      Object.assign(x, { statut: "repondue", reponse: ref, repondueLe: le, repondueePar: u.id });
+      enregistrer(); return vuePlainte(x);
+    }
     if (typeof d.fondee !== "boolean") throw new ErreurMetier("Dire si la plainte est fondée.");
     if (!(d.reponse ?? "").trim()) throw new ErreurMetier("À remplir : réponse au plaignant.");
     if (d.fondee && !(d.reparation ?? "").trim()) throw new ErreurMetier("Plainte fondée : décrire la réparation (Instr. BCC 39, art. 15).");

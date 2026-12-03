@@ -948,6 +948,26 @@ describe("journée de guichet", () => {
     await expect(api.plaintes.lister()).rejects.toThrow("Droit manquant");
   });
 
+  it("réclamation sur un rapport de bureau d'information sur le crédit (Instr. BCC 65, art. 21 et 22 ; registre T388) : bureau, cinq jours ouvrables, transmission et trace écrite, comme le serveur", async () => {
+    await journeeOuverte();
+    expect([echeanceCip("2026-12-04", 5)]).toEqual(["2026-12-11"]);   // reçue un vendredi
+    const corps = { recueLe: "2026-10-30", tiersId: 1, canal: "personne", provenance: "guichet", nature: "bic", objet: "Crédit soldé déclaré impayé", bureau: "BIC Kinshasa" };
+    await expect(api.plaintes.enregistrer({ cle: cle(), ...corps, bureau: " " })).rejects.toThrow("À remplir : bureau d'information sur le crédit concerné (Instr. BCC 65, art. 22).");
+    const p = await api.plaintes.enregistrer({ cle: cle(), ...corps });
+    expect([p.natureLibelle, p.bureau, p.echeance, p.enRetard]).toEqual(["Rapport d'un bureau d'information sur le crédit", "BIC Kinshasa", "2026-11-06", false]);
+    _etat().feries.push({ date: "2026-11-04", description: "Essai", exercice: 2026 });
+    expect((await api.plaintes.lister("recue")).find((x) => x.id === p.id)!.echeance).toBe("2026-11-09");   // un jour férié ne compte pas
+    await connecter("jpmukendi");
+    for (const d of [{ reponse: "LR-2026-41" }, { repondueLe: "2026-11-05" }])
+      await expect(api.plaintes.repondre(p.id, d)).rejects.toThrow("À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22).");
+    for (const le of ["2026-10-29", "2026-11-06"])
+      await expect(api.plaintes.repondre(p.id, { repondueLe: le, reponse: "LR-2026-41" })).rejects.toThrow("La date de transmission ne peut pas précéder la réception ni dépasser la journée ouverte.");
+    const r = await api.plaintes.repondre(p.id, { repondueLe: "2026-11-05", reponse: "LR-2026-41" });
+    expect([r.statut, r.fondee, r.reponse, r.repondueLe, r.reparation, r.echeanceReparation]).toEqual(["repondue", null, "LR-2026-41", "2026-11-05", "", ""]);
+    const q = await api.plaintes.enregistrer({ cle: cle(), ...corps, nature: "autre", bureau: "" });
+    expect([q.echeance, q.bureau]).toEqual(["2026-12-14", ""]);   // les autres natures gardent leurs délais calendaires
+  });
+
   it("plainte reçue par l'Unité Centrale (Instr. BCC 39, art. 4 ; registre T364) : rattachée à l'agence cochée Siège, comme le serveur", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");
