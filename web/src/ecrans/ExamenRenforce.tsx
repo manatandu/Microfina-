@@ -106,6 +106,7 @@ export default function ExamenRenforce() {
         {choisi && <div className="pile">
           <dl className="info-ligne-liste">
             <div className="info-ligne"><dt>Client</dt><dd>{choisi.client} ({choisi.membre})</dd></div>
+            {choisi.donneurOrdre && <div className="info-ligne"><dt>Donneur d'ordre</dt><dd>{choisi.donneurOrdre}</dd></div>}
             <div className="info-ligne"><dt>Opération</dt><dd>{choisi.typeLibelle}{choisi.compte ? `, compte ${choisi.compte}` : ""}</dd></div>
             <div className="info-ligne"><dt>Montant</dt><dd className="chiffres">{montant(choisi.montant, choisi.devise as Devise)} ({usd(choisi.montantUsd)})</dd></div>
             <div className="info-ligne"><dt>Espèces du jour, opération comprise</dt><dd className="chiffres">{usd(choisi.cumulUsd)}</dd></div>
@@ -155,8 +156,8 @@ function RapportExamen({ r }: { r: Rapport }) {
   const x = r.examen, e = r.entete, cl = r.client, dev = x.devise as Devise;
   const nom = cl.intitule || [cl.nom, cl.postnom, cl.prenom].filter(Boolean).join(" ");
   const lignes: [string, string][] = [
-    ["Examen n°", String(x.numero)], ["Date de l'opération", fr(x.date)], ["Client (donneur d'ordre)", `${nom} (n° ${x.membre})`],
-    ["Pièce d'identité", [cl.pieceType, cl.pieceNumero].filter(Boolean).join(" n° ")], ["Adresse", cl.adresse],
+    ["Examen n°", String(x.numero)], ["Date de l'opération", fr(x.date)], ["Client", `${nom} (n° ${x.membre})`],
+    ["Pièce d'identité", [cl.pieceType, cl.pieceNumero].filter(Boolean).join(" n° ")], ["Adresse", cl.adresse], ["Donneur d'ordre", x.donneurOrdre || nom],
     ["Opération", `${x.typeLibelle}${x.compte ? `, compte ${x.compte}` : ""}`], ["Montant", `${montant(x.montant, dev)} (${montantEnLettres(x.montant, dev)})`],
     ["Contre-valeur", usd(x.montantUsd)], ["Espèces du jour, opération comprise", usd(x.cumulUsd)],
     ["Origine des fonds", x.origineFonds], ["Destination des fonds", x.destinationFonds], ["Objet de l'opération", x.objet], ["Acteurs économiques", x.acteurs || "Aucun autre"],

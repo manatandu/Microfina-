@@ -286,6 +286,17 @@ describe("journée de guichet", () => {
     expect((await api.conformite.lister("a_declarer")).length).toBe(0);
   });
 
+  it("examen renforcé : le rapport porte le donneur d'ordre, vide quand le titulaire opère (loi 22/068, art. 54, al. 3 ; Instr. BCC 15 bis, art. 7)", async () => {
+    await journeeOuverte();
+    const d = { type: "depot" as const, tiersId: 1, compteId: 1, montant: 1000000, devise: "USD" };
+    const e = await api.conformite.demander({ ...d, cle: cle(), donneurOrdre: "  Kabongo   Paul " });
+    expect(e.donneurOrdre).toBe("Kabongo Paul");
+    expect((await api.conformite.demander({ ...d, cle: cle(), montant: 1100000 })).donneurOrdre).toBe("");   // le titulaire verse lui-même
+    await connecter("rngoy");
+    expect((await api.conformite.lister("a_examiner")).map((x) => x.donneurOrdre)).toEqual(["", "Kabongo Paul"]);
+    expect((await api.conformite.rapport(e.id)).examen.donneurOrdre).toBe("Kabongo Paul");
+  });
+
   it("examen renforcé : les espèces du client se cumulent dans toutes les agences, à la même date comptable (Instr. BCC 15 bis, art. 1er ; registre E01-1)", async () => {
     const { s } = await journeeOuverte();
     const depot = (m: number) => api.guichet.depot({ cle: cle(), compteId: 1, montant: m, coupures: { 100: m / 10000 } });

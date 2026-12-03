@@ -51,7 +51,8 @@ def vue(x: dict) -> dict:
             "origineFonds": x["origine_fonds"] or "", "destinationFonds": x["destination_fonds"] or "", "objet": x["objet"] or "", "acteurs": x["acteurs"] or "",
             "observations": x["observations"] or "", "examinePar": nom_utilisateur(x["examine_par"]) if x["examine_par"] else "",
             "examineLe": x["examine_le"].isoformat()[:10] if x["examine_le"] else "", "operationFaite": x["operation_id"] is not None,
-            "declareLe": x["declare_le"].isoformat() if x["declare_le"] else "", "referenceDeclaration": x["reference_declaration"] or ""}
+            "declareLe": x["declare_le"].isoformat() if x["declare_le"] else "", "referenceDeclaration": x["reference_declaration"] or "",
+            "donneurOrdre": x["donneur_ordre"] or ""}
 
 
 def demander(u: dict, d: dict) -> dict:
@@ -91,10 +92,12 @@ def demander(u: dict, d: dict) -> dict:
         raise ErreurMetier("Cette opération attend déjà l'examen de la conformité.")
     verrou_numero("examen_renforce", u["institution_id"])
     n = int(valeur("select coalesce(max(numero), 0) + 1 from examen_renforce where institution_id = %s", (u["institution_id"],)))
+    # Loi 22/068, art. 54, al. 3 : le rapport porte l'identité du donneur d'ordre ; vide quand le titulaire opère lui-même
+    donneur = " ".join(str(d.get("donneurOrdre") or "").split()) or None
     eid = valeur("""insert into examen_renforce (institution_id, numero, cle_idempotence, tiers_id, journee_id, type_operation, compte_id, montant, devise,
-                    montant_usd, cumul_usd, motif_demande, demande_par) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                    montant_usd, cumul_usd, motif_demande, demande_par, donneur_ordre) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], n, cle, t["id"], j["id"], type_, cid, m, devise, round(usd, 2), round(cumul, 2),
-                  str(d.get("motif") or "").strip() or None, u["id"]))
+                  str(d.get("motif") or "").strip() or None, u["id"], donneur))
     return vue(une("select * from examen_renforce where id = %s", (eid,)))
 
 

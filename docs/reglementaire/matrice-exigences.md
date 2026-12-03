@@ -292,6 +292,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 |---|---|---|---|---|
 | Instr. BCC 15 bis, art. 1er ; loi 22/068, art. 23, al. 1 | Somme en espèces « globalement égale ou supérieure » à 10 000 USD : cumul du client dans toutes les agences, à la même date comptable | E01 Examen renforcé ; S74 ; S82 | services.especes_du_jour_usd (registre T302) | en place |
 | Instr. BCC 15 bis, art. 4, 6 et 7 | Octroi d'un crédit en espèces au seuil : examen particulier, autorisation par l'institution, rapport à la CENAREF | S75 Déblocage ; E01 Examen renforcé | DeblocageCredit.tsx (boiteOperation, type deblocage_credit, net remis) ; deblocage.py et conformite.autorisation (registre T303) | en place |
+| Loi 22/068, art. 54, al. 3 ; Instr. BCC 15 bis, art. 7 | Rapport confidentiel de l'examen : identité du donneur d'ordre | E01 Examen renforcé ; S74 ; S76 | examen_renforce.donneur_ordre (migration 0243) ; conformite.demander et vue ; Guichet.tsx, RemboursementCredit.tsx, ExamenRenforce.tsx (registre T304) | en place |
 
 ## Sources retenues (21/11/2026)
 

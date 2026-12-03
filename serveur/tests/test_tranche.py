@@ -3869,6 +3869,18 @@ def test_examen_renforce(clients, journee):
     assert e2.status_code == 403                                                                      # le chef n'a pas le guichet
 
 
+def test_examen_donneur_ordre(clients, journee):
+    """Loi 22/068, art. 54, al. 3 ; Instr. BCC 15 bis, art. 7 : le rapport confidentiel porte l'identité du donneur d'ordre ; vide quand le titulaire opère"""
+    caisse, conf = clients["caisse"], clients["conf"]
+    d = {"type": "depot", "tiersId": T("0412-000318"), "compteId": C("0412-000318-01"), "montant": 1000000, "devise": "USD"}
+    e = caisse.post("/api/conformite/examens", {**d, "cle": cle(), "donneurOrdre": "  Kabongo   Paul "}, **H).json()
+    assert e["donneurOrdre"] == "Kabongo Paul"
+    assert [x["donneurOrdre"] for x in conf.get("/api/conformite/examens?statut=a_examiner", **H).json()] == ["Kabongo Paul"]
+    assert conf.get(f"/api/conformite/examens/{e['id']}/rapport", **H).json()["examen"]["donneurOrdre"] == "Kabongo Paul"
+    e2 = caisse.post("/api/conformite/examens", {**d, "cle": cle(), "montant": 1100000}, **H).json()   # le titulaire verse lui-même
+    assert e2["donneurOrdre"] == ""
+
+
 def test_examen_cumul_toutes_agences(clients, journee):
     """Instr. BCC 15 bis, art. 1er (somme « globalement égale ou supérieure ») ; loi 22/068, art. 23, al. 1 ; registre E01-1 : les espèces du client se
     cumulent dans toutes les agences de l'institution, à la même date comptable"""

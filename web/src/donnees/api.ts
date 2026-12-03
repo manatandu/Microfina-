@@ -5839,7 +5839,8 @@ const vueExamen = (x: Examen) => { const t = E.tiers.find((y) => y.id === x.tier
     compte: E.comptes.find((c) => c.id === x.compteId)?.numero ?? "", montant: x.montant, devise: x.devise, montantUsd: x.montantUsd, cumulUsd: x.cumulUsd,
     date: E.journees.find((j) => j.id === x.journeeId)?.date ?? "", motifDemande: x.motifDemande, demandePar: nom(x.demandePar), statut: x.statut,
     origineFonds: x.origineFonds, destinationFonds: x.destinationFonds, objet: x.objet, acteurs: x.acteurs, observations: x.observations,
-    examinePar: nom(x.examinePar), examineLe: x.examineLe, operationFaite: x.operationId !== null, declareLe: x.declareLe, referenceDeclaration: x.referenceDeclaration }; };
+    examinePar: nom(x.examinePar), examineLe: x.examineLe, operationFaite: x.operationId !== null, declareLe: x.declareLe, referenceDeclaration: x.referenceDeclaration,
+    donneurOrdre: x.donneurOrdre ?? "" }; };
 // Écart E02 : personnes politiquement exposées (Instr. BCC 15, art. 41, 60, 64, 65 ; Instr. BCC 52, art. 26). Mêmes règles que noyau/conformite.py.
 const ppePersonne = (tid: number) => { const t = E.tiers.find((x) => x.id === tid); if (!t?.personneExposee) return false;
   const fin = E.dossiersPpe.find((x) => x.tiersId === tid)?.finFonction; if (!fin) return true;
@@ -6988,7 +6989,7 @@ const soupcons = {
 
 const conformite = {
   /** Le caissier transmet l'opération à la conformité : elle attend l'examen */
-  demander(d: { cle: string; type: Examen["type"]; tiersId: number; compteId?: number | null; montant: number; devise: string; motif?: string }) {
+  demander(d: { cle: string; type: Examen["type"]; tiersId: number; compteId?: number | null; montant: number; devise: string; motif?: string; donneurOrdre?: string }) {
     const u = exiger();
     const prec = E.examens.find((x) => x.cle === d.cle); if (prec) return vueExamen(prec);
     if (!(d.type in TYPES_EXAMEN)) throw new ErreurMetier("Type d'opération inconnu.");
@@ -7003,7 +7004,8 @@ const conformite = {
     const x: Examen = { id: prochain(E.examens), numero: E.examens.reduce((m, y) => Math.max(m, y.numero), 0) + 1, cle: d.cle, tiersId: t.id, journeeId: j.id, type: d.type,
       compteId: d.compteId ?? null, montant: d.montant, devise: d.devise as Devise, montantUsd: Math.round(usd * 100) / 100, cumulUsd: Math.round(cumul * 100) / 100,
       motifDemande: (d.motif ?? "").trim(), demandePar: u.id, statut: "a_examiner", origineFonds: "", destinationFonds: "", objet: "", acteurs: "", observations: "",
-      examinePar: null, examineLe: "", operationId: null, declareLe: "", referenceDeclaration: "" };
+      examinePar: null, examineLe: "", operationId: null, declareLe: "", referenceDeclaration: "",
+      donneurOrdre: (d.donneurOrdre ?? "").split(/\s+/).filter(Boolean).join(" ") };   // loi 22/068, art. 54, al. 3 ; vide : le titulaire opère lui-même
     E.examens.push(x); enregistrer(); return vueExamen(x);
   },
   lister(statut = "") {

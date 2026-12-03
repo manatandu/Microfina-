@@ -214,7 +214,8 @@ export function RemboursementGuichet() {
           remettant: autre ? remettantSaisi(remettant) : null });
         setFait(o); setFiche("recu");
       } catch (x) {
-        setBoite(boiteOperation(x, { type: "remboursement_credit", tiersId: d!.tiersId, compteId: null, montant: totalComptage(coupures) || e.m!, devise: dv, motif: "" }, setBoite));
+        setBoite(boiteOperation(x, { type: "remboursement_credit", tiersId: d!.tiersId, compteId: null, montant: totalComptage(coupures) || e.m!, devise: dv, motif: "",
+          donneurOrdre: autre ? e.mandataire.trim() : "" }, setBoite));   // loi 22/068, art. 54, al. 3
       }
     } });
   }

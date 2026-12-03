@@ -172,7 +172,10 @@ export default function GuichetDepotRetrait() {
     const manque = !t ? "N° client" : !c ? "N° compte" : !m ? "Montant" : "";
     if (manque) { setBoite({ type: "erreur", message: `À remplir : ${manque}.` }); return; }
     if (!billetageBon(coupures, m)) return;   // le bouton dit l'écart du billetage (aria-describedby)
-    const personne: [string, string] = op === "depot" ? ["Versé par", mandataire.trim() || "Le titulaire"] : ["Remis à", procurationId ? (() => { const x = procurations.find((y) => y.id === procurationId); return x ? [x.nom, x.postnom, x.prenom].filter(Boolean).join(" ") : ""; })() : "Le titulaire"];
+    const parProcuration = procurationId ? (() => { const x = procurations.find((y) => y.id === procurationId); return x ? [x.nom, x.postnom, x.prenom].filter(Boolean).join(" ") : ""; })() : "";
+    const personne: [string, string] = op === "depot" ? ["Versé par", mandataire.trim() || "Le titulaire"] : ["Remis à", parProcuration || "Le titulaire"];
+    // Loi 22/068, art. 54, al. 3 : le rapport de l'examen renforcé porte le donneur d'ordre ; vide quand le titulaire opère lui-même
+    const donneurOrdre = op === "depot" ? (autre ? mandataire.trim() : "") : parProcuration;
     setBoite({ type: "confirmation", message: recapitulatif(cadre, [["Client", `${nomComplet(t!)} (${t!.numero})`], ["Compte", c!.numero], ["Montant", montant(m!, devise)], ["En lettres", montantEnLettres(m!, devise)], personne, ["Motif", motif.trim()]]), oui: async () => {
       try {
         const corps = { cle, compteId: c!.id, montant: m!, coupures, mandataire, motif };
@@ -185,7 +188,7 @@ export default function GuichetDepotRetrait() {
         }
         setFait(o); setRecu(true);   // le reçu s'ouvre d'office (plan 4.3 ; Instr. BCC 40, art. 13)
         if (o.avertissement) setBoite({ type: "succes", message: o.avertissement, garder: true });
-      } catch (x) { setBoite(boiteOperation(x, { type: op === "depot" ? "depot" : "retrait", tiersId: t!.id, compteId: c!.id, montant: m!, devise: c!.devise, motif }, setBoite)); }
+      } catch (x) { setBoite(boiteOperation(x, { type: op === "depot" ? "depot" : "retrait", tiersId: t!.id, compteId: c!.id, montant: m!, devise: c!.devise, motif, donneurOrdre }, setBoite)); }
     } });
   }
 

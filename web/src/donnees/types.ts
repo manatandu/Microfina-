@@ -297,6 +297,7 @@ export interface Examen {
   compteId: number | null; montant: number; devise: Devise; montantUsd: number; cumulUsd: number; motifDemande: string; demandePar: number;
   statut: "a_examiner" | "autorise" | "refuse"; origineFonds: string; destinationFonds: string; objet: string; acteurs: string; observations: string;
   examinePar: number | null; examineLe: string; operationId: number | null; declareLe: string; referenceDeclaration: string;
+  donneurOrdre?: string;   // loi 22/068, art. 54, al. 3 : identité du donneur d'ordre au rapport ; vide quand le titulaire opère lui-même
 }
 /** Écart E02 : dossier d'une personne politiquement exposée (Instr. BCC 15, art. 41, 64, 65) */
 export interface DossierPpe { tiersId: number; categorie?: string; qualite?: string; fonction: string; finFonction: string; originePatrimoine: string; saisiPar: number; autorisePar: number | null; autoriseLe: string; informeLe: string; referenceCenaref: string }
