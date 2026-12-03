@@ -7940,3 +7940,33 @@ def test_gel_virement_suspendu_art163(clients, journee):
     assert [(x["source"], x["id"], x["statut"]) for x in l] == [("banque", p["id"], "suspendue"), ("banque", v["id"], "suspendue"),
                                                                 ("compta", avant["id"], "suspendue"), ("compta", o["id"], "visee")]
     assert [x["informer"] for x in l if x["source"] == "banque"] == ["le CONASAFIC", "le requérant et la CENAREF"]
+
+
+def test_declarations_systematiques_virements(clients, journee):
+    """Loi 22/068, art. 92 bis, al. 3 (loi 25/048) : toute opération, virements entre comptes compris (registre T310). Un compte à compte de 12 000 USD :
+    sortie de l'émetteur, entrée du récepteur, mode « Virement entre comptes » ; un intérêt crédité seul sur un compte n'en est pas une."""
+    import uuid
+    from datetime import date
+    from noyau.bd import valeur
+    from noyau.declarations_systematiques import _mouvements
+    from noyau.services import charger_utilisateur, nouvelle_piece, poster
+    j, _ = journee
+    compta, conf = clients["compta"], clients["conf"]
+    kalala, mwamba, k, r = T("0412-000318"), T("0412-000319"), C("0412-000318-01"), C("0412-000319-01")
+    u = charger_utilisateur(valeur("select id from utilisateur where login = 'plumbala'"))
+    total = lambda tid, sens: _mouvements(u, date(2026, 11, 1), date(2026, 12, 1)).get((tid, sens), {"total": 0.0})["total"]
+    avant = total(kalala, "entree")
+    poster(u, journal="OD", journee_id=j["id"], libelle="Intérêts du mois", piece=nouvelle_piece(u, "OD", date.fromisoformat(j["date"])), evenement="operation_comptable",
+           cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=[{"compte": "610", "sens": "D", "devise": "USD", "montant": 1300000},
+                                                                {"compte": "330", "contrat": f"depot:{k}", "sens": "C", "devise": "USD", "montant": 1300000}])
+    assert total(kalala, "entree") == avant                       # un intérêt crédité seul sur un compte : aucune ligne
+    sortie, entree = total(kalala, "sortie"), total(mwamba, "entree")
+    o = compta.post(f"{OC}/compte-a-compte", {"cle": cle(), "onglet": "dav", "emetteurId": k, "recepteurId": r, "montant": 1200000,
+                                              "ordreClient": "Ordre de virement du 05/11/2026"}, **H).json()
+    assert o.get("statut") == "saisie", o
+    viser_valider(clients, o["id"])
+    comptabiliser_journee(clients, journee)
+    assert (total(kalala, "sortie") - sortie, total(mwamba, "entree") - entree) == (pytest.approx(12000), pytest.approx(12000))
+    l = {(x["tiersId"], x["sens"]): x for x in conf.get("/api/conformite/systematiques?annee=2026&mois=11", **H).json()["lignes"]}
+    assert ("Virement entre comptes" in l[(kalala, "sortie")]["modes"], l[(kalala, "sortie")]["statut"]) == (True, "a_declarer")
+    assert "Virement entre comptes" in l[(mwamba, "entree")]["modes"]

@@ -3985,6 +3985,24 @@ describe("journée de guichet", () => {
   const compteDe = (numeroClient: string, devise: string) => { const t = _etat().tiers.find((x) => x.numero === numeroClient)!;
     return { tid: t.id, c: _etat().comptes.filter((x) => x.tiersId === t.id && x.devise === devise && !x.closLe).sort((a, b) => a.numero.localeCompare(b.numero))[0]! }; };
 
+  it("déclarations systématiques, virements entre comptes (loi 22/068, art. 92 bis, al. 3 ; registre T310) : compte à compte de 12 000 USD, un intérêt seul n'en est pas, comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    const k = compteDe("0412-000318", "USD"), r = compteDe("0412-000319", "USD");
+    const etat = async (tid: number, sens: string) => { await connecter("rngoy"); const l = (await api.conformite.systematiques(2026, 11)).lignes.find((x) => x.tiersId === tid && x.sens === sens);
+      await connecter("plumbala"); return l; };
+    const avant = await etat(k.tid, "entree");
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Intérêts du mois", piece: "ESSAI-T310", saisiPar: 3, validePar: 3, lignes: [
+      { compte: "610", sens: "D", devise: "USD", montant: 1300000, montantCdf: 1300000 * 2850 }, { compte: k.c.pcci, sens: "C", devise: "USD", montant: 1300000, montantCdf: 1300000 * 2850, contrat: `depot:${k.c.id}` }] });
+    expect(await etat(k.tid, "entree")).toEqual(avant);   // un intérêt crédité seul sur un compte : aucune ligne
+    const o = await api.operationsCompta.enregistrerCompteACompte({ cle: cle(), onglet: "dav", emetteurId: k.c.id, recepteurId: r.c.id, montant: 1200000, ordreClient: "Ordre de virement du 05/11/2026" });
+    expect(o.statut).toBe("saisie");
+    await viserValider(o.id);
+    await comptabiliserJournee(j.id, s.id);
+    const sortie = (await etat(k.tid, "sortie"))!, entree = (await etat(r.tid, "entree"))!;
+    expect([sortie.modes.includes("Virement entre comptes"), sortie.statut, sortie.totalUsd >= 12000]).toEqual([true, "a_declarer", true]);
+    expect([entree.modes.includes("Virement entre comptes"), entree.totalUsd >= 12000]).toEqual([true, true]);
+  });
+
   it("saisie d'écriture (S109, p. 128 et 129) : lignes ajoutées une à une, visa (S113), validation (S114), comptabilisation (S111), journaux comptables (S115)", async () => {
     const { j, s } = await journeeOuverte();
     await expect(api.operationsCompta.lire()).rejects.toThrow("Droit manquant");

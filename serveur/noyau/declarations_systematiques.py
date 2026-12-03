@@ -2,9 +2,12 @@
 systématique à la Cellule nationale des renseignements financiers de toute opération, qu'il s'agisse d'une ou plusieurs opérations apparaissant
 liées, dont le montant atteint le seuil visé à l'alinéa 1er de l'article 23 » (10 000 USD). Confrontation du 21/11/2026, E5.
 
-Ce que l'état retient (registre T38) :
+Ce que l'état retient (registre T38 ; périmètre « toute opération », registre T310) :
 - toute entrée ou sortie de fonds d'un client, en espèces ou par la banque : une écriture qui mouvemente la caisse (57) ou une banque (56)
-  et un contrat du client (compte d'épargne, crédit, parts) ; les mouvements internes (intérêts, frais, virement entre deux comptes) n'en sont pas ;
+  et un contrat du client (compte d'épargne, crédit, parts) ;
+- les virements entre comptes, sans caisse ni banque : une écriture qui mouvemente au moins deux contrats de clients (compte à compte, tontine
+  vers DAV, domiciliation, prélèvement automatique, déblocage ou remboursement par l'épargne) ; le débit d'un compte de dépôt ou de parts est une
+  sortie de son titulaire, le crédit une entrée. Une écriture qui ne touche qu'un contrat de client (intérêts, frais) n'en est pas ;
 - « opérations liées » : la loi ne fixe pas de durée. Pratique retenue : cumul par client et par sens (entrées d'un côté, sorties de l'autre)
   sur le mois civil, comme la communication systématique française (Code monétaire et financier, art. R. 561-31-2) ; l'examen renforcé avant
   l'opération garde son cumul sur la journée (conformite.py) ;
@@ -18,7 +21,7 @@ from .bd import ErreurMetier, executer, lignes, une, valeur
 from .services import SEUIL_ESPECES_USD, cours, exiger, journee_courante, nom_utilisateur, titulaire
 
 SENS = {"entree": "Entrées de fonds", "sortie": "Sorties de fonds"}
-MODES = {"especes": "Espèces", "banque": "Banque"}
+MODES = {"especes": "Espèces", "banque": "Banque", "virement": "Virement entre comptes"}
 
 
 def _periode(annee, mois) -> tuple[int, int, date, date]:
@@ -36,15 +39,17 @@ def _mouvements(u: dict, du: date, au: date) -> dict:
         with ecr as (
           select e.id, jc.date_comptable as jour,
                  sum(case when c.numero like '57%%' or c.numero like '56%%' then case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end else 0 end) as tresorerie,
-                 bool_or(c.numero like '57%%') as especes, bool_or(c.numero like '56%%') as banque
+                 bool_or(c.numero like '57%%') as especes, bool_or(c.numero like '56%%') as banque,
+                 count(distinct l.contrat_ref) filter (where l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$') as contrats
           from ecriture e join journee_comptable jc on jc.id = e.journee_id join ligne_ecriture l on l.ecriture_id = e.id join compte c on c.id = l.compte_id
           where e.institution_id = %s and jc.date_comptable >= %s and jc.date_comptable < %s and e.type = 'normale'
             and not exists (select 1 from ecriture x where x.contre_passe_id = e.id)
           group by e.id, jc.date_comptable)
-        select ecr.id, ecr.jour, ecr.tresorerie, ecr.especes, ecr.banque, l.contrat_ref, l.montant_cdf
+        select ecr.id, ecr.jour, ecr.tresorerie, ecr.especes, ecr.banque, l.contrat_ref, l.montant_cdf, l.sens
         from ecr join ligne_ecriture l on l.ecriture_id = ecr.id
-        where ecr.tresorerie <> 0 and l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$'
-          and ((ecr.tresorerie > 0 and l.sens = 'C') or (ecr.tresorerie < 0 and l.sens = 'D'))
+        where (ecr.tresorerie <> 0 and l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$'
+               and ((ecr.tresorerie > 0 and l.sens = 'C') or (ecr.tresorerie < 0 and l.sens = 'D')))
+           or (not ecr.especes and not ecr.banque and ecr.contrats >= 2 and l.contrat_ref ~ '^(depot|parts):[0-9]+$')
         order by ecr.jour, ecr.id""", (u["institution_id"], du, au))
     depots = {r["id"]: r["tiers_id"] for r in lignes("select id, tiers_id from compte_depot where institution_id = %s", (u["institution_id"],))}
     credits = {r["id"]: r["tiers_id"] for r in lignes("select id, tiers_id from credit")}
@@ -57,8 +62,10 @@ def _mouvements(u: dict, du: date, au: date) -> dict:
             continue
         if r["jour"] not in taux:
             taux[r["jour"]] = cours("USD", r["jour"])
-        cle = (r["id"], tid, "entree" if r["tresorerie"] > 0 else "sortie")
-        x = par_op.setdefault(cle, {"usd": 0.0, "especes": r["especes"], "banque": r["banque"]})
+        virement = not r["especes"] and not r["banque"]          # loi 22/068, art. 92 bis, al. 3 : toute opération (registre T310)
+        sens = ("entree" if r["sens"] == "C" else "sortie") if virement else ("entree" if r["tresorerie"] > 0 else "sortie")
+        cle = (r["id"], tid, sens)
+        x = par_op.setdefault(cle, {"usd": 0.0, "especes": r["especes"], "banque": r["banque"], "virement": virement})
         x["usd"] += r["montant_cdf"] / 100 / taux[r["jour"]]
     cumul: dict = {}
     for (_, tid, sens), x in par_op.items():
@@ -66,7 +73,7 @@ def _mouvements(u: dict, du: date, au: date) -> dict:
         c["operations"] += 1
         c["total"] += x["usd"]
         c["max"] = max(c["max"], x["usd"])
-        c["modes"] |= {k for k in ("especes", "banque") if x[k]}
+        c["modes"] |= {k for k in MODES if x[k]}
     return cumul
 
 
@@ -90,7 +97,7 @@ def etat(u: dict, annee, mois) -> dict:
         statut = "a_declarer" if not ds else ("declaree" if float(ds[-1]["total_usd"]) >= total else "a_completer")
         sortie.append({"tiersId": tid, "membre": valeur("select numero from tiers where id = %s", (tid,)), "client": titulaire(tid), "sens": sens, "sensLibelle": SENS[sens],
                        "operations": c["operations"], "totalUsd": total, "plusGrosseUsd": round(c["max"], 2),
-                       "modes": ", ".join(MODES[k] for k in ("especes", "banque") if k in c["modes"]), "statut": statut,
+                       "modes": ", ".join(MODES[k] for k in MODES if k in c["modes"]), "statut": statut,
                        "declarations": [{"date": d["declare_le"].isoformat(), "reference": d["reference"], "totalUsd": float(d["total_usd"]),
                                          "par": nom_utilisateur(d["declare_par"])} for d in ds]})
     sortie.sort(key=lambda x: (x["membre"] or "", x["sens"]))

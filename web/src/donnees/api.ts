@@ -6962,7 +6962,8 @@ const plaintes = {
 };
 // ---------- Déclarations systématiques à la CENAREF (loi 22/068, art. 92 bis, al. 3, inséré par la loi 25/048 ; confrontation du 21/11/2026, E5) ----------
 // Toute entrée ou sortie de fonds d'un client, en espèces ou par la banque : une écriture qui mouvemente la caisse (57) ou une banque (56) et un contrat
-// du client (épargne, crédit, parts). « Opérations liées » : cumul par client et par sens sur le mois civil (registre T38 ; pratique française,
+// du client (épargne, crédit, parts) ; les virements entre comptes, sans caisse ni banque, qui mouvementent au moins deux contrats de clients (débit d'un
+// compte de dépôt ou de parts : sortie ; crédit : entrée ; registre T310). « Opérations liées » : cumul par client et par sens sur le mois civil (registre T38 ; pratique française,
 // Code monétaire et financier, art. R. 561-31-2). Une écriture contre-passée et sa contre-passation ne comptent pas. Comme le serveur
 // (declarations_systematiques.py).
 const SENS_SYSTEMATIQUE = { entree: "Entrées de fonds", sortie: "Sorties de fonds" } as const;
@@ -6973,26 +6974,32 @@ function periodeSystematique(annee: unknown, mois: unknown) {
   return { a, m, du: `${a}-${z(m)}-01`, au: m === 12 ? `${a + 1}-01-01` : `${a}-${z(m + 1)}-01` };
 }
 function mouvementsSystematiques(du: string, au: string) {
-  const cumul = new Map<string, { tiersId: number; sens: "entree" | "sortie"; operations: number; total: number; max: number; especes: boolean; banque: boolean }>();
+  const cumul = new Map<string, { tiersId: number; sens: "entree" | "sortie"; operations: number; total: number; max: number; especes: boolean; banque: boolean; virement: boolean }>();
   const contrePassees = new Set(E.ecritures.flatMap((e) => (e.contrePasseId ? [e.contrePasseId] : [])));
   for (const e of E.ecritures) {
     const jour = dateJournee(e.journeeId);
     if (jour < du || jour >= au || e.type || contrePassees.has(e.id)) continue;
     const treso = e.lignes.filter((l) => l.compte.startsWith("57") || l.compte.startsWith("56"));
     const solde = treso.reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
-    if (solde === 0) continue;
-    const sens = solde > 0 ? "entree" as const : "sortie" as const, taux = coursDe("USD", jour);
-    const parClient = new Map<number, number>();
+    const contrats = new Set(e.lignes.map((l) => l.contrat ?? "").filter((c) => /^(depot|credit|parts):\d+$/.test(c)));
+    const virement = !treso.length && contrats.size >= 2;   // loi 22/068, art. 92 bis, al. 3 : toute opération (registre T310)
+    if (solde === 0 && !virement) continue;
+    const taux = coursDe("USD", jour);
+    const parClient = new Map<string, { tid: number; sens: "entree" | "sortie"; usd: number }>();
     for (const l of e.lignes) {
       const c = /^(depot|credit|parts):(\d+)$/.exec(l.contrat ?? "");
-      if (!c || l.sens !== (sens === "entree" ? "C" : "D")) continue;
+      if (!c || (virement && c[1] === "credit")) continue;
+      const sens = virement ? (l.sens === "C" ? "entree" as const : "sortie" as const) : solde > 0 ? "entree" as const : "sortie" as const;
+      if (!virement && l.sens !== (sens === "entree" ? "C" : "D")) continue;
       const n = Number(c[2]), tid = c[1] === "parts" ? n : c[1] === "depot" ? E.comptes.find((x) => x.id === n)?.tiersId : E.credits.find((x) => x.id === n)?.tiersId;
-      if (tid !== undefined) parClient.set(tid, (parClient.get(tid) ?? 0) + l.montantCdf / 100 / taux);
+      if (tid === undefined) continue;
+      const k = `${tid}:${sens}`, y = parClient.get(k) ?? { tid, sens, usd: 0 };
+      y.usd += l.montantCdf / 100 / taux; parClient.set(k, y);
     }
-    for (const [tid, usd] of parClient) {
-      const cle = `${tid}:${sens}`, x = cumul.get(cle) ?? { tiersId: tid, sens, operations: 0, total: 0, max: 0, especes: false, banque: false };
+    for (const { tid, sens, usd } of parClient.values()) {
+      const cle = `${tid}:${sens}`, x = cumul.get(cle) ?? { tiersId: tid, sens, operations: 0, total: 0, max: 0, especes: false, banque: false, virement: false };
       x.operations += 1; x.total += usd; x.max = Math.max(x.max, usd);
-      x.especes ||= treso.some((l) => l.compte.startsWith("57")); x.banque ||= treso.some((l) => l.compte.startsWith("56"));
+      x.especes ||= treso.some((l) => l.compte.startsWith("57")); x.banque ||= treso.some((l) => l.compte.startsWith("56")); x.virement ||= virement;
       cumul.set(cle, x);
     }
   }
@@ -7008,10 +7015,10 @@ const declarationsSystematiques = {
     const cles = new Set([...[...cumul].filter(([, c]) => c.total >= SEUIL_ESPECES_USD).map(([k]) => k), ...notees.map((d) => `${d.tiersId}:${d.sens}`)]);
     const lignes = [...cles].map((cle) => {
       const [t0, sens] = cle.split(":") as [string, "entree" | "sortie"], tiersId = Number(t0), t = E.tiers.find((x) => x.id === tiersId)!;
-      const c = cumul.get(cle) ?? { operations: 0, total: 0, max: 0, especes: false, banque: false };
+      const c = cumul.get(cle) ?? { operations: 0, total: 0, max: 0, especes: false, banque: false, virement: false };
       const ds = notees.filter((d) => d.tiersId === tiersId && d.sens === sens), total = arrondi2(c.total);
       return { tiersId, membre: t.numero, client: titulaire(t), sens, sensLibelle: SENS_SYSTEMATIQUE[sens], operations: c.operations, totalUsd: total, plusGrosseUsd: arrondi2(c.max),
-        modes: [c.especes && "Espèces", c.banque && "Banque"].filter(Boolean).join(", "),
+        modes: [c.especes && "Espèces", c.banque && "Banque", c.virement && "Virement entre comptes"].filter(Boolean).join(", "),
         statut: !ds.length ? "a_declarer" as const : ds.at(-1)!.totalUsd >= total ? "declaree" as const : "a_completer" as const,
         declarations: ds.map((d) => ({ date: d.declareLe, reference: d.reference, totalUsd: d.totalUsd, par: E.utilisateurs.find((u) => u.id === d.declarePar)?.nom ?? "" })) };
     }).sort((x, y) => x.membre.localeCompare(y.membre) || x.sens.localeCompare(y.sens));
