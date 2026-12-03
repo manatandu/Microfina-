@@ -12,7 +12,8 @@ from .fuseau import jour_agence
 TYPES = {"ouverture_compte": "Ouverture de compte", "cloture_compte": "Clôture de compte", "nouveau_client": "Nouveau client", "modification_client": "Client modifié",
          "saisie_blocage": "Saisie, blocage ou avis à tiers détenteur", "incident_paiement": "Incident de paiement",
          "regularisation_incident": "Régularisation d'un incident de paiement", "interdiction_judiciaire": "Interdiction judiciaire",
-         "levee_interdiction_judiciaire": "Levée d'une interdiction judiciaire"}
+         "levee_interdiction_judiciaire": "Levée d'une interdiction judiciaire", "nouveau_mandataire": "Nouveau mandataire", "fin_mandat": "Fin de mandat",
+         "deces_client": "Décès d'un client", "cessation_personne_morale": "Cessation d'activité ou liquidation"}
 # Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur déclarés immédiatement ; les blocages en garantie d'un crédit
 # ou d'un engagement par signature sont des sûretés, pas des mesures conservatoires : ils n'entrent pas
 HORS_GARANTIE = """b.garantie_de is null and not exists (select 1 from engagement_signature e where e.blocage_id = b.id
@@ -21,6 +22,15 @@ COMPTES = ("ouverture_compte", "cloture_compte", "saisie_blocage", "incident_pai
 # Instr. BCC 52, art. 10, 11 et 17 : l'incident de paiement, daté de sa constatation, et sa régularisation
 INCIDENT = """from incident i join compte_depot c on c.id = i.compte_id join produit_epargne pe on pe.id = c.produit_id
               where i.institution_id = %(i)s and i.type = 'incident_paiement'"""
+# Art. 15 : création d'un mandataire et fin de son mandat (procurations S47, hors ayants droit d'un titulaire décédé). La ligne porte son nom et son identité :
+# fiche du client s'il en est un, sinon celle de la procuration. Sans fin notée, le mandat finit le lendemain de sa date de fin.
+_m = lambda c: f"case when mp.tiers_id is null then p.{c} else mp.{c} end"
+MANDATAIRE = (f"""concat_ws(', ', nullif(concat_ws(' ', nullif({_m('nom')}, ''), nullif({_m('postnom')}, ''), nullif({_m('prenom')}, '')), ''),
+                  to_char({_m('date_naissance')}, 'dd/mm/yyyy'), nullif({_m('lieu_naissance')}, ''), nullif({_m('adresse')}, ''))""")
+PROCURATION = """from procuration p join tiers m on m.id = p.mandant_id left join tiers_personne mp on mp.tiers_id = p.mandataire_id
+                 where m.institution_id = %(i)s and not p.ayant_droit"""
+FIN_MANDAT = "coalesce(p.fin_le, p.date_fin + 1)"
+FIN_ECHUE = "(p.fin_le is not null or p.date_fin < jour_agence())"
 
 
 def echeance(d: date, feries: frozenset = frozenset()) -> date:
@@ -48,34 +58,46 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
     p = {"i": u["institution_id"], "du": du, "au": au}
     rows = lignes("""
       select 'ouverture_compte' as type, c.id as objet, c.ouvert_le as d, c.tiers_id as tiers, c.numero, pe.libelle as produit, pe.famille, trim(c.devise) as devise,
-             null::text as mesure
+             null::text as mesure, null::text as mandataire
         from compte_depot c join produit_epargne pe on pe.id = c.produit_id where c.institution_id = %(i)s and c.ouvert_le between %(du)s and %(au)s
       union all
-      select 'cloture_compte', c.id, c.clos_le, c.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null
+      select 'cloture_compte', c.id, c.clos_le, c.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null
         from compte_depot c join produit_epargne pe on pe.id = c.produit_id where c.institution_id = %(i)s and c.clos_le between %(du)s and %(au)s
       union all
-      select 'nouveau_client', t.id, t.date_visa, t.id, t.numero, null, null, null, null from tiers t where t.institution_id = %(i)s and t.date_visa between %(du)s and %(au)s
+      select 'nouveau_client', t.id, t.date_visa, t.id, t.numero, null, null, null, null, null from tiers t where t.institution_id = %(i)s and t.date_visa between %(du)s and %(au)s
       union all
-      select 'modification_client', m.id, jour_agence(m.valide_le), t.id, t.numero, null, null, null, null from tiers_modification m join tiers t on t.id = m.tiers_id
+      select 'modification_client', m.id, jour_agence(m.valide_le), t.id, t.numero, null, null, null, null, null from tiers_modification m join tiers t on t.id = m.tiers_id
         where t.institution_id = %(i)s and jour_agence(m.valide_le) between %(du)s and %(au)s
       union all
       select 'saisie_blocage', b.id, jour_agence(b.debut), c.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise),
-             case when b.saisie_reference is null then b.motif else b.saisie_reference || ' : ' || b.motif end
+             case when b.saisie_reference is null then b.motif else b.saisie_reference || ' : ' || b.motif end, null
         from blocage b join compte_depot c on c.id = b.compte_id join produit_epargne pe on pe.id = c.produit_id
         where c.institution_id = %(i)s and jour_agence(b.debut) between %(du)s and %(au)s and """ + HORS_GARANTIE + """
       union all
-      select 'incident_paiement', i.id, i.constate_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null """ + INCIDENT + """
+      select 'incident_paiement', i.id, i.constate_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null """ + INCIDENT + """
         and i.constate_le between %(du)s and %(au)s
       union all
-      select 'regularisation_incident', i.id, i.regularise_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null """ + INCIDENT + """
+      select 'regularisation_incident', i.id, i.regularise_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null """ + INCIDENT + """
         and i.regularise_le between %(du)s and %(au)s
       union all
-      select 'interdiction_judiciaire', x.id, jour_agence(x.notee_le), x.tiers_id, t.numero, null, null, null, null from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
+      select 'interdiction_judiciaire', x.id, jour_agence(x.notee_le), x.tiers_id, t.numero, null, null, null, null, null from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
         where x.institution_id = %(i)s and jour_agence(x.notee_le) between %(du)s and %(au)s
       union all
-      select 'levee_interdiction_judiciaire', x.id, jour_agence(x.mainlevee_notee_le), x.tiers_id, t.numero, null, null, null, null
+      select 'levee_interdiction_judiciaire', x.id, jour_agence(x.mainlevee_notee_le), x.tiers_id, t.numero, null, null, null, null, null
         from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
         where x.institution_id = %(i)s and x.mainlevee_notee_le is not null and jour_agence(x.mainlevee_notee_le) between %(du)s and %(au)s
+      union all
+      select 'nouveau_mandataire', p.id, jour_agence(p.cree_le), p.mandant_id, m.numero, null, null, null, null, """ + MANDATAIRE + " " + PROCURATION + """
+        and jour_agence(p.cree_le) between %(du)s and %(au)s
+      union all
+      select 'fin_mandat', p.id, """ + FIN_MANDAT + """, p.mandant_id, m.numero, null, null, null, null, """ + MANDATAIRE + " " + PROCURATION + """
+        and """ + FIN_ECHUE + " and " + FIN_MANDAT + """ between %(du)s and %(au)s
+      union all
+      select 'deces_client', t.id, coalesce(jour_agence(t.deces_saisi_le), t.deces_le), t.id, t.numero, null, null, null, null, null from tiers t
+        where t.institution_id = %(i)s and t.deces_le is not null and coalesce(jour_agence(t.deces_saisi_le), t.deces_le) between %(du)s and %(au)s
+      union all
+      select 'cessation_personne_morale', t.id, jour_agence(t.cessation_saisie_le), t.id, t.numero, null, null, null, null, null from tiers t
+        where t.institution_id = %(i)s and t.cessation_saisie_le is not null and jour_agence(t.cessation_saisie_le) between %(du)s and %(au)s
       order by 3, 1, 2""", p)
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     j = journee_courante(u)
@@ -101,7 +123,7 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
         sortie.append({"type": r["type"], "typeLibelle": TYPES[r["type"]], "objetId": r["objet"], "date": r["d"].isoformat(), "echeance": e.isoformat(),
                        "enRetard": not dc and jour > e, "tiersId": r["tiers"], "membre": t["numero"], "client": " ".join(x for x in (t["nom"], t["postnom"], t["prenom"]) if x),
                        "categorie": {"physique": "Personne physique", "morale": "Personne morale", "groupe": "Groupe"}[t["type"]],
-                       "compte": r["numero"] if r["type"] in COMPTES else "", "produit": r["produit"] or "", "devise": r["devise"] or "", "mesure": r["mesure"] or "",
+                       "compte": r["numero"] if r["type"] in COMPTES else "", "produit": r["produit"] or "", "devise": r["devise"] or "", "mesure": r["mesure"] or "", "mandataire": r["mandataire"] or "",
                        "icu": t["icu"] or "", "declareLe": dc["declare_le"].isoformat() if dc else "", "reference": dc["reference"] if dc else "",
                        "consulteLe": cs["declare_le"].isoformat() if cs else "", "reponseSrcc": cs["reference"] if cs else ""})
     return sortie
@@ -133,7 +155,11 @@ def declarer(u: dict, d: dict) -> list[dict]:
                "incident_paiement": "select constate_le from incident where id = %s and institution_id = %s and type = 'incident_paiement'",
                "regularisation_incident": "select regularise_le from incident where id = %s and institution_id = %s and type = 'incident_paiement'",
                "interdiction_judiciaire": "select jour_agence(notee_le) from interdiction_judiciaire where id = %s and institution_id = %s",
-               "levee_interdiction_judiciaire": "select jour_agence(mainlevee_notee_le) from interdiction_judiciaire where id = %s and institution_id = %s"}[type_]
+               "levee_interdiction_judiciaire": "select jour_agence(mainlevee_notee_le) from interdiction_judiciaire where id = %s and institution_id = %s",
+               "nouveau_mandataire": "select jour_agence(p.cree_le) from procuration p join tiers m on m.id = p.mandant_id where p.id = %s and m.institution_id = %s and not p.ayant_droit",
+               "fin_mandat": f"select {FIN_MANDAT} from procuration p join tiers m on m.id = p.mandant_id where p.id = %s and m.institution_id = %s and not p.ayant_droit and {FIN_ECHUE}",
+               "deces_client": "select coalesce(jour_agence(deces_saisi_le), deces_le) from tiers where id = %s and institution_id = %s",
+               "cessation_personne_morale": "select jour_agence(cessation_saisie_le) from tiers where id = %s and institution_id = %s"}[type_]
         de = valeur(sql, (oid, u["institution_id"]))
         if not de:
             raise ErreurMetier("Événement inconnu.")

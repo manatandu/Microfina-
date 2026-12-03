@@ -834,6 +834,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "tiers.creerProspect": [
 "S37"
 ],
+"tiers.declarerCessation": [
+"S48"
+],
 "tiers.declarerDeces": [
 "S48"
 ],

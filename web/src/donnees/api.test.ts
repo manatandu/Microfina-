@@ -1079,6 +1079,13 @@ describe("journée de guichet", () => {
     expect((await api.procurations.mettreFin(pr.id, { motif: "Révocation par le mandant", date: "2026-11-05" })).enCours).toBe(false);
     await connecter("engalula");
     await expect(api.guichet.retrait({ cle: cle(), compteId: 1, montant: 45000, coupures: { 100: 4, 50: 1 }, procurationId: pr.id })).rejects.toThrow("terminée");
+    // Instr. BCC 52, art. 10 et 15 : le nouveau mandataire, à son jour d'enregistrement, et la fin du mandat, à déclarer à la CIP/SRCC sous deux jours ouvrables
+    await connecter("jpmukendi");
+    const l = (await api.conformite.cip("2026-11-01", "2026-11-30")).filter((e) => e.objetId === pr.id && ["nouveau_mandataire", "fin_mandat"].includes(e.type));
+    expect(l.map((e) => [e.type, e.typeLibelle, e.membre, e.date, e.echeance, e.mandataire])).toEqual([
+      ["fin_mandat", "Fin de mandat", "0412-000318", "2026-11-05", "2026-11-09", `Kasongo Albert, 02/05/1980, Kinshasa, ${pr.adresse}`],
+      ["nouveau_mandataire", "Nouveau mandataire", "0412-000318", "2026-11-05", "2026-11-09", `Kasongo Albert, 02/05/1980, Kinshasa, ${pr.adresse}`]]);
+    await api.conformite.declarerCip({ evenements: [{ type: "fin_mandat", objetId: pr.id }], date: "2026-11-05", reference: "SRCC-M1" });
   });
 
   /** Apurement avant la résiliation (registre S48-1) : retrait du solde de chaque compte au guichet (S74), par la caissière */
@@ -1109,6 +1116,46 @@ describe("journée de guichet", () => {
     await expect(api.tiers.resilier(3, { motif: "Autres" })).rejects.toThrow("déjà résilié");
     await connecter("engalula");
     await expect(api.guichet.depot({ cle: cle(), compteId: 5, montant: 1000000, coupures: { 10000: 1 } })).rejects.toThrow("résilié");
+  });
+
+  it("décès, cessation d'activité ou liquidation (Instr. BCC 52, art. 15) : déclarés sur l'acte, datés du jour de la saisie, à la CIP/SRCC", async () => {
+    await journeeOuverte(); await connecter("bkasongo");
+    const tp = await api.procurations.creer({ libelle: "Générale" });
+    const fiche = { ...REP, mandantId: 1, typeId: tp.id, nom: "Kasongo", postnom: "", prenom: "Albert", pieceType: "Passeport", pieceNumero: "OB78", dateDebut: "2026-11-01",
+      copieActe: PNG, copiePiece: PNG };
+    const pr = await api.procurations.enregistrer(fiche);
+    await connecter("jpmukendi");
+    await api.tiers.declarerDeces(1, { date: "2026-11-04", reference: "Acte n° 112/2026, Matete" });
+    await connecter("bkasongo");
+    const ad = await api.procurations.enregistrer({ ...fiche, ayantDroit: true, nom: "Kalala", prenom: "Pierre", pieceNumero: "OB79" });
+    await connecter("jpmukendi");
+    const l = (await api.conformite.cip("2026-11-01", "2026-11-30")).filter((e) => e.tiersId === 1 && ["deces_client", "nouveau_mandataire", "fin_mandat"].includes(e.type));
+    expect(l.map((e) => [e.type, e.objetId, e.date, e.echeance]).sort()).toEqual([["deces_client", 1, "2026-11-05", "2026-11-09"], ["fin_mandat", pr.id, "2026-11-04", "2026-11-06"],
+      ["nouveau_mandataire", pr.id, "2026-11-05", "2026-11-09"]]);
+    await expect(api.conformite.declarerCip({ evenements: [{ type: "nouveau_mandataire", objetId: ad.id }], date: "2026-11-05", reference: "SRCC-D0" })).rejects.toThrow("Événement inconnu");
+    await api.conformite.declarerCip({ evenements: [{ type: "deces_client", objetId: 1 }], date: "2026-11-05", reference: "SRCC-D1" });
+    // Cessation d'activité ou liquidation d'une personne morale, avant la résiliation pour ce motif (S48)
+    await connecter("bkasongo");
+    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Boulangerie Kinsaku SARL",
+      formeJuridique: "Société à responsabilité limitée", registre: "CD/KNG/RCCM/24-B-00001", adresse: "Matete, avenue Kinsaku" };
+    const e = await api.tiers.creerEntreprise(base, { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9" }, []);
+    await api.tiers.changerSpecimen(e.id, { copiePiece: PNG, justificatifAdresse: PNG });
+    await expect(api.tiers.declarerCessation(e.id, { date: "2026-11-04", reference: "J 45" })).rejects.toThrow("Droit manquant");
+    await connecter("jpmukendi"); await api.tiers.viser(e.id);
+    const motif = "Cessation d'activité ou liquidation", msg = "Cessation d'activité ou liquidation : une personne morale dont la cessation est déclarée (date et référence de l'acte).";
+    expect((await api.referentiel.contexte()).motifsDepart).toContain(motif);
+    await expect(api.tiers.resilier(e.id, { motif })).rejects.toThrow(msg);
+    await expect(api.tiers.resilier(2, { motif })).rejects.toThrow(msg);
+    await expect(api.tiers.declarerCessation(2, { date: "2026-11-04", reference: "J 45" })).rejects.toThrow("Personne morale introuvable.");
+    await expect(api.tiers.declarerCessation(e.id, { date: "2026-11-04", reference: "" })).rejects.toThrow("À remplir : date de la cessation (pas dans le futur) et référence de l'acte.");
+    await expect(api.tiers.declarerCessation(e.id, { date: "2099-01-01", reference: "J 45" })).rejects.toThrow("pas dans le futur");
+    expect(await api.tiers.declarerCessation(e.id, { date: "2026-11-04", reference: "Jugement de liquidation n° 45/2026" }))
+      .toMatchObject({ cessationLe: "2026-11-04", cessationReference: "Jugement de liquidation n° 45/2026" });
+    await expect(api.tiers.declarerCessation(e.id, { date: "2026-11-04", reference: "J 45" })).rejects.toThrow("Cessation déjà déclarée.");
+    expect(await api.tiers.resilier(e.id, { motif })).toMatchObject({ statut: "resilie", motifDepart: motif, cessationLe: "2026-11-04" });
+    const c = (await api.conformite.cip("2026-11-01", "2026-11-30")).filter((x) => x.tiersId === e.id && x.type === "cessation_personne_morale");
+    expect(c.map((x) => [x.typeLibelle, x.categorie, x.date, x.echeance])).toEqual([["Cessation d'activité ou liquidation", "Personne morale", "2026-11-05", "2026-11-09"]]);
+    await api.conformite.declarerCip({ evenements: [{ type: "cessation_personne_morale", objetId: e.id }], date: "2026-11-05", reference: "SRCC-C1" });
   });
 
   it("photos et signatures (S49) : nouveau dépôt, contrôle de l'image", async () => {

@@ -120,7 +120,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/tiers", ["S37"]),
     (r"/tiers/\d+/(visa|refus)", ["S40"]),
     (r"/tiers/\d+/modification", ["S46"]),
-    (r"/tiers/\d+/(resiliation|deces)", ["S48"]),
+    (r"/tiers/\d+/(resiliation|deces|cessation)", ["S48"]),
     (r"/tiers/\d+/specimen", ["S49"]),
     (r"/tiers/\d+/consentements", ["S86", "S88"]),
     (r"/tiers/\d+/frais", ["S40"]),

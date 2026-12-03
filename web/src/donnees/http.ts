@@ -665,6 +665,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       prospects: () => get("/prospects"),
       resilier: (id: number, d: object) => post(`/tiers/${id}/resiliation`, d),
       declarerDeces: (id: number, d: object) => post(`/tiers/${id}/deces`, d),
+      declarerCessation: (id: number, d: object) => post(`/tiers/${id}/cessation`, d),
       creerProspect: (d: object) => post("/prospects", d),
       modifierProspect: (id: number, d: object) => post(`/prospects/${id}`, d),
       images: (id: number) => get(`/tiers/${id}/images`),

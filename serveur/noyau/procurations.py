@@ -166,7 +166,26 @@ def declarer_deces(u, tid: int, d) -> dict:
     le, ref = str(d.get("date") or "").strip(), str(d.get("reference") or "").strip()
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", le) or le > valeur("select jour_agence()").isoformat() or not ref:
         raise ErreurMetier("À remplir : date du décès (pas dans le futur) et référence de l'acte de décès.")
-    executer("update tiers set deces_le = %s, deces_reference = %s, deces_par = %s where id = %s", (le, ref, u["id"], tid))
+    executer("update tiers set deces_le = %s, deces_reference = %s, deces_par = %s, deces_saisi_le = now() where id = %s", (le, ref, u["id"], tid))
     executer("""update procuration set fin_le = greatest(%s::date, date_debut), fin_motif = 'Décès du mandant', fin_par = %s, fin_saisie_le = now()
                 where mandant_id = %s and fin_le is null""", (le, u["id"], tid))
+    return lire_tiers(tid)
+
+
+def declarer_cessation(u, tid: int, d) -> dict:
+    """Instr. BCC 52, art. 15 : cessation d'activité ou liquidation d'une personne morale, sur l'acte qui la constate ; déclarée à la CIP/SRCC.
+    Sur le modèle du décès (declarer_deces)."""
+    import re
+    from .services import lire_tiers
+    exiger(u, "chef_agence")
+    d = d if isinstance(d, dict) else {}
+    t = une("select id, cessation_le from tiers where id = %s and institution_id = %s and type = 'morale' for update", (tid, u["institution_id"]))
+    if not t:
+        raise ErreurMetier("Personne morale introuvable.")
+    if t["cessation_le"]:
+        raise ErreurMetier("Cessation déjà déclarée.")
+    le, ref = str(d.get("date") or "").strip(), str(d.get("reference") or "").strip()
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", le) or le > valeur("select jour_agence()").isoformat() or not ref:
+        raise ErreurMetier("À remplir : date de la cessation (pas dans le futur) et référence de l'acte.")
+    executer("update tiers set cessation_le = %s, cessation_reference = %s, cessation_par = %s, cessation_saisie_le = now() where id = %s", (le, ref, u["id"], tid))
     return lire_tiers(tid)

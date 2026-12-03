@@ -638,12 +638,16 @@ export function InformationsClient() {
 }
 
 /** S48 : Client > Résilier un client (manuel Microfina++, p. 57). Loi 002/2002, art. 24 et 27 ; clôture gratuite (Instr. BCC 37). */
+/** Motif de départ d'une personne morale, déclaré à la CIP/SRCC (Instr. BCC 52, art. 15) */
+const CESSATION = "Cessation d'activité ou liquidation";
+
 export function ResiliationClient() {
   const { donnees: ctx } = useDonnees(() => api.referentiel.contexte());
   const [t, setT] = useState<Tiers | null>(null);
   useTiersDeLAdresse(setT);   // ouvert depuis la fiche du membre (plan 3.8)
   const [motif, setMotif] = useState("");
   const [deces, setDeces] = useState({ date: "", reference: "" });   // A16
+  const [cessation, setCessation] = useState({ date: "", reference: "" });   // Instr. BCC 52, art. 15
   const [exclusion, setExclusion] = useState({ reference: "", date: "" });   // P1
   const [recherche, setRecherche] = useState(false);
   const [boite, setBoite] = useState<Boite | null>(null);
@@ -660,8 +664,10 @@ export function ResiliationClient() {
       try {
         // Une seule liste de motifs ; le décès se déclare avec la résiliation (plan d'allègement, point 3.13)
         if (motif === "Décès" && !t.decesLe) await api.tiers.declarerDeces(t.id, deces);
+        if (motif === CESSATION && !t.cessationLe) await api.tiers.declarerCessation(t.id, cessation);
         setT(await api.tiers.resilier(t.id, { motif, ...(motif.startsWith("Exclusion") ? { exclusion } : {}) }));
-        setExclusion({ reference: "", date: "" }); setDeces({ date: "", reference: "" }); setBoite({ type: "succes", message: "Enregistré avec succès !" });
+        setExclusion({ reference: "", date: "" }); setDeces({ date: "", reference: "" }); setCessation({ date: "", reference: "" });
+        setBoite({ type: "succes", message: "Enregistré avec succès !" });
       }
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
@@ -692,10 +698,12 @@ export function ResiliationClient() {
             <Champ libelle="Motif *">{(p) => resilie
               ? <Lecture {...p} value={t!.motifDepart} />
               : <select {...p} className="saisie" required value={motif} onChange={(e) => setMotif(e.target.value)}><option value=""></option>
-                  {ctx.motifsDepart.filter((m) => m !== "Décès" || t?.type === "physique").map((m) => <option key={m} value={m}>{enClair(m)}</option>)}</select>}</Champ>
+                  {ctx.motifsDepart.filter((m) => (m !== "Décès" || t?.type === "physique") && (m !== CESSATION || t?.type === "morale"))
+                    .map((m) => <option key={m} value={m}>{enClair(m)}</option>)}</select>}</Champ>
             {/* Chaque motif ouvre les champs qu'il exige : décision du Conseil d'administration (loi 002/2002, art. 25), acte de décès (plan 3.13) */}
             {resilie && t?.exclusionReference && <p>Exclusion : décision {t.exclusionReference} du {fr(t.exclusionLe ?? "")}</p>}
             {resilie && t?.decesLe && <p>Décédé le <strong className="chiffres">{fr(t.decesLe)}</strong>, acte {t.decesReference}.</p>}
+            {resilie && t?.cessationLe && <p>Cessation le <strong className="chiffres">{fr(t.cessationLe)}</strong>, acte {t.cessationReference}.</p>}
             {!resilie && motif.startsWith("Exclusion") && <>
               <Champ libelle="Référence de la décision : *">{(p) => <input {...p} className="saisie" value={exclusion.reference} onChange={(e) => setExclusion({ ...exclusion, reference: e.target.value })} />}</Champ>
               <ChampDate libelle="Date de la décision : *" valeur={exclusion.date} onChange={(v) => setExclusion({ ...exclusion, date: v })} requis />
@@ -703,6 +711,10 @@ export function ResiliationClient() {
             {!resilie && motif === "Décès" && t && (t.decesLe ? <p>Décédé le <strong className="chiffres">{fr(t.decesLe)}</strong>, acte {t.decesReference}.</p> : <>
               <ChampDate libelle="Date du décès : *" valeur={deces.date} onChange={(v) => setDeces({ ...deces, date: v })} requis />
               <Champ libelle="Référence de l'acte de décès : *">{(p) => <input {...p} className="saisie" value={deces.reference} onChange={(e) => setDeces({ ...deces, reference: e.target.value })} />}</Champ>
+            </>)}
+            {!resilie && motif === CESSATION && t && (t.cessationLe ? <p>Cessation le <strong className="chiffres">{fr(t.cessationLe)}</strong>, acte {t.cessationReference}.</p> : <>
+              <ChampDate libelle="Date : *" valeur={cessation.date} onChange={(v) => setCessation({ ...cessation, date: v })} requis />
+              <Champ libelle="Référence de l'acte : *">{(p) => <input {...p} className="saisie" value={cessation.reference} onChange={(e) => setCessation({ ...cessation, reference: e.target.value })} />}</Champ>
             </>)}
           </div>
           {/* Aucun frais de résiliation : la clôture de compte est gratuite (Instr. BCC 37, annexe, point 1 ; plan d'allègement, point 0.15) */}

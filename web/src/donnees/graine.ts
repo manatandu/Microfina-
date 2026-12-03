@@ -186,7 +186,9 @@ export function graine(): Etat {
       ...["Départ du pays", "Déménagement", "Décision du client", "Décès", "Exclusion par le Conseil d'administration", "Transfert sur une autre agence", "Autres"]
         .map((libelle, i) => ({ liste: "motif_depart", code: String(i + 1), libelle })),
       // Listes de base du client complétées le 21/11/2026 (registre S14-4), comme la graine du serveur
-      ...Object.entries(LISTES_CLIENT).flatMap(([liste, libelles]) => libelles.map((libelle, i) => ({ liste, code: String(i + 1), libelle })))]
+      ...Object.entries(LISTES_CLIENT).flatMap(([liste, libelles]) => libelles.map((libelle, i) => ({ liste, code: String(i + 1), libelle }))),
+      // Instr. BCC 52, art. 15 : cessation d'activité ou liquidation d'une personne morale, comme la graine du serveur
+      { liste: "motif_depart", code: "8", libelle: "Cessation d'activité ou liquidation" }]
       .map((l, i) => ({ id: i + 1, ...l, actif: true })),
     numerotation: {},
     comptesInstitution: [],

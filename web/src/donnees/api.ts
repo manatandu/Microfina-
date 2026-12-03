@@ -22,7 +22,7 @@ import MODELE_LCB from "@reportingLcb";
 import QUALITES_PPE from "@ppeQualites";
 import REFERENTIELS from "@referentiels";
 import { bilanRapport } from "../lib/liasse";
-import { aujourdhui, FUSEAU_PAR_DEFAUT, FUSEAUX, heureDe, jourDe } from "../lib/dates";
+import { aujourdhui, FUSEAU_PAR_DEFAUT, FUSEAUX, heureDe, jourDe, lendemain } from "../lib/dates";
 
 // Seuils : valeurs des maquettes
 export const SEUIL_ESPECES_USD = 10000;   // examen renforcé : loi 22/068, art. 23 ; Instr. BCC 15, art. 61 ; Instr. BCC 15 bis, art. 1
@@ -1123,8 +1123,19 @@ const tiers = {
     if (t.decesLe) throw new ErreurMetier("Décès déjà déclaré.");
     if (!DATE.test(d.date ?? "") || d.date > aujourdhui() || !(d.reference ?? "").trim())
       throw new ErreurMetier("À remplir : date du décès (pas dans le futur) et référence de l'acte de décès.");
-    Object.assign(t, { decesLe: d.date, decesReference: d.reference.trim() });
+    Object.assign(t, { decesLe: d.date, decesReference: d.reference.trim(), decesSaisiLe: journees.courante()?.date ?? aujourdhui() });
     for (const p of (E.procurations ?? []).filter((x) => x.mandantId === id && !x.finLe)) Object.assign(p, { finLe: d.date > p.dateDebut ? d.date : p.dateDebut, finMotif: "Décès du mandant" });
+    enregistrer(); return t;
+  },
+  /** Instr. BCC 52, art. 15 : cessation d'activité ou liquidation d'une personne morale, sur l'acte ; comme le serveur (declarer_cessation) */
+  declarerCessation(id: number, d: { date: string; reference: string }) {
+    exiger("chef_agence");
+    const t = E.tiers.find((x) => x.id === id && x.type === "morale");
+    if (!t) throw new ErreurMetier("Personne morale introuvable.");
+    if (t.cessationLe) throw new ErreurMetier("Cessation déjà déclarée.");
+    if (!DATE.test(d.date ?? "") || d.date > aujourdhui() || !(d.reference ?? "").trim())
+      throw new ErreurMetier("À remplir : date de la cessation (pas dans le futur) et référence de l'acte.");
+    Object.assign(t, { cessationLe: d.date, cessationReference: d.reference.trim(), cessationSaisieLe: journees.courante()?.date ?? aujourdhui() });
     enregistrer(); return t;
   },
   resilier(id: number, d: { motif: string; exclusion?: { reference: string; date: string } }) {
@@ -1138,6 +1149,8 @@ const tiers = {
     if (!valeursListe("motif_depart").some((l) => l.libelle === motif)) throw new ErreurMetier("Motif inconnu.");
     // Une seule liste de motifs (plan d'allègement, point 3.13) : chaque motif exige ses pièces. Comme le serveur.
     if (motif === "Décès" && (t.type !== "physique" || !t.decesLe)) throw new ErreurMetier("Décès : une personne physique dont le décès est déclaré (date et acte de décès).");
+    if (motif === "Cessation d'activité ou liquidation" && (t.type !== "morale" || !t.cessationLe))
+      throw new ErreurMetier("Cessation d'activité ou liquidation : une personne morale dont la cessation est déclarée (date et référence de l'acte).");
     if (motif.startsWith("Exclusion") && !d.exclusion) throw new ErreurMetier("Exclusion : référence et date de la décision du Conseil d'administration (loi 002/2002, art. 25).");
     // Loi 002/2002, art. 24 : un membre emprunteur ne se retire pas tant que son prêt court (COOPEC ; registre CR-23). Mêmes règles que services.engagements_credit
     if (estCoopec() && E.credits.some((c) => c.tiersId === id && ["mis_en_place", "vise", "debloque"].includes(c.statut)))
@@ -1541,7 +1554,7 @@ const procurations = {
       pieceDelivreeLe: v("pieceDelivreeLe"), pieceLieu: v("pieceLieu"), pieceAutorite: v("pieceAutorite"), pieceExpire: v("pieceExpire"), piecePays: v("piecePays"),
       telephone: v("telephone"), ...Object.fromEntries(CHAMPS_ADRESSE.map((k) => [k, v(k as keyof SaisieProcuration)])), adresse: composerAdresseEcrite(d),
       dateDebut: d.dateDebut, dateFin: d.dateFin ?? "", copieActe: true, copiePiece: true, finLe: "", finMotif: "", enCours: false,
-      copieActeImage: d.copieActe!, copiePieceImage: d.copiePiece!, creePar: u.id, ayantDroit };
+      copieActeImage: d.copieActe!, copiePieceImage: d.copiePiece!, creePar: u.id, creeLe: j?.date ?? aujourdhui(), ayantDroit };
     (E.procurations ??= []).push(p); rapprocherGel([t.id]); enregistrer(); return vueProcuration(p);   // A13 : le mandataire aussi
   },
   /** Fin du mandat (Code civil, art. 544 à 548) : la fiche reste, avec la date et le motif */
@@ -6272,7 +6285,8 @@ const atypiques = {
 // Écart E06 : Centrale des incidents de paiement (Instr. BCC 52, art. 10 à 15). Mêmes règles que noyau/cip.py.
 const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de compte", cloture_compte: "Clôture de compte", nouveau_client: "Nouveau client", modification_client: "Client modifié",
   saisie_blocage: "Saisie, blocage ou avis à tiers détenteur", incident_paiement: "Incident de paiement", regularisation_incident: "Régularisation d'un incident de paiement",
-  interdiction_judiciaire: "Interdiction judiciaire", levee_interdiction_judiciaire: "Levée d'une interdiction judiciaire" };
+  interdiction_judiciaire: "Interdiction judiciaire", levee_interdiction_judiciaire: "Levée d'une interdiction judiciaire", nouveau_mandataire: "Nouveau mandataire",
+  fin_mandat: "Fin de mandat", deces_client: "Décès d'un client", cessation_personne_morale: "Cessation d'activité ou liquidation" };
 /** Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur ; les blocages en garantie d'un crédit ou d'un engagement par signature n'entrent pas (comme cip.HORS_GARANTIE) */
 const horsGarantie = (b: Blocage) => b.garantieDe == null && !(E.engagementsSignature ?? []).some((e) => e.blocageId === b.id || (e.compteGarantiId === b.compteId && b.motif === `Garantie de l'engagement par signature ${e.reference}`));
 /** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) */
@@ -6282,7 +6296,7 @@ function echeanceCip(iso: string) {
   return d.toISOString().slice(0, 10);
 }
 function evenementsCip() {
-  const ev: { type: string; objetId: number; date: string; tiersId: number; compte: string; produit: string; devise: string; mesure?: string }[] = [];
+  const ev: { type: string; objetId: number; date: string; tiersId: number; compte: string; produit: string; devise: string; mesure?: string; mandataire?: string }[] = [];
   for (const c of E.comptes) if (c.ouvertLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "ouverture_compte", objetId: c.id, date: c.ouvertLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise }); }
   for (const c of E.comptes) if (c.closLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "cloture_compte", objetId: c.id, date: c.closLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise }); }
   for (const b of E.blocages) if (horsGarantie(b)) { const c = E.comptes.find((x) => x.id === b.compteId)!; const p = E.produits.find((x) => x.id === c.produitId);
@@ -6296,6 +6310,18 @@ function evenementsCip() {
   for (const x of E.interdictionsJudiciaires ?? []) {
     ev.push({ type: "interdiction_judiciaire", objetId: x.id, date: x.noteeLe, tiersId: x.tiersId, compte: "", produit: "", devise: "" });
     if (x.mainleveeNoteeLe) ev.push({ type: "levee_interdiction_judiciaire", objetId: x.id, date: x.mainleveeNoteeLe, tiersId: x.tiersId, compte: "", produit: "", devise: "" });
+  }
+  // Instr. BCC 52, art. 15 : nouveau mandataire et fin du mandat (hors ayants droit), décès, cessation d'activité ou liquidation (comme cip.py)
+  for (const p of E.procurations ?? []) if (!p.ayantDroit) {
+    const base = { objetId: p.id, tiersId: p.mandantId, compte: "", produit: "", devise: "",
+      mandataire: [[p.nom, p.postnom, p.prenom].filter(Boolean).join(" "), p.naissance ? p.naissance.split("-").reverse().join("/") : "", p.lieuNaissance, p.adresse].filter(Boolean).join(", ") };
+    ev.push({ type: "nouveau_mandataire", date: p.creeLe ?? p.dateDebut, ...base });
+    const fin = p.finLe || (p.dateFin && p.dateFin < aujourdhui() ? lendemain(p.dateFin) : "");
+    if (fin) ev.push({ type: "fin_mandat", date: fin, ...base });
+  }
+  for (const t of E.tiers) {
+    if (t.decesLe) ev.push({ type: "deces_client", objetId: t.id, date: t.decesSaisiLe ?? t.decesLe, tiersId: t.id, compte: "", produit: "", devise: "" });
+    if (t.cessationSaisieLe) ev.push({ type: "cessation_personne_morale", objetId: t.id, date: t.cessationSaisieLe, tiersId: t.id, compte: "", produit: "", devise: "" });
   }
   for (const t of E.tiers) if (t.dateVisa) ev.push({ type: "nouveau_client", objetId: t.id, date: t.dateVisa, tiersId: t.id, compte: "", produit: "", devise: "" });
   for (const m of E.modifications) if (m.valideLe) ev.push({ type: "modification_client", objetId: m.id, date: m.valideLe, tiersId: m.tiersId, compte: "", produit: "", devise: "" });
@@ -6313,7 +6339,7 @@ const cip = {
       if ((statut === "declare" && !dc) || (statut === "a_declarer" && dc)) return [];
       const t = E.tiers.find((x) => x.id === e.tiersId)!; const ech = e.type === "saisie_blocage" ? e.date : echeanceCip(e.date);   // « immédiatement » (loi 18/019, art. 78, al. 3)
       return [{ type: e.type, typeLibelle: TYPES_CIP[e.type]!, objetId: e.objetId, date: e.date, echeance: ech, enRetard: !dc && jour > ech, tiersId: t.id, membre: t.numero,
-        client: titulaire(t), categorie: CATEGORIES_CIP[t.type]!, compte: e.compte, produit: e.produit, devise: e.devise, mesure: e.mesure ?? "", icu: t.icu ?? "", declareLe: dc?.declareLe ?? "", reference: dc?.reference ?? "",
+        client: titulaire(t), categorie: CATEGORIES_CIP[t.type]!, compte: e.compte, produit: e.produit, devise: e.devise, mesure: e.mesure ?? "", mandataire: e.mandataire ?? "", icu: t.icu ?? "", declareLe: dc?.declareLe ?? "", reference: dc?.reference ?? "",
         ...(() => { const cs = e.type === "ouverture_compte" ? (E.consultationsSrcc ?? []).find((x) => x.compteId === e.objetId) : undefined; return { consulteLe: cs?.consulteLe ?? "", reponseSrcc: cs?.reponse ?? "" }; })() }];
     });
   },

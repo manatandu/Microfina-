@@ -120,6 +120,7 @@ export interface Tiers {
   controleEffectifs?: ControleEffectif[];   // aligné sur beneficiairesEffectifs (confrontation du 21/11/2026, E1)
   representantsRetires?: (Representant & { retireLe: string })[];   // E8 : retirés, gardés avec leurs images (loi 22/068, art. 48)
   decesLe?: string; decesReference?: string;   // A16 : décès du titulaire, sur l'acte de décès
+  decesSaisiLe?: string; cessationLe?: string; cessationReference?: string; cessationSaisieLe?: string;   // Instr. BCC 52, art. 15 : déclarés à la CIP/SRCC
   habilitationReference?: string;   // A7 : pièce qui habilite à exercer l'activité déclarée (loi 22/068, art. 33, al. 4)
   objetRelation?: string; origineFonds?: string;   // A8 : loi 22/068, art. 34, al. 3 et art. 47 ; Instr. BCC 15, art. 17 b
   beneficiairesEffectifs?: number[];   // onglet « Personnes Liées », lien Bénéficiaire effectif (registre S38-3 ; Instr. BCC 15, art. 18)
@@ -524,7 +525,7 @@ export interface Etat {
   remboursementsEmprunt: RemboursementEmprunt[];
   chequesInstitution: ChequeInstitution[];
   typesProcuration: { id: number; libelle: string }[];   // S47
-  procurations?: (Procuration & { copieActeImage: string; copiePieceImage: string; creePar: number })[];   // S47, confrontation du 21/11/2026, E2
+  procurations?: (Procuration & { copieActeImage: string; copiePieceImage: string; creePar: number; creeLe?: string })[];   // S47, confrontation du 21/11/2026, E2
   supprimes: { table: string; ligne: unknown; le: string; par: number | null }[];   // registre T02 : lignes supprimées, gardées pour l'historique
   lieux: LigneLieu[];   // S20 : Localisation, découpage de la RDC
   groupesSolidaires: { id: number; code: string; nom: string; tiersId?: number }[];      // S44 ; tiersId : la fiche du groupe (plan 3.12)

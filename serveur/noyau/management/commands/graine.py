@@ -67,7 +67,8 @@ LISTES_CLIENT = {
 SOUS_TYPES = ("Personne physique", "Entreprise", "Groupe")   # les frais se règlent par nature du membre (plan d'allègement, point 2.2)
 # Motifs de départ : exemples de la capture du manuel (p. 26) ; décès et exclusion : loi 002/2002, art. 24 et 25 (registre S18-1 ; plan 2.8)
 MOTIFS_DEPART = ("Départ du pays", "Déménagement", "Décision du client", "Décès", "Exclusion par le Conseil d'administration",
-                 "Transfert sur une autre agence", "Autres")
+                 "Transfert sur une autre agence", "Autres",
+                 "Cessation d'activité ou liquidation")   # Instr. BCC 52, art. 15 : déclarée à la CIP/SRCC (personne morale)
 TYPES_GROUPE = ("Groupement solidaire", "Association", "ONG")          # S14f : types de groupe nommés par le manuel, p. 47 (registre S39-2)
 TYPES_GUICHET = (("1", "PRINCIPALE"), ("2", "SECONDAIRE"))             # S14n : ceux de la capture p. 19 (registre S08-1)
 # Objet du crédit : la catégorisation des produits de l'Instr. BCC 38, art. 6 (plan d'allègement, point 2.1)

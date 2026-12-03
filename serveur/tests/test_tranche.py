@@ -163,6 +163,15 @@ def test_procuration_mandataire(clients, journee):
     r = caisse.post("/api/guichet/retraits", {**corps, "cle": cle(), "mandataire": "", "procurationId": pr["id"]}, **H)
     assert r.status_code == 422 and "terminée" in r.json()["message"]
     assert len(agent.get(f"/api/procurations?tiers={m}").json()) == 1
+    # Instr. BCC 52, art. 10 et 15 : le nouveau mandataire, à son jour d'enregistrement, et la fin du mandat, à déclarer à la CIP/SRCC sous deux jours ouvrables
+    from noyau.bd import executer
+    executer("update procuration set cree_le = '2026-11-05 10:00+01' where id = %s", (pr["id"],))
+    l = {x["type"]: x for x in clients["chef"].get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if x["objetId"] == pr["id"]}
+    assert [(k, l[k]["typeLibelle"], l[k]["membre"], l[k]["date"], l[k]["echeance"], l[k]["mandataire"]) for k in ("nouveau_mandataire", "fin_mandat")] == \
+        [("nouveau_mandataire", "Nouveau mandataire", "0412-000318", "2026-11-05", "2026-11-09", "Kasongo Albert, 02/05/1980, Kinshasa, " + pr["adresse"]),
+         ("fin_mandat", "Fin de mandat", "0412-000318", "2026-11-05", "2026-11-09", "Kasongo Albert, 02/05/1980, Kinshasa, " + pr["adresse"])]
+    assert clients["chef"].post("/api/conformite/cip/declarations", {"evenements": [{"type": "fin_mandat", "objetId": pr["id"]}], "date": "2026-11-05",
+                                                                    "reference": "SRCC-M1"}, **H).status_code == 200
 
 
 def test_deces_du_titulaire(clients, journee):
@@ -184,6 +193,17 @@ def test_deces_du_titulaire(clients, journee):
     assert ad["ayantDroit"] and ad["enCours"], ad
     r = caisse.post("/api/guichet/retraits", {**corps, "cle": cle(), "procurationId": ad["id"]}, **H)
     assert r.status_code == 200 and r.json()["remisPar"] == "Kalala Pierre (ayant droit)", r.content
+    # Instr. BCC 52, art. 15 : le décès, daté du jour où il est saisi, et la fin du mandat à déclarer à la CIP/SRCC ; l'ayant droit n'est pas un mandataire
+    from noyau.bd import executer
+    executer("update tiers set deces_saisi_le = '2026-11-05 10:00+01' where id = %s", (m,))
+    executer("update procuration set cree_le = '2026-11-05 10:00+01' where mandant_id = %s", (m,))
+    l = sorted((x["type"], x["objetId"], x["date"], x["echeance"]) for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json()
+               if x["tiersId"] == m and x["type"] in ("deces_client", "nouveau_mandataire", "fin_mandat"))
+    assert l == [("deces_client", m, "2026-11-05", "2026-11-09"), ("fin_mandat", pr["id"], "2026-11-04", "2026-11-06"),
+                 ("nouveau_mandataire", pr["id"], "2026-11-05", "2026-11-09")]
+    assert "Événement inconnu" in chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "nouveau_mandataire", "objetId": ad["id"]}],
+                                                                                 "date": "2026-11-05", "reference": "SRCC-D0"}, **H).json()["message"]
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "deces_client", "objetId": m}], "date": "2026-11-05", "reference": "SRCC-D1"}, **H).status_code == 200
 
 
 def test_retrait_plafond_et_maximum(clients, journee):
@@ -4415,6 +4435,39 @@ def test_interdiction_judiciaire_banque_et_credit(clients, journee):
         assert r.status_code == 422 and "interdiction judiciaire en cours" in r.json()["message"] and "art. 91" in r.json()["message"], (route, r.content)
     assert agent.post(f"/api/conformite/cip/interdictions/{tid}/mainlevee", {"mainleveeLe": "2026-11-05", "reference": "Arrêt 3"}, **H).status_code == 200
     assert compta.post("/api/banque/virements", {"cle": cle(), **s53}, **H).status_code == 200
+
+def test_cessation_personne_morale(clients, journee):
+    """Instr. BCC 52, art. 15 : cessation d'activité ou liquidation d'une personne morale, déclarée sur l'acte avant la résiliation pour ce motif (S48) ;
+    déclarée à la CIP/SRCC dans les deux jours ouvrables, datée du jour où elle est saisie"""
+    agent, chef = clients["agent"], clients["chef"]
+    e = agent.post("/api/tiers/entreprises", {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
+        "formeJuridique": "Société à responsabilité limitée", "registre": "R1", "adresse": "Matete", "signataires": [],
+        "dirigeant": {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9"}}, **H).json()
+    deposer_statuts(agent, e["id"])
+    assert chef.post(f"/api/tiers/{e['id']}/visa", {}, **H).status_code == 200
+    motif, phys = "Cessation d'activité ou liquidation", T("0412-000319")
+    assert motif in chef.get("/api/referentiel", **H).json()["motifsDepart"]
+    for tid in (e["id"], phys):   # une personne morale dont la cessation est déclarée
+        assert chef.post(f"/api/tiers/{tid}/resiliation", {"motif": motif}, **H).json()["message"] == \
+            "Cessation d'activité ou liquidation : une personne morale dont la cessation est déclarée (date et référence de l'acte)."
+    route = f"/api/tiers/{e['id']}/cessation"
+    assert agent.post(route, {"date": "2026-11-04", "reference": "J 45"}, **H).status_code == 403
+    assert chef.post(f"/api/tiers/{phys}/cessation", {"date": "2026-11-04", "reference": "J 45"}, **H).json()["message"] == "Personne morale introuvable."
+    assert chef.post(route, {"date": "2026-11-04"}, **H).json()["message"] == "À remplir : date de la cessation (pas dans le futur) et référence de l'acte."
+    assert "pas dans le futur" in chef.post(route, {"date": "2099-01-01", "reference": "J 45"}, **H).json()["message"]
+    x = chef.post(route, {"date": "2026-11-04", "reference": "Jugement de liquidation n° 45/2026"}, **H).json()
+    assert (x["cessationLe"], x["cessationReference"]) == ("2026-11-04", "Jugement de liquidation n° 45/2026")
+    assert chef.post(route, {"date": "2026-11-04", "reference": "J 45"}, **H).json()["message"] == "Cessation déjà déclarée."
+    r = chef.post(f"/api/tiers/{e['id']}/resiliation", {"motif": motif}, **H)
+    assert r.status_code == 200 and (r.json()["motifDepart"], r.json()["cessationLe"]) == (motif, "2026-11-04"), r.content
+    from noyau.bd import executer
+    executer("update tiers set cessation_saisie_le = '2026-11-05 10:00+01' where id = %s", (e["id"],))
+    l = [(x["type"], x["typeLibelle"], x["categorie"], x["date"], x["echeance"]) for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json()
+         if x["tiersId"] == e["id"] and x["type"] == "cessation_personne_morale"]
+    assert l == [("cessation_personne_morale", "Cessation d'activité ou liquidation", "Personne morale", "2026-11-05", "2026-11-09")]
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "cessation_personne_morale", "objetId": e["id"]}], "date": "2026-11-05",
+                                                         "reference": "SRCC-C1"}, **H).status_code == 200
+
 
 def test_visa_sans_copie_piece(clients, journee):
     """Écart E03, décision du porteur (15/11/2026) : pas de visa d'une personne physique sans copie de sa pièce (Instr. BCC 15, art. 12 et 29)"""

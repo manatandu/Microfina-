@@ -678,6 +678,7 @@ def vue_tiers(t: dict) -> dict:
             "refusMotif": t.get("refus_motif") or "", "refuseLe": iso(t.get("refuse_le")),   # A5
             "exclusionReference": t.get("exclusion_reference") or "", "exclusionLe": iso(t.get("exclusion_le")),   # P1
             "decesLe": iso(t.get("deces_le")), "decesReference": t.get("deces_reference") or "",   # A16
+            "cessationLe": iso(t.get("cessation_le")), "cessationReference": t.get("cessation_reference") or "",   # Instr. BCC 52, art. 15
             "intitule": t["intitule"] or "", "dateVisa": iso(t["date_visa"]), "admissionLe": iso(t.get("admission_le")), "admissionReference": t.get("admission_reference") or "", "emancipationReference": t.get("emancipation_reference") or "", "representantLegal": t.get("representant_legal") or "", "auxiliaire": bool(t.get("auxiliaire")), "creeLe": t["cree_le"].date().isoformat(), "motifDepart": t["motif_depart"] or "", "resilieLe": iso(t["resilie_le"]),
             "sensibilisateurId": t["sensibilisateur_id"], "commercialId": t["commercial_id"],
             "profession": t["profession"] or "", "pays": t["pays"] or "", "ville": t["ville"] or "", "quartier": t["quartier"] or "", "rue": t["rue"] or "",
@@ -1752,6 +1753,8 @@ def resilier_tiers(u: dict, tid: int, d: dict) -> dict:
     # Une seule liste de motifs (plan d'allègement, point 3.13) : chaque motif exige ses pièces
     if motif == "Décès" and (t["type"] != "physique" or not t.get("deces_le")):
         raise ErreurMetier("Décès : une personne physique dont le décès est déclaré (date et acte de décès).")
+    if motif == "Cessation d'activité ou liquidation" and (t["type"] != "morale" or not t.get("cessation_le")):
+        raise ErreurMetier("Cessation d'activité ou liquidation : une personne morale dont la cessation est déclarée (date et référence de l'acte).")
     if motif.startswith("Exclusion") and not (isinstance(d, dict) and isinstance(d.get("exclusion"), dict)):
         raise ErreurMetier("Exclusion : référence et date de la décision du Conseil d'administration (loi 002/2002, art. 25).")
     if est_coopec(u):
