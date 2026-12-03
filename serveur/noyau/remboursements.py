@@ -115,6 +115,8 @@ def etat(c: dict, d: date, charge: dict | None = None) -> dict:
         if impaye > 0:
             accrue += Decimal(impaye) * taux / 100 * (b - a).days / 30
     penalite = max(0, arrondi(accrue) - p["penalite"])
+    if c.get("crise_est_le") and c["crise_est_le"] <= d:              # client touché par la crise à l'Est : pénalités annulées (Instr. BCC 44, art. 3 et 5)
+        penalite = 0
     non_echu = [e for e in ech if e["date_due"] > d]
     restant = c["montant"] - p["capital"]
     rang, libelle = degre_de(jours, d)

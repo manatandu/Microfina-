@@ -6234,6 +6234,43 @@ def test_credits_litigieux(clients, journee):
         controler(une("select * from utilisateur where login = 'bkasongo'"), T("0412-000319"))
 
 
+
+def test_crise_est(clients, journee):
+    """Instr. BCC 44 (modification n°2), art. 3 à 5 et 14 ; Instr. BCC 003, art. 5, al. 2, et art. 12 (registre T373) : le crédit en souffrance d'un client
+    touché par la crise sécuritaire à l'Est se note ; ses pénalités de retard sont annulées et ses prorogations ne sont plus limitées. Sans la note, une
+    seule prorogation, gardée aussi par la base ; la balance âgée compte le retard sur l'échéancier d'avant la première prorogation"""
+    from django.db import connection, transaction
+    from noyau.bd import executer
+    agent, caisse = clients["agent"], clients["caisse"]
+    cid = credit_debloque(clients, journee, {**PRODUIT, "penaliteRetard": 3})
+    refus = lambda route, corps=None: agent.post(f"/api/credit/litigieux/{cid}/{route}", corps or {}, **H).json()["message"]
+    assert "pas en souffrance" in refus("crise-est")
+    with connection.cursor() as cur:                                     # première échéance en retard de 40 jours
+        cur.execute("update echeance set date_due = (date_due - %s * interval '1 day')::date where credit_id = %s",
+                    (ident("select (min(date_due) - date '2026-11-05') + 40 from echeance where credit_id = %s", (cid,)), cid))
+    pro = lambda mois: agent.post(f"/api/credit/litigieux/{cid}/prorogation", {"mois": mois, "motif": "Stock pillé", "demandeLe": "2026-11-04"}, **H)
+    assert pro(1).status_code == 200                                     # 26/09 reporté au 26/10 : encore 10 jours de retard
+    assert "une seule fois" in refus("prorogation", {"mois": 1, "motif": "x", "demandeLe": "2026-11-04"})
+    with pytest.raises(Exception, match="une seule fois"), transaction.atomic():      # la base garde aussi la prorogation unique
+        executer("""insert into credit_prorogation (credit_id, date_prorogation, demande_le, mois, motif, echeancier_initial, par)
+                    select credit_id, date_prorogation, demande_le, 1, 'x', echeancier_initial, par from credit_prorogation where credit_id = %s""", (cid,))
+    avant = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()
+    assert avant["du"]["penalite"] > 0
+    r = agent.post(f"/api/credit/litigieux/{cid}/crise-est", {}, **H)
+    assert r.status_code == 200, r.content
+    assert r.json()["criseEstLe"] == "2026-11-05"
+    assert "déjà noté" in refus("crise-est")
+    apres = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()
+    assert (apres["du"]["penalite"], apres["resteAPayer"]) == (0, avant["resteAPayer"] - avant["du"]["penalite"])
+    e = agent.get(f"/api/credit/litigieux/{cid}", **H).json()["echeances"][0]["date"]
+    r = pro(2)                                                           # client touché : seconde prorogation acceptée
+    assert r.status_code == 200, r.content
+    s = r.json()
+    assert [x["mois"] for x in s["prorogations"]] == [1, 2] and s["prorogation"]["mois"] == 2
+    assert (e, s["echeances"][0]["date"]) == ("2026-10-26", "2026-12-26")
+    agent.post("/api/credit/balance-agee", {"date": "2026-11-05"}, **H)
+    assert lignes_bd("select classe, jours_retard from balance_agee_ligne where credit_id = %s", (cid,)) == [("proroge", 40)]   # échéancier initial
+
 def test_referentiels_compta(clients, journee):
     """S104 Taxes (p. 123 et 124) et S103 Plan des tiers (p. 123) : référentiels partagés (replica/referentiels.json) ; Type de suivi du plan (S102-7)"""
     sans_donnees_demo()

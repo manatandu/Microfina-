@@ -3,6 +3,8 @@ Instr. BCC 003 : art. 5, crédit prorogé = échéances modifiées à la demande
 contentieux = créance impayée dont le dossier fait l'objet d'une résolution à l'amiable ou en justice ; art. 12, le prorogé se provisionne comme un
 litigieux à compter de son échéancier initial. Registre CR-16b, E27-1 à E27-5. Plan d'allègement, point 6.17 : démarches de recouvrement notées sur le
 crédit en retard, liste des crédits en retard avec la dernière démarche, pour la commission de crédit (Instr. BCC 007, art. 33 ; registre T206).
+Instr. BCC 44 (modification n°2), art. 3 à 5 et 14 : le crédit en souffrance d'un client dont les activités sont touchées par la crise sécuritaire à l'Est
+se note ; ses pénalités de retard sont annulées et ses prorogations ne sont plus limitées (registre T373).
 Mêmes règles que web/src/donnees/api.ts (litigieux)."""
 import calendar
 from datetime import date
@@ -58,7 +60,8 @@ def situation(u, cid: int) -> dict:
     c = credit(u, cid)
     d = jour(u)
     s = etat(c, d)
-    pr = une("select * from credit_prorogation where credit_id = %s", (cid,))
+    prs = lignes("select * from credit_prorogation where credit_id = %s order by date_prorogation, id", (cid,))
+    pr = prs[-1] if prs else None                                        # la plus récente
     ct = lignes("select * from credit_contentieux where credit_id = %s order by id desc", (cid,))
     dm = lignes("""select d.*, n.libelle as nature from credit_demarche d join credit_demarche_nature n on n.id = d.nature_id
                    where d.credit_id = %s order by d.date_demarche desc, d.id desc""", (cid,))
@@ -66,6 +69,8 @@ def situation(u, cid: int) -> dict:
             "montant": c["montant"], "devise": c["devise"].strip(), "capitalRestant": s["capitalRestant"], "joursRetard": s["joursRetard"], "degre": s["degreLibelle"],
             "echeances": [{"rang": e["rang"], "date": e["date_due"].isoformat(), "capital": e["capital"], "interet": e["interet"]} for e in non_soldees(c, d)],
             "prorogation": {"date": pr["date_prorogation"].isoformat(), "demandeLe": pr["demande_le"].isoformat(), "mois": pr["mois"], "motif": pr["motif"]} if pr else None,
+            "prorogations": [{"date": x["date_prorogation"].isoformat(), "demandeLe": x["demande_le"].isoformat(), "mois": x["mois"], "motif": x["motif"]} for x in prs],
+            "criseEstLe": c["crise_est_le"].isoformat() if c["crise_est_le"] else "",
             "contentieux": [{"id": x["id"], "type": x["type"], "typeLibelle": TYPES[x["type"]], "ouvertLe": x["ouvert_le"].isoformat(), "reference": x["reference"],
                              "observation": x["observation"] or "", "closLe": x["clos_le"].isoformat() if x["clos_le"] else "", "issue": x["issue"] or ""} for x in ct],
             "demarches": [{"id": x["id"], "date": x["date_demarche"].isoformat(), "nature": x["nature"], "issue": x["issue"], "par": nom_utilisateur(x["par"])} for x in dm],
@@ -123,13 +128,28 @@ def retards(u) -> list[dict]:
     return sorted(out, key=lambda r: (-r["joursRetard"], r["numero"]))
 
 
+def noter_crise_est(u, cid: int) -> dict:
+    """Instr. BCC 44, art. 3 à 5 : le crédit en souffrance d'un client dont les activités sont touchées, directement ou indirectement, par la crise
+    sécuritaire à l'Est. Noté au jour ouvert, par l'utilisateur ; la note reste jusqu'à nouvel ordre (art. 14)"""
+    exiger(u)
+    c = credit(u, cid)
+    d = jour(u)
+    if c["crise_est_le"]:
+        raise ErreurMetier("Ce crédit est déjà noté : activités du client touchées par la crise sécuritaire à l'Est.")
+    if etat(c, d)["joursRetard"] < 1:
+        raise ErreurMetier("Ce crédit n'est pas en souffrance : les mesures de l'Instr. BCC 44 portent sur les créances en souffrance (art. 3 et 4).")
+    executer("update credit set crise_est_le = %s, crise_est_par = %s where id = %s", (d, u["id"], cid))
+    return situation(u, cid)
+
+
 def proroger(u, cid: int, p) -> dict:
-    """Prorogation : les échéances pas encore soldées sont reportées du nombre de mois demandé ; l'échéancier initial est gardé pour les provisions"""
+    """Prorogation : les échéances pas encore soldées sont reportées du nombre de mois demandé ; l'échéancier initial est gardé pour les provisions.
+    Une seule fois (Instr. BCC 003, art. 5, al. 2), sauf pour le crédit noté « crise sécuritaire à l'Est » (Instr. BCC 44, art. 4, 5 et 14)"""
     exiger(u)
     p = p if isinstance(p, dict) else {}
     c = credit(u, cid)
     d = jour(u)
-    if valeur("select 1 from credit_prorogation where credit_id = %s", (cid,)):
+    if not c["crise_est_le"] and valeur("select 1 from credit_prorogation where credit_id = %s", (cid,)):
         raise ErreurMetier("Ce crédit a déjà été prorogé : la prorogation n'est autorisée qu'une seule fois (Instr. BCC 003, art. 5, al. 2).")
     mois, motif = p.get("mois"), (p.get("motif") or "").strip() if isinstance(p.get("motif"), str) else ""
     if not isinstance(mois, int) or isinstance(mois, bool) or not 1 <= mois <= 12:

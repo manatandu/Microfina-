@@ -860,6 +860,12 @@ def litigieux_proroger(request, cid: int, corps: dict = Body(...)):
     return lt.proroger(u(request), cid, corps)
 
 
+@api.post("/credit/litigieux/{cid}/crise-est")
+def litigieux_crise_est(request, cid: int):
+    from . import litigieux as lt
+    return lt.noter_crise_est(u(request), cid)
+
+
 @api.post("/credit/litigieux/{cid}/contentieux")
 def litigieux_contentieux(request, cid: int, corps: dict = Body(...)):
     from . import litigieux as lt

@@ -57,7 +57,7 @@ def ligne_de(c: dict, d: date) -> dict | None:
     if s["capitalRestant"] <= 0:
         return None
     jours, degre, classe = s["joursRetard"], s["degre"], CLASSES.get(s["degreLibelle"], "douteux")
-    pr = une("select * from credit_prorogation where credit_id = %s and date_prorogation <= %s", (c["id"], d))
+    pr = une("select * from credit_prorogation where credit_id = %s and date_prorogation <= %s order by date_prorogation, id limit 1", (c["id"], d))   # la première : l'échéancier d'avant toute prorogation
     if pr:
         pr["echeancier_initial"] = json_lu(pr["echeancier_initial"])
         jours = max(jours, jours_initiaux(pr, s, d))

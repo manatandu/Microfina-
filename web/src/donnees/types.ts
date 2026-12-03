@@ -666,6 +666,7 @@ export interface CreditPret {
   echeancier: { rang: number; date: string; capital: number; interet: number }[];
   degreComptable?: number; provision?: number; degreProvision?: number | null; provisionneLe?: string; radieLe?: string;   // S99
   interetsHorsBilan?: number;   // CR-19 : intérêts non réglés d'un crédit litigieux, suivis en 0630
+  criseEstLe?: string; criseEstPar?: number;   // client touché par la crise sécuritaire à l'Est (Instr. BCC 44, art. 3 à 5 ; registre T373)
 }
 
 /** S76, S55 : un remboursement de crédit, sa répartition (registre S76, CR-7, CR-20) */

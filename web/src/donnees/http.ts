@@ -198,6 +198,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       ouvrirContentieux: (cid: number, p: unknown) => post(`/credit/litigieux/${cid}/contentieux`, p),
       cloreContentieux: (cid: number, p: unknown) => post(`/credit/litigieux/${cid}/cloture`, p),
       noterDemarche: (cid: number, p: unknown) => post(`/credit/litigieux/${cid}/demarche`, p),
+      noterCriseEst: (cid: number) => post(`/credit/litigieux/${cid}/crise-est`, {}),
       retards: () => get(`/credit/litigieux/retards`),
     },
     operationsCompta: {

@@ -357,6 +357,12 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 008, art. 43 et 49 ; Instr. BCC 002, art. 25 ; loi 002/2002, art. 59, 4° | Limites surveillées de manière automatisée ; dépassements en alerte et conservés ; traitement tracé | Conformité > Incidents et dépassements (SC06) ; Décision (S88), Engagement par signature (S100) ; Comptabilisation (S111) ; piste d'audit (SA01) | dossiers.controler_plafonds note le plafond des apparentés dépassé ; normes.surveiller à la fermeture de chaque journée (services.fermer_journee) ; migration 0264 : modifications d'un incident au journal d'audit ; registres T272, T371 | en place |
 | Instr. BCC 008, art. 56 ; Instr. BCC 15, art. 81 ; loi 22/068, art. 44, 4° | L'audit interne accède, pour les besoins de sa mission, aux archives, dossiers et données ; fonction d'audit indépendante | Administration > Profils et droits (S04), profil AUDITEUR ; dossiers de crédit (S86 à S89), incidents (SC06), normes (SN01), plaintes (SC03), provisions (S99), engagements (S100), litigieux (SL01), relevé (S64), conformité (SC01) | droits.LECTURES_AUDIT, droits.droits_ecriture et verifier_route (« Lecture seule » sur les écritures que seul le profil auditeur porte) ; controler_separation ; migration 0265 ; registres T209, T272, T372 | en place |
 
+## Agrément, mesures spéciales Est, sociétés financières, agents bancaires (lu le 03/12/2026, domaine F2)
+
+| Réf. | Exigence | Module | Mise en œuvre | Statut |
+|---|---|---|---|---|
+| Instr. BCC 44 (modification n°2, 08/04/2025), art. 2 à 5 et 14 ; Instr. BCC 003, art. 5, al. 2, et art. 12 | Client dont les activités sont touchées par la crise sécuritaire à l'Est : pénalités de retard annulées sur les créances en souffrance ; nombre de restructurations non limité ; jusqu'à nouvel ordre | Crédit > Prorogation et contentieux (SL01), Remboursement (S76), Balance âgée (S98) | litigieux.noter_crise_est (crédit en souffrance, au jour ouvert) ; remboursements.etat (pénalité nulle dès la note) ; litigieux.proroger (une seule fois sans la note) ; migration 0266 (credit.crise_est_le, déclencheur à la place de l'unicité) ; balance_agee et centrale_risques lisent la première prorogation ; registre T373 | en place |
+
 ## Sources retenues (21/11/2026)
 
 Décision du porteur : les lois internes et les Instructions de la BCC seulement. Les lignes qui citent l'Acte uniforme OHADA sur les coopératives (AUSCOOP) ne sont plus des exigences ; les règles qui n'avaient que lui pour base sont retirées (registre T63, T68, T73).

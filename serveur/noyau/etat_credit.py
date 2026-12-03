@@ -142,7 +142,7 @@ def historique(u, cid: int) -> list[dict]:
         h.append((v["le"], "Visa du service financier", nom(v["par"]), av[v["avis"]] + (f" : {v['motif']}" if v["motif"] else "")))
     if c["debloque_le"]:
         h.append((c["debloque_le"], "Déblocage", "", ""))
-    for x in lignes("select * from credit_prorogation where credit_id = %s", (cid,)):
+    for x in lignes("select * from credit_prorogation where credit_id = %s order by date_prorogation, id", (cid,)):
         h.append((x["date_prorogation"], "Prorogation", nom(x["par"]), f"{x['mois']} mois : {x['motif']}"))
     for x in lignes("select * from credit_contentieux where credit_id = %s order by id", (cid,)):
         h.append((x["ouvert_le"], "Contentieux ouvert", nom(x["ouvert_par"]), x["reference"]))

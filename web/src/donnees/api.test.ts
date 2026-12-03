@@ -4376,6 +4376,34 @@ describe("journée de guichet", () => {
     expect([ev.includes("prorogation"), ev.includes("contentieux")]).toEqual([true, true]);
   });
 
+  it("crise sécuritaire à l'Est : crédit en souffrance noté, pénalités annulées, prorogations non limitées ; sans la note, une seule (Instr. BCC 44, art. 3 à 5 et 14 ; Instr. BCC 003, art. 5 et 12 ; registre T373), comme le serveur", async () => {
+    const cid = await creditDebloque({ ...PRODUIT_CREDIT, penaliteRetard: 3 });
+    const j = (await api.journees.courante())!.date;
+    const c = _etat().credits.find((x) => x.id === cid)!;
+    await connecter("bkasongo");
+    await expect(api.litigieux.noterCriseEst(cid)).rejects.toThrow("pas en souffrance");
+    const ecart = Math.round((Date.parse(`${c.echeancier[0]!.date}T00:00:00Z`) - Date.parse(`${j}T00:00:00Z`)) / 86400000) + 40;   // première échéance en retard de 40 jours
+    for (const e of c.echeancier) e.date = new Date(Date.parse(`${e.date}T00:00:00Z`) - ecart * 86400000).toISOString().slice(0, 10);
+    const initiale = c.echeancier[0]!.date;
+    await api.litigieux.proroger(cid, { mois: 1, motif: "Stock pillé", demandeLe: j });
+    await expect(api.litigieux.proroger(cid, { mois: 1, motif: "x", demandeLe: j })).rejects.toThrow("une seule fois");
+    await connecter("engalula");
+    const avant = await api.remboursementsCredit.detail(cid);
+    expect(avant.du.penalite! > 0).toBe(true);
+    await connecter("bkasongo");
+    expect((await api.litigieux.noterCriseEst(cid)).criseEstLe).toBe(j);
+    await expect(api.litigieux.noterCriseEst(cid)).rejects.toThrow("déjà noté");
+    await connecter("engalula");
+    const apres = await api.remboursementsCredit.detail(cid);
+    expect([apres.du.penalite, apres.resteAPayer]).toEqual([0, avant.resteAPayer - avant.du.penalite!]);
+    await connecter("bkasongo");
+    const s = await api.litigieux.proroger(cid, { mois: 2, motif: "Stock pillé", demandeLe: j });   // client touché : seconde prorogation acceptée
+    expect([s.prorogations.map((x) => x.mois), s.prorogation!.mois]).toEqual([[1, 2], 2]);
+    await api.balanceAgee.lancer({ date: j });
+    const l = _etat().balancesAgees.find((x) => x.date === j)!.lignes.find((x) => x.creditId === cid)!;
+    expect([l.classe, l.joursRetard, initiale < j]).toEqual(["proroge", 40, true]);   // retard compté sur l'échéancier d'avant la première prorogation
+  });
+
   it("liste rouge : plan de remboursement, exécution de la mise à l'index gelée trois mois (Instr. BCC 13, art. 11, al. 3 ; registre T285), comme le serveur", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");

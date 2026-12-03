@@ -562,6 +562,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "litigieux.cloreContentieux": [
 "SL01"
 ],
+"litigieux.noterCriseEst": [
+"SL01"
+],
 "litigieux.noterDemarche": [
 "SL01"
 ],

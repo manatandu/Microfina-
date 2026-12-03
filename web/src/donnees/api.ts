@@ -5471,6 +5471,7 @@ function etatCredit(c: CreditPret, d: string) {
     if (impaye > 0) accrue += impaye * taux / 100 * joursRemb(a, b) / 30;
   }
   du.penalite = Math.max(0, Math.round(accrue) - p.penalite!);
+  if (c.criseEstLe && c.criseEstLe <= d) du.penalite = 0;   // client touché par la crise à l'Est : pénalités annulées (Instr. BCC 44, art. 3 et 5)
   const nonEchu = ech.filter((e) => e.date > d);
   const restant = c.montant - p.capital!;
   const [degre, degreLibelle] = degreDe(jr, d);
@@ -6958,10 +6959,11 @@ const litigieux = {
   situation(cid: number) {
     lectureAdmin(["SL01"]);
     const c = creditLitigieux(cid), d = jourDeblocage().date, s = etatCredit(c, d), t = E.tiers.find((x) => x.id === c.tiersId)!;
-    const pr = E.prorogations.find((x) => x.creditId === cid);
+    const prs = E.prorogations.filter((x) => x.creditId === cid).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id), pr = prs.at(-1);   // la plus récente
     return { id: c.id, numero: c.numero, client: titulaire(t), membre: t.numero, montant: c.montant, devise: c.devise as string, capitalRestant: s.capitalRestant, joursRetard: s.joursRetard,
       degre: s.degreLibelle, echeances: nonSoldees(c, d).map((e) => ({ rang: e.rang, date: e.date, capital: e.capital, interet: e.interet })),
       prorogation: pr ? { date: pr.date, demandeLe: pr.demandeLe, mois: pr.mois, motif: pr.motif } : null,
+      prorogations: prs.map((x) => ({ date: x.date, demandeLe: x.demandeLe, mois: x.mois, motif: x.motif })), criseEstLe: c.criseEstLe ?? "",
       contentieux: E.contentieux.filter((x) => x.creditId === cid).sort((a, b) => b.id - a.id).map((x) => ({ id: x.id, type: x.type as string, typeLibelle: TYPES_CONTENTIEUX[x.type]!, ouvertLe: x.ouvertLe,
         reference: x.reference, observation: x.observation, closLe: x.closLe, issue: x.issue })),
       demarches: E.demarchesRecouvrement.filter((x) => x.creditId === cid).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
@@ -6991,9 +6993,18 @@ const litigieux = {
         derniereDemarche: x ? natureDemarche(x.natureId) : "", derniereLe: x?.date ?? "", joursDepuis: x ? Math.round((Date.parse(d) - Date.parse(x.date)) / 864e5) : null }];
     }).sort((a, b) => b.joursRetard - a.joursRetard || a.numero.localeCompare(b.numero));
   },
+  /** Instr. BCC 44, art. 3 à 5 et 14 : le crédit en souffrance d'un client dont les activités sont touchées par la crise sécuritaire à l'Est, noté jusqu'à nouvel ordre */
+  noterCriseEst(cid: number) {
+    const u = exiger(), c = creditLitigieux(cid), d = jourDeblocage().date;
+    if (c.criseEstLe) throw new ErreurMetier("Ce crédit est déjà noté : activités du client touchées par la crise sécuritaire à l'Est.");
+    if (etatCredit(c, d).joursRetard < 1) throw new ErreurMetier("Ce crédit n'est pas en souffrance : les mesures de l'Instr. BCC 44 portent sur les créances en souffrance (art. 3 et 4).");
+    c.criseEstLe = d; c.criseEstPar = u.id;
+    enregistrer(); return litigieux.situation(cid);
+  },
+  /** Une seule fois (Instr. BCC 003, art. 5, al. 2), sauf pour le crédit noté « crise sécuritaire à l'Est » (Instr. BCC 44, art. 4, 5 et 14) */
   proroger(cid: number, p: { mois?: number | null; motif?: string; demandeLe?: string }) {
     const u = exiger(), c = creditLitigieux(cid), d = jourDeblocage().date;
-    if (E.prorogations.some((x) => x.creditId === cid)) throw new ErreurMetier("Ce crédit a déjà été prorogé : la prorogation n'est autorisée qu'une seule fois (Instr. BCC 003, art. 5, al. 2).");
+    if (!c.criseEstLe && E.prorogations.some((x) => x.creditId === cid)) throw new ErreurMetier("Ce crédit a déjà été prorogé : la prorogation n'est autorisée qu'une seule fois (Instr. BCC 003, art. 5, al. 2).");
     if (!Number.isInteger(p.mois) || p.mois! < 1 || p.mois! > 12) throw new ErreurMetier("Report (mois) : de 1 à 12.");
     const motif = (p.motif ?? "").trim(); if (!motif) throw new ErreurMetier("À remplir : Motif.");
     if (!DATE_ISO.test(p.demandeLe ?? "")) throw new ErreurMetier("À remplir : Demande du client le.");

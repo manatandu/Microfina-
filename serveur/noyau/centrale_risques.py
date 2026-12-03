@@ -57,7 +57,9 @@ def impayes(i: int, du: date, au: date, credit_id: int | None = None) -> list[di
     if not cs:
         return []
     ch = charger_etats([c["id"] for c in cs])
-    prs = {x["credit_id"]: x for x in lignes("select credit_id, date_prorogation, echeancier_initial from credit_prorogation where credit_id = any(%s)", ([c["id"] for c in cs],))}
+    prs = {}
+    for x in lignes("select credit_id, date_prorogation, echeancier_initial from credit_prorogation where credit_id = any(%s) order by date_prorogation, id", ([c["id"] for c in cs],)):
+        prs.setdefault(x["credit_id"], x)                                # la première prorogation : l'échéancier d'avant toute prorogation
     out = []
     for c in cs:
         rb = [json_lu(r["repartition"]) | {"_d": r["date_reglement"]} for r in ch["remboursements"].get(c["id"], [])]
@@ -90,7 +92,9 @@ def douteux(i: int, du: date, au: date, credit_id: int | None = None) -> list[di
     if not cs:
         return []
     ch = charger_etats([c["id"] for c in cs])
-    prs = {x["credit_id"]: x for x in lignes("select credit_id, echeancier_initial from credit_prorogation where credit_id = any(%s)", ([c["id"] for c in cs],))}
+    prs = {}
+    for x in lignes("select credit_id, echeancier_initial from credit_prorogation where credit_id = any(%s) order by date_prorogation, id", ([c["id"] for c in cs],)):
+        prs.setdefault(x["credit_id"], x)                                # la première prorogation : l'échéancier d'avant toute prorogation
     out = []
     for c in cs:
         rb = [(r["date_reglement"], json_lu(r["repartition"])) for r in ch["remboursements"].get(c["id"], [])]

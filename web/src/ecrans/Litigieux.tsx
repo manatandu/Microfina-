@@ -2,6 +2,7 @@
 // Instr. BCC 003 : art. 5 (prorogation à la demande du client, une seule fois), art. 8 (contentieux : résolution à l'amiable ou en justice d'une créance
 // impayée), art. 12 (prorogé provisionné à compter de l'échéancier initial). Registre CR-16b, E27-1 à E27-5. Gabarit guichet : Infos client, Infos crédit.
 // Plan d'allègement, point 6.17 : liste des crédits en retard avec la dernière démarche, démarches de recouvrement notées sur le crédit (Instr. BCC 007, art. 33).
+// Instr. BCC 44, art. 3 à 5 et 14 : crédit en souffrance d'un client touché par la crise sécuritaire à l'Est, pénalités annulées, prorogations non limitées (registre T373).
 import { useState } from "react";
 import { api } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
@@ -80,8 +81,15 @@ export default function Litigieux() {
           <Champ libelle="Prochaine échéance:">{(p) => <Lecture {...p} value={s?.echeances[0] ? `${fr(s.echeances[0].date)} · ${montant(s.echeances[0].capital + s.echeances[0].interet, dv)}` : ""} />}</Champ>
           <Champ libelle="Échéances à payer:">{(p) => <Lecture {...p} value={s ? String(s.echeances.length) : ""} />}</Champ>
         </fieldset>
+        <fieldset className="cadre-champs formulaire"><legend>Crise sécuritaire à l'Est</legend>
+          <Champ libelle="Activités du client touchées, noté le:">{(p) => <Lecture {...p} value={fr(s?.criseEstLe ?? "")} />}</Champ>
+        </fieldset>
+        {!s?.criseEstLe && <div className="actions-onglets">
+          <button className="bouton secondaire" type="button" disabled={!s} onClick={() => agir("Voulez-vous vraiment noter que les activités de ce client sont touchées par la crise sécuritaire à l'Est ?",
+            () => api.litigieux.noterCriseEst(s!.id))}>Noter</button>
+        </div>}
         <fieldset className="cadre-champs formulaire"><legend>Prorogation</legend>
-          {s?.prorogation ? <>
+          {s?.prorogation && !s.criseEstLe ? <>
             <Champ libelle="Prorogé le:">{(p) => <Lecture {...p} value={fr(s.prorogation!.date)} />}</Champ>
             <Champ libelle="Demande du client le:">{(p) => <Lecture {...p} value={fr(s.prorogation!.demandeLe)} />}</Champ>
             <Champ libelle="Report (mois):">{(p) => <Lecture {...p} value={String(s.prorogation!.mois)} />}</Champ>
@@ -92,10 +100,16 @@ export default function Litigieux() {
             <Champ libelle="Motif: *">{(p) => <textarea {...p} className="saisie" rows={2} value={pr.motif} onChange={(e) => setPr({ ...pr, motif: e.target.value })} />}</Champ>
           </>}
         </fieldset>
-        {!s?.prorogation && <div className="actions-onglets">
-          <button className="bouton secondaire" type="button" disabled={!s} onClick={() => agir("Voulez-vous vraiment proroger ce crédit ? La prorogation n'est autorisée qu'une seule fois.",
+        {(!s?.prorogation || !!s.criseEstLe) && <div className="actions-onglets">
+          <button className="bouton secondaire" type="button" disabled={!s} onClick={() => agir(s?.criseEstLe ? "Voulez-vous vraiment proroger ce crédit ?"
+            : "Voulez-vous vraiment proroger ce crédit ? La prorogation n'est autorisée qu'une seule fois.",
             () => api.litigieux.proroger(s!.id, { mois: pr.mois ? Number(pr.mois) : null, motif: pr.motif, demandeLe: pr.demandeLe }))}>Proroger</button>
         </div>}
+        {!!s?.criseEstLe && <div className="defile-x"><table className="grille">
+          <thead><tr><th scope="col">Prorogé le</th><th scope="col">Demande du client le</th><th scope="col">Report (mois)</th><th scope="col">Motif</th></tr></thead>
+          <tbody>{s.prorogations.length === 0 && <tr><td colSpan={4}>Aucune ligne.</td></tr>}
+            {s.prorogations.map((x, k) => <tr key={k}><td className="chiffres">{fr(x.date)}</td><td className="chiffres">{fr(x.demandeLe)}</td><td className="chiffres">{x.mois}</td><td>{x.motif}</td></tr>)}</tbody>
+        </table></div>}
         {/* Plan d'allègement, point 6.14 : le contentieux vise une créance impayée (Instr. BCC 003, art. 8) : son cadre s'ouvre sur un crédit en retard */}
         {contentieuxPossible && <><fieldset className="cadre-champs formulaire"><legend>Contentieux</legend>
           {ouvert ? <>
@@ -137,6 +151,7 @@ export default function Litigieux() {
             {(s?.contentieux ?? []).map((x) => <tr key={x.id}><td>{x.typeLibelle}</td><td className="code">{x.reference}</td><td className="chiffres">{fr(x.ouvertLe)}</td><td className="chiffres">{fr(x.closLe)}</td><td>{x.issue}</td></tr>)}</tbody>
         </table></div>
         <Textes sources={["Instr. BCC 003, art. 5 : crédit prorogé = échéances modifiées à la demande du membre ou client, avant ou après l'échéance ; une seule prorogation ; art. 12 : provisionné comme un crédit litigieux à compter de son échéancier initial",
+          "Instr. BCC 44, art. 3 à 5 et 14 : client touché par la crise sécuritaire à l'Est, pénalités de retard annulées, restructurations non limitées, jusqu'à nouvel ordre",
           "Instr. BCC 003, art. 8 : crédit contentieux = créance impayée dont le dossier fait l'objet d'une résolution à l'amiable ou en justice",
           "Instr. BCC 007, art. 33 : la commission de crédit vérifie le niveau des crédits en retard et s'assure du déclenchement des démarches de recouvrement (plan d'allègement, point 6.17)",
           "Registre CR-16b, E27-1 à E27-5 : la prorogation reporte les échéances pas encore soldées du nombre de mois demandé, sans changer leurs montants ; le dossier contentieux se clôt seul quand le crédit est remboursé ; les deux se déclarent à la Centrale des risques"]} />

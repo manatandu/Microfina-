@@ -201,7 +201,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/credit/provisions/radies/\d+/rentree", ["S99"]),
     (r"/conformite/incidents(/\d+/traitement)?", ["SC06"]),
     (r"/credit/engagements(/\d+/(fin|creance))?", ["S100"]),
-    (r"/credit/litigieux/\d+/(prorogation|contentieux|cloture|demarche)", ["SL01"]),
+    (r"/credit/litigieux/\d+/(prorogation|contentieux|cloture|demarche|crise-est)", ["SL01"]),
     (r"/conformite/apparentes/\d+", ["SC01", "S37", "S46"]),   # marqué dans la fiche (plan 3.3)
     (r"/conformite/commissaires/\d+", ["SC01"]),   # commissaire aux comptes client (Instr. BCC 19, art. 23 ; registre T366)
     (r"/guichet/adhesions", ["S73"]),
