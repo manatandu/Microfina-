@@ -3219,6 +3219,32 @@ describe("journée de guichet", () => {
     expect(produits![2]).toBe(Math.floor((250000 * 20000 + produits![1]!) / (2 * produits![1]!)) / 100);
   });
 
+  it("ventilation par agents économiques (PCCI § 10.2 ; registre T346) : crédits, dépôts et engagements par signature dans la catégorie du client, en CDF au cours de la date", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, mw = E.tiers.find((t) => t.numero === "0412-000319")!, lu = E.tiers.find((t) => t.numero === "0412-000320")!;
+    await connecter("bkasongo");
+    const ce = (await api.engagements.beneficiaire(mw.id)).comptes.find((x) => x.devise === "USD")!;
+    await api.engagements.enregistrer({ tiersId: mw.id, reference: "ES-AE", type: "aval", description: "Aval", montant: 100000, duree: 6, compteEpargneId: ce.id, compteGarantiId: ce.id,
+      consultationCrLe: "2026-11-04", consultationCrRef: "CR-AE", consentementLe: "2026-11-03", consentementRef: "CS-AE" });
+    Object.assign(mw, { type: "morale", typeClient: "Administration centrale" }); Object.assign(lu, { type: "morale", typeClient: "Entreprises privées" });
+    await connecter("plumbala");
+    const r = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe: "agents-economiques" });
+    if (r.forme !== "tableau") throw new Error("forme");
+    const usd = E.coursListe.filter((x) => x.devise === "USD" && x.jour <= "2026-11-05").sort((a, b) => b.jour.localeCompare(a.jour))[0]!.cours;
+    expect([r.titre, r.colonnes.map((x) => [x.titre, x.type]), r.lignes.map((x) => x.libelle)]).toEqual(["VENTILATION PAR AGENTS ECONOMIQUES (PCCI § 10.2)",
+      [["Crédits", "montant"], ["Dépôts", "montant"], ["Engagements par signature", "montant"]],
+      ["Banques commerciales et autres intermédiaires financiers", "Organes faîtiers et autres institutions de microfinance", "Autres COOPEC et IMF",
+        "Institutions financières non bancaires", "Administration centrale", "Administrations provinciales ou locales", "Entreprises publiques", "Entreprises privées",
+        "Institutions sans but lucratif", "Ménages"]]);
+    const v = Object.fromEntries(r.lignes.filter((x) => x.valeurs.some((y) => y)).map((x) => [x.libelle, x.valeurs]));
+    expect(v).toEqual({ "Administration centrale": [0, 125000000 + Math.round(52000 * usd), Math.round(100000 * usd)], "Entreprises privées": [0, 8500000, 0],
+      "Ménages": [c.montant, 341250000 + Math.round(1428600 * usd), 0] });
+    expect(r.totaux).toEqual([0, 1, 2].map((k) => r.lignes.reduce((t, x) => t + x.valeurs[k]!, 0)));
+    lu.typeClient = "Autre";                                                   // catégorie hors du § 10.2 : ligne « Non renseigné »
+    const r2 = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe: "agents-economiques" });
+    expect(r2.forme === "tableau" && r2.lignes.at(-1)).toEqual({ libelle: "Non renseigné", valeurs: [0, 8500000, 0] });
+  });
+
   it("états par durée (B27 ; PCCI § 10.6 et 10.7) : crédit débloqué classé par durée initiale et par durée résiduelle", async () => {
     const cid = await creditDebloque();
     const c = _etat().credits.find((x) => x.id === cid)!, montant = c.montant;
@@ -5425,7 +5451,7 @@ describe("journée de guichet", () => {
     await connecter("plumbala");
     const q = { du: "2026-01-01", au: "2026-11-05", exercice: 2026 };
     const ctx = await api.etatsFinanciers.contexte();
-    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "parties-liees", "rapport-activites", "pilier-3"]);
+    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "parties-liees", "agents-economiques", "rapport-activites", "pilier-3"]);
     for (const annexe of ["engagements-normaux", "hors-bilan-litigieux", "agr", "balance-agee-nature"]) {   // B7 : Instr. BCC 009, art. 1er
       const x = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe });
       expect(x.forme).toBe(annexe === "agr" || annexe === "balance-agee-nature" ? "tableau" : "ventilation");

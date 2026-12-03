@@ -9187,6 +9187,23 @@ function partiesLiees(du: string, au: string) {
   for (const x of E.engagementsSignature.filter((y) => y.dateDebut <= au && (!y.clotureLe || y.clotureLe > au))) porter(5, Math.round(x.montant * coursDe(x.devise, au)), lies.has(x.tiersId));
   return LIGNES_PARTIES_LIEES.map((libelle, k) => ({ libelle, valeurs: [v[k]![0], v[k]![1], pourcentageEf(v[k]![0], v[k]![1])] }));
 }
+/** PCCI § 10.2 : opérations par catégorie d'agents économiques, comme etats_financiers.agents_economiques. La catégorie suit l'enregistrement du client :
+ *  personne physique en « Ménages », entreprise par son type, groupe par son type (association ou ONG en institution sans but lucratif) */
+function agentsEconomiques(au: string) {
+  const ordre = [...TYPES_ENTREPRISE, "Ménages"], v = new Map<string, [number, number, number]>([...ordre, "Non renseigné"].map((k) => [k, [0, 0, 0]]));
+  const cat = (tid: number) => { const t = E.tiers.find((x) => x.id === tid);
+    const a = !t ? "" : t.type === "physique" ? "Ménages" : t.type === "groupe" ? (TYPES_GROUPE[t.typeClient] ?? "Ménages") : t.typeClient;
+    return ordre.includes(a) ? a : "Non renseigné"; };
+  for (const [t, m] of encoursParMembre(au)) v.get(cat(t))![0] += m;
+  const depots = new Map<string, number>();
+  for (const { e } of ecrituresDefinitives(null, au, false)) for (const l of e.lignes) if (l.compte.startsWith("3") && l.contrat?.startsWith("depot:")) {
+    const k = `${l.contrat}\u0000${l.devise}`; depots.set(k, (depots.get(k) ?? 0) + (l.sens === "C" ? l.montant : -l.montant)); }
+  for (const [k, s] of depots) { const [ref, dv] = k.split("\u0000") as [string, Devise], compte = E.comptes.find((x) => `depot:${x.id}` === ref);
+    if (compte) v.get(cat(compte.tiersId))![1] += Math.round(Math.max(s, 0) * coursDe(dv, au)); }
+  for (const x of E.engagementsSignature.filter((y) => y.dateDebut <= au && (!y.clotureLe || y.clotureLe > au))) v.get(cat(x.tiersId))![2] += Math.round(x.montant * coursDe(x.devise, au));
+  return [...ordre.map((libelle) => ({ libelle, valeurs: [...v.get(libelle)!] as number[] })),
+    ...(v.get("Non renseigné")!.some((x) => x) ? [{ libelle: "Non renseigné", valeurs: [...v.get("Non renseigné")!] as number[] }] : [])];
+}
 function ecrituresDefinitives(du: string | null, au: string, vidage: boolean) {
   return E.ecritures.map((e) => ({ e, j: E.journees.find((x) => x.id === e.journeeId) }))
     .filter(({ e, j }) => j && j.statut === "fermee" && j.date <= au && (!du || j.date >= du) && (vidage || e.type !== "vidage")).map(({ e, j }) => ({ e, date: j!.date }));
@@ -10240,6 +10257,9 @@ const etatsFinanciers = {
     }
     if (a.code === "parties-liees") return { ...base, forme: "tableau" as const, balanceDu: "", totaux: [] as number[], lignes: partiesLiees(du, au),   // PCCI 14.4.2, point 8
       colonnes: [{ titre: "Parties liées", type: "montant" }, { titre: "Total de l'institution", type: "montant" }, { titre: "Pourcentage", type: "taux" }] };
+    if (a.code === "agents-economiques") { const lignes = agentsEconomiques(au);   // PCCI § 10.2 : toute l'institution, comme les parties liées
+      return { ...base, forme: "tableau" as const, balanceDu: "", lignes, totaux: [0, 1, 2].map((k) => lignes.reduce((t, x) => t + x.valeurs[k]!, 0)),
+        colonnes: [{ titre: "Crédits", type: "montant" }, { titre: "Dépôts", type: "montant" }, { titre: "Engagements par signature", type: "montant" }] }; }
     if (a.code === "rapport-activites") return { ...base, forme: "rapport" as const, ...rapportActivites(du, au, ex) };   // B13 : Instr. BCC 009, art. 3 et annexe
     if (a.code === "pilier-3") return { ...base, forme: "rapport" as const, ...pilier3(au) };   // Instr. BCC 55, art. 11 : toute l'institution, le critère Agence ne joue pas (T337)
     if (a.code === "durees-initiales" || a.code === "durees-residuelles") {   // B27 : PCCI § 10.6 et 10.7. Comme etats_financiers.durees

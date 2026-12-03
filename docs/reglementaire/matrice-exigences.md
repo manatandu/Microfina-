@@ -56,6 +56,7 @@ Statut : **lu** = article lu et reporté ici ; **à lire** = texte identifié, d
 | PCCI § 3.4, al. 2, tiret 4 | Date de valeur déjà clôturée : enregistrement à la période ouverte, date de valeur mentionnée dans le libellé | Grand livre (toutes les écritures) | Libellé terminé par « , valeur jj/mm/aaaa » quand la date de l'opération précède la journée (registre T343) | lu le 03/12/2026, en place |
 | PCCI § 3.5, al. 2 et 3 | Date d'arrêté mentionnée, outre la date de clôture, dans toute transmission des états financiers | États financiers (S122), exports et liasse | Champs « Date de clôture » et « Date d'arrêté » ; export refusé sans date d'arrêté ou avec une date d'arrêté avant la clôture (registre T344) | lu le 03/12/2026, en place |
 | PCCI § 7.1, al. 2 ; § 7.3.1.2, al. 4 | Hors bilan en devise converti au cours de clôture ; engagements de garantie corrigés au restant dû et actualisés aux cours officiels à chaque clôture | Clôtures (S127) | Écriture « Actualisation du hors bilan » à la clôture du mois et de l'exercice ; contrôle des cautions au restant dû bloquant (registre T345) | lu le 03/12/2026, en place |
+| PCCI § 10.2 | Opérations ventilées par catégorie d'agents économiques (financiers ; administrations, entreprises, institutions sans but lucratif, ménages) | États financiers (S122), état annexe | État « Ventilation par agents économiques » : crédits, dépôts et engagements par signature par catégorie du client (registre T346) | lu le 03/12/2026, en place |
 
 ## Crédit (Instr. 003)
 

@@ -484,6 +484,31 @@ def parties_liees(u, du: date, au: date) -> list[dict]:
     return [{"libelle": lib, "valeurs": [a, t, pourcentage(a, t)]} for lib, (a, t) in zip(LIGNES_PARTIES_LIEES, v)]
 
 
+def agents_economiques(u, au: date) -> list[dict]:
+    """PCCI § 10.2 : opérations ventilées par catégorie d'agents économiques, dans l'ordre du texte, en CDF au cours de la date. La catégorie se lit sur le
+    client du contrat (« menages » pour une personne physique). Crédits : capital restant dû ; dépôts : solde créditeur des comptes de dépôt (écritures
+    définitives, T13) ; engagements par signature en cours à la date, comme les parties liées (registre T342)."""
+    from .rapports_credit import encours_par_membre
+    from .services import TYPES_ENTREPRISE, cours
+    i = u["institution_id"]
+    ordre = [*TYPES_ENTREPRISE, "Ménages"]
+    cat = {r["id"]: ("Ménages" if r["agent_economique"] == "menages" else r["agent_economique"] if r["agent_economique"] in ordre else "Non renseigné")
+           for r in lignes("select id, agent_economique from tiers where institution_id = %s", (i,))}
+    v: dict = defaultdict(lambda: [0, 0, 0])
+    for t, m in encours_par_membre(u, au).items():
+        v[cat.get(t, "Non renseigné")][0] += m
+    for r in lignes("""select k.tiers_id, trim(l.devise) as devise, sum(case l.sens when 'C' then l.montant_devise else -l.montant_devise end) as s
+                       from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join journee_comptable jc on jc.id = e.journee_id join compte c on c.id = l.compte_id
+                       join compte_depot k on l.contrat_ref = 'depot:' || k.id
+                       where e.institution_id = %s and jc.statut = 'fermee' and e.type <> 'vidage' and e.date_valeur <= %s and left(c.numero, 1) = '3'
+                       group by k.id, k.tiers_id, 2""", (i, au)):
+        v[cat.get(r["tiers_id"], "Non renseigné")][1] += round(max(int(r["s"]), 0) * cours(r["devise"], au))
+    for x in lignes("""select tiers_id, montant, devise from engagement_signature where institution_id = %s and date_debut <= %s
+                       and (cloture_le is null or cloture_le > %s)""", (i, au, au)):
+        v[cat.get(x["tiers_id"], "Non renseigné")][2] += round(x["montant"] * cours(x["devise"].strip(), au))
+    return [{"libelle": k, "valeurs": v[k]} for k in ordre] + ([{"libelle": "Non renseigné", "valeurs": v["Non renseigné"]}] if any(v["Non renseigné"]) else [])
+
+
 def annexe(u, p) -> dict:
     exiger(u)
     p = p if isinstance(p, dict) else {}
@@ -563,6 +588,12 @@ def annexe(u, p) -> dict:
         # PCCI 14.4.2, point 8 : toute l'institution, comme les crédits par activité ; la politique de prêts reste un texte de l'institution
         return {**base, "forme": "tableau", "colonnes": [{"titre": "Parties liées", "type": "montant"}, {"titre": "Total de l'institution", "type": "montant"},
                                                          {"titre": "Pourcentage", "type": "taux"}], "lignes": parties_liees(u, du, au), "totaux": []}
+    if a["code"] == "agents-economiques":
+        # PCCI § 10.2 : toute l'institution, comme les parties liées
+        lg = agents_economiques(u, au)
+        return {**base, "forme": "tableau", "colonnes": [{"titre": "Crédits", "type": "montant"}, {"titre": "Dépôts", "type": "montant"},
+                                                         {"titre": "Engagements par signature", "type": "montant"}],
+                "lignes": lg, "totaux": [sum(x["valeurs"][k] for x in lg) for k in (0, 1, 2)]}
     if a["code"] == "rapport-activites":
         # B13 : rapport d'activités annuel au modèle de l'annexe de l'Instr. BCC 009 (art. 3)
         from .rapport_activites import rapport

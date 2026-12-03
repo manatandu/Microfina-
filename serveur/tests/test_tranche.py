@@ -6513,7 +6513,7 @@ def test_etats_financiers(clients, journee):
     viser_valider(clients, e["id"])
     EF, q = "/api/comptabilite/etats-financiers", {"du": "2026-01-01", "au": "2026-11-05", "exercice": 2026}
     ctx = compta.get(f"{EF}/contexte", **H).json()
-    assert [a["code"] for a in ctx["annexes"]] == ["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "parties-liees", "rapport-activites", "pilier-3"] and ctx["typesBilan"][0]["libelle"] == "Version développée"
+    assert [a["code"] for a in ctx["annexes"]] == ["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "parties-liees", "agents-economiques", "rapport-activites", "pilier-3"] and ctx["typesBilan"][0]["libelle"] == "Version développée"
     avant = compta.get(f"{EF}/bilan", q, **H).json()
     comptabiliser_journee(clients, journee)
     b = compta.get(f"{EF}/bilan", q, **H).json()
@@ -7389,6 +7389,40 @@ def test_parties_liees(clients, journee):
     prets, depots, produits, pertes, provision, engagements = [x["valeurs"] for x in r["lignes"]]
     assert (prets, depots[0] >= 400000, produits[0], [pertes[0], provision[0], engagements[0]]) == ([c["montant"], c["montant"], 100], True, 250000, [0, 0, 0])
     assert all(a <= b and p == ((a * 20000 + b) // (2 * b) / 100 if b > 0 else 0) for a, b, p in (x["valeurs"] for x in r["lignes"]))
+
+
+def test_agents_economiques(clients, journee):
+    """PCCI § 10.2 : crédits, dépôts et engagements par signature ventilés par catégorie d'agents économiques du client, en CDF au cours de la date
+    (registre T346)"""
+    from datetime import date as D
+    from noyau.bd import executer, une
+    from noyau.services import cours
+    compta, agent = clients["compta"], clients["agent"]
+    cid = credit_debloque(clients, journee)
+    c = une("select * from credit where id = %s", (cid,))
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    mw = T("0412-000319")
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{mw}", **H).json()["comptes"] if x["devise"] == "USD")
+    r = agent.post("/api/credit/engagements", {"tiersId": mw, "reference": "ES-AE", "type": "aval", "description": "Aval", "montant": 100000, "duree": 6,
+                                               "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-AE",
+                                               "consentementLe": "2026-11-03", "consentementRef": "CS-AE"}, **H)
+    assert r.status_code == 200, r.content
+    executer("update tiers set agent_economique = 'Administration centrale' where id = %s", (mw,))
+    executer("update tiers set agent_economique = 'Entreprises privées' where numero = '0412-000320'")
+    etat = lambda: compta.get("/api/comptabilite/etats-financiers/annexe", {"exercice": 2026, "du": "2026-01-01", "au": "2026-11-05", "annexe": "agents-economiques"}, **H).json()
+    a = etat()
+    usd = cours("USD", D(2026, 11, 5))
+    assert (a["forme"], a["titre"], [(x["titre"], x["type"]) for x in a["colonnes"]], [x["libelle"] for x in a["lignes"]]) == (
+        "tableau", "VENTILATION PAR AGENTS ECONOMIQUES (PCCI § 10.2)", [("Crédits", "montant"), ("Dépôts", "montant"), ("Engagements par signature", "montant")],
+        ["Banques commerciales et autres intermédiaires financiers", "Organes faîtiers et autres institutions de microfinance", "Autres COOPEC et IMF",
+         "Institutions financières non bancaires", "Administration centrale", "Administrations provinciales ou locales", "Entreprises publiques", "Entreprises privées",
+         "Institutions sans but lucratif", "Ménages"])
+    v = {x["libelle"]: x["valeurs"] for x in a["lignes"] if any(x["valeurs"])}
+    assert v == {"Administration centrale": [0, 125000000 + round(52000 * usd), round(100000 * usd)], "Entreprises privées": [0, 8500000, 0],
+                 "Ménages": [c["montant"], 341250000 + round(1428600 * usd), 0]}, v
+    assert a["totaux"] == [sum(x["valeurs"][k] for x in a["lignes"]) for k in (0, 1, 2)]
+    executer("update tiers set agent_economique = null where numero = '0412-000320'")         # catégorie non renseignée : ligne « Non renseigné »
+    assert etat()["lignes"][-1] == {"libelle": "Non renseigné", "valeurs": [0, 8500000, 0]}
 
 
 def test_etats_par_duree(clients, journee):
