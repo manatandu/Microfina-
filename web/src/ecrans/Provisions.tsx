@@ -19,6 +19,7 @@ export default function Provisions() {
   const [l, setL] = useState<Ligne[] | null>(null);
   const [etat, setEtat] = useState<Etat | null>(null);
   const [boite, setBoite] = useState<Boite | null>(null);
+  const [aut, setAut] = useState<Record<number, string>>({});
   if (j === undefined) return <Chargement />;
   const d = date ?? j?.date ?? "";
   const erreur = (x: unknown) => setBoite({ type: "erreur", message: message(x) });
@@ -33,6 +34,7 @@ export default function Provisions() {
   }
   const lignes = l ?? [];
   const perte = lignes.filter((x) => x.irrecuperable).map((x) => x.id);
+  const apparentes = lignes.filter((x) => x.irrecuperable && x.apparente);   // Instr. BCC 51, art. 14
   return (
     <>
       <section className="bloc pile" aria-label="Balance âgée et provisions">
@@ -53,10 +55,12 @@ export default function Provisions() {
                 <td className="num chiffres">{montant(x.provision, x.devise as Devise)}</td></tr>)}</tbody>
           </table></div>)}</Paginee>
           {etat && <TableProvisions r={etat} />}
+          {apparentes.map((x) => <Champ key={x.id} libelle={`Autorisation de la BCC pour la radiation, crédit ${x.numero} (personne apparentée)`}>{(p) =>
+            <input {...p} className="saisie" autoComplete="off" value={aut[x.id] ?? ""} onChange={(e) => setAut({ ...aut, [x.id]: e.target.value })} />}</Champ>)}
           <div className="actions-onglets">
             <button className="bouton" type="button" onClick={() => agir("Voulez-vous vraiment provisionner tous les crédits ?", () => api.provisions.tout({ date: d }))}>Provisionner</button>
             <button className="bouton secondaire" type="button" disabled={perte.length === 0}
-              onClick={() => agir("Voulez-vous vraiment passer en perte les crédits irrécupérables ?", () => api.provisions.radier({ date: d, credits: perte }))}>Passer en perte (31 décembre, crédits irrécupérables)</button>
+              onClick={() => agir("Voulez-vous vraiment passer en perte les crédits irrécupérables ?", () => api.provisions.radier({ date: d, credits: perte, autorisationsBcc: aut }))}>Passer en perte (31 décembre, crédits irrécupérables)</button>
             <button className="bouton secondaire" type="button" onClick={() => window.print()}>Imprimer</button>
           </div>
         </>}

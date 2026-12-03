@@ -3579,6 +3579,25 @@ describe("journée de guichet", () => {
     expect([c.statut, c.radieLe]).toEqual(["passe_en_perte", "2026-12-31"]);
   });
 
+  it("passage en perte du crédit d'une personne apparentée : autorisation préalable de la BCC, société de microfinance ; COOPEC non visée (Conformité C3, V024-9 ; Instr. BCC 51, art. 2 et 14), comme le serveur", async () => {
+    const cid = await creditDebloque({ ...PRODUIT_CREDIT, epargneValeur: 0 });
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, jo = (await api.journees.courante())!;
+    E.journees.find((x) => x.id === jo.id)!.date = "2026-12-31";
+    for (const e of c.echeancier) e.date = new Date(Date.parse(`${e.date}T00:00:00Z`) - 400 * 86400000).toISOString().slice(0, 10);   // plus de 12 mois de retard
+    E.tiers.find((x) => x.id === c.tiersId)!.apparente = "dirigeant";
+    await connecter("bkasongo");
+    await api.balanceAgee.lancer({ date: "2026-12-31" });
+    const lu = async () => (await api.provisions.charger("2026-12-31")).find((x) => x.id === cid)!;
+    expect([(await lu()).irrecuperable, (await lu()).apparente]).toEqual([true, false]);   // COOPEC : pas visée
+    E.institution.profil = "societe_microfinance";
+    expect((await lu()).apparente).toBe(true);
+    await expect(api.provisions.radier({ date: "2026-12-31", credits: [cid] })).rejects
+      .toThrow(`Crédit ${c.numero} : personne apparentée, référence de l'autorisation préalable de la Banque Centrale du Congo pour la radiation (Instr. BCC 51, art. 14).`);
+    expect([c.statut, E.provisionsCredit.some((x) => x.creditId === cid && x.nature === "radiation")]).toEqual(["debloque", false]);
+    await api.provisions.radier({ date: "2026-12-31", credits: [cid], autorisationsBcc: { [String(cid)]: " BCC/2026/77 " } });
+    expect([c.statut, E.provisionsCredit.find((x) => x.creditId === cid && x.nature === "radiation")!.autorisationBccRef]).toEqual(["passe_en_perte", "BCC/2026/77"]);
+  });
+
   it("engagement par signature (S100, p. 121) : hors bilan 0012/090, frais au compte 727, garantie bloquée, plafond par client (Instr. BCC 002, art. 23 et 28 ; CR-22)", async () => {
     await journeeOuverte();
     await connecter("bkasongo");

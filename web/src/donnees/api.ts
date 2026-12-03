@@ -4782,7 +4782,8 @@ const provisions = {
       const g = degreCible(l);
       return { id: c.id, numero: c.numero, client: titulaire(E.tiers.find((t) => t.id === c.tiersId)!), montant: c.montant, devise: c.devise, dateDeblocage: c.debloqueLe,
         capitalRestant: l.capitalRestant, joursRetard: l.joursRetard, degre: String(fixeCredit("degres")[g - 1]!.libelle) + (l.assimile ? " (assimilé)" : ""), tranche: g - 1, taux: tauxProvision(g),
-        provisionRequise: Math.floor(l.capitalRestant * tauxProvision(g) / 100), provision: c.provision ?? 0, statut: c.statut, irrecuperable: l.degre === fixeCredit("degres").length };
+        provisionRequise: Math.floor(l.capitalRestant * tauxProvision(g) / 100), provision: c.provision ?? 0, statut: c.statut, irrecuperable: l.degre === fixeCredit("degres").length,
+        apparente: !estCoopec() && !!E.tiers.find((t) => t.id === c.tiersId)?.apparente };   // Instr. BCC 51, art. 2 et 14, comme le serveur
     });
   },
   provisionner(p: { date?: string; credits?: unknown[] }, tout = false) {
@@ -4805,14 +4806,20 @@ const provisions = {
     return { credits: ids.length, ecritures: n, lignes: provisions.charger(d) };
   },
   tout(p: { date?: string }) { return provisions.provisionner(p, true); },
-  radier(p: { date?: string; credits?: unknown[] }) {
+  radier(p: { date?: string; credits?: unknown[]; autorisationsBcc?: Record<string, string> }) {
     const u = exiger(), d = dateProvision(p.date);
     if (d.slice(5) !== "12-31") throw new ErreurMetier("Radiation : seulement à la clôture du bilan, au 31 décembre (Instr. BCC 003, art. 10).");
     const b = balanceDe(d), ids = idsCoches(p), par = new Map(b.lignes.map((l) => [l.creditId, l]));
+    const aut = p.autorisationsBcc && typeof p.autorisationsBcc === "object" ? p.autorisationsBcc : {};
+    const refBcc = (i: number) => { const v = aut[String(i)]; return typeof v === "string" ? v.trim() : ""; };
     for (const i of ids) {
       const l = par.get(i);
       if (!l) throw new ErreurMetier("Crédit absent de la balance âgée de cette date.");
       if (l.degre !== fixeCredit("degres").length) throw new ErreurMetier(`Crédit ${E.credits.find((x) => x.id === i)!.numero} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).`);
+      // société de microfinance, entreprise de microcrédit : autorisation préalable de la BCC pour la radiation du crédit d'un apparenté (Instr. BCC 51, art. 14)
+      const c = E.credits.find((x) => x.id === i)!, ref = refBcc(i);
+      if (!estCoopec() && !ref && E.tiers.find((t) => t.id === c.tiersId)?.apparente)
+        throw new ErreurMetier(`Crédit ${c.numero} : personne apparentée, référence de l'autorisation préalable de la Banque Centrale du Congo pour la radiation (Instr. BCC 51, art. 14).`);
     }
     for (const i of ids) {
       const c = E.credits.find((x) => x.id === i)!, l = par.get(i)!;
@@ -4824,7 +4831,7 @@ const provisions = {
       ln("0612", "D", r); ln("096", "C", r);
       const e = poster({ evenement: "radiation_credit", journal: "OD", journeeId: jourDeblocage().id, libelle: `Passage en perte du crédit ${c.numero}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
       E.provisionsCredit.push({ id: prochain(E.provisionsCredit), creditId: i, date: d, nature: "radiation", degreAvant: c.degreComptable ?? 1, degreApres: c.degreComptable ?? 1,
-        provisionAvant: pv, provisionApres: 0, capitalRestant: r, ecritureId: e.id, par: u.id });
+        provisionAvant: pv, provisionApres: 0, capitalRestant: r, ecritureId: e.id, par: u.id, autorisationBccRef: refBcc(i) || null });
       Object.assign(c, { statut: "passe_en_perte", provision: 0, degreProvision: null, radieLe: d });
     }
     enregistrer();

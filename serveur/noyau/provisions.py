@@ -9,7 +9,9 @@ Montant prêt, Date déblocage, Capital Restant…). Le manuel n'a pas de texte 
 - Provision : capital restant × taux de la tranche (S21-1 ; Instr. BCC 003, art. 12), au compte 380 de la tranche ; hausse : dotation 6902 ; baisse :
   reprise 7902 (PCCI, comptes 38, 690, 790).
 - Radier par anticipation : seulement un crédit irrécupérable, et seulement au 31 décembre, clôture du bilan (Instr. BCC 003, art. 9 et 10 ; CR-18) ;
-  irrécupérable : plus de 12 mois de retard, quelle que soit sa classe (prorogé, contentieux compris : leur degré porte le retard) ; perte 6910 (couverte par la provision) et 6911 (le reste), reprise de la provision ; suivi en hors bilan : 0612 contre 096 (PCCI, hors bilan, 06 et 096)."""
+  irrécupérable : plus de 12 mois de retard, quelle que soit sa classe (prorogé, contentieux compris : leur degré porte le retard) ; perte 6910 (couverte par la provision) et 6911 (le reste), reprise de la provision ; suivi en hors bilan : 0612 contre 096 (PCCI, hors bilan, 06 et 096).
+- Société de microfinance, entreprise de microcrédit : la radiation du crédit d'une personne apparentée demande l'autorisation préalable de la BCC, dont la
+  référence est gardée (Instr. BCC 51, art. 2 et 14 ; registre T335)."""
 import uuid
 from datetime import date
 
@@ -18,7 +20,7 @@ from .balance_agee import rafraichir
 from .deblocage import comptes_credit
 from .modeles_credit import DEGRES
 from .remboursements import etat
-from .services import exiger, journee_courante, nouvelle_piece, poster, titulaire
+from .services import est_coopec, exiger, journee_courante, nouvelle_piece, poster, titulaire
 
 PROVISION = {2: "3800", 3: "3801", 4: "3802", 5: "3803", 6: "3804", 7: "3804"}      # PCCI 380, par tranche de retard
 
@@ -65,7 +67,9 @@ def charger(u, p) -> list[dict]:
     out = []
     from .cloison import clause
     ag, pa = clause(u, "(select t.agence_id from tiers t where t.id = l.tiers_id)")      # les crédits de ses membres (registres T213 et T230)
-    for l in lignes(f"""select l.*, c.numero, c.debloque_le, c.provision, c.statut, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom
+    coopec = est_coopec(u)                                                                # Instr. BCC 51, art. 2 : sociétés de microfinance, entreprises de microcrédit
+    for l in lignes(f"""select l.*, c.numero, c.debloque_le, c.provision, c.statut, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom,
+                               (select t.apparente from tiers t where t.id = l.tiers_id) as lien
                         from balance_agee_ligne l join credit c on c.id = l.credit_id
                         left join tiers_personne p on p.tiers_id = l.tiers_id left join tiers_morale m on m.tiers_id = l.tiers_id
                         where l.balance_id = %s{ag} order by c.numero""", (b, *pa)):
@@ -75,7 +79,7 @@ def charger(u, p) -> list[dict]:
                     "dateDeblocage": l["debloque_le"].isoformat(), "capitalRestant": l["capital_restant"], "joursRetard": l["jours_retard"],
                     "degre": DEGRES[g - 1]["libelle"] + (" (assimilé)" if l["assimile"] else ""), "tranche": g - 1, "taux": taux(g),
                     "provisionRequise": l["capital_restant"] * taux(g) // 100, "provision": l["provision"], "statut": l["statut"],
-                    "irrecuperable": l["degre"] == len(DEGRES)})
+                    "irrecuperable": l["degre"] == len(DEGRES), "apparente": not coopec and l["lien"] is not None})
     return out
 
 
@@ -221,6 +225,8 @@ def radier(u, p) -> dict:
     if not ids:
         raise ErreurMetier("Cocher au moins un crédit.")
     par_credit = {l["credit_id"]: l for l in lignes("select * from balance_agee_ligne where balance_id = %s", (b,))}
+    aut = p["autorisationsBcc"] if isinstance(p.get("autorisationsBcc"), dict) else {}
+    coopec, refs = est_coopec(u), {}
     for i in ids:
         l = par_credit.get(i)
         if not l:
@@ -228,6 +234,12 @@ def radier(u, p) -> dict:
         if l["degre"] != len(DEGRES):                                 # plus de 12 mois de retard, prorogé et contentieux compris (art. 9)
             n = valeur("select numero from credit where id = %s", (i,))
             raise ErreurMetier(f"Crédit {n} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).")
+        # Société de microfinance, entreprise de microcrédit : autorisation préalable de la BCC pour la radiation du crédit d'un apparenté (Instr. BCC 51, art. 14)
+        refs[i] = str(aut.get(str(i)) or "").strip() or None
+        if not coopec and not refs[i] and valeur("select t.apparente from credit c join tiers t on t.id = c.tiers_id where c.id = %s", (i,)):
+            n = valeur("select numero from credit where id = %s", (i,))
+            raise ErreurMetier(f"Crédit {n} : personne apparentée, référence de l'autorisation préalable de la Banque Centrale du Congo pour la radiation "
+                               "(Instr. BCC 51, art. 14).")
     for i in ids:
         c = une("select * from credit where id = %s", (i,))
         provisionner_un(u, c, par_credit[i], d, j)                    # provision à 100 % d'abord
@@ -246,8 +258,8 @@ def radier(u, p) -> dict:
                      evenement="radiation_credit", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=lg)
         executer("update credit set statut = 'passe_en_perte', provision = 0, degre_provision = null, radie_le = %s where id = %s", (d, i))
         executer("""insert into provision_credit (institution_id, credit_id, date_operation, nature, degre_avant, degre_apres, provision_avant, provision_apres,
-                    capital_restant, ecriture_id, par) values (%s, %s, %s, 'radiation', %s, %s, %s, 0, %s, %s, %s)""",
-                 (u["institution_id"], i, d, c["degre_comptable"], c["degre_comptable"], pv, r, eid, u["id"]))
+                    capital_restant, ecriture_id, par, autorisation_bcc_ref) values (%s, %s, %s, 'radiation', %s, %s, %s, 0, %s, %s, %s, %s)""",
+                 (u["institution_id"], i, d, c["degre_comptable"], c["degre_comptable"], pv, r, eid, u["id"], refs[i]))
     return {"credits": len(ids), "lignes": charger(u, {"date": d.isoformat()})}
 
 

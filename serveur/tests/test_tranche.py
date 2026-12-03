@@ -4951,8 +4951,24 @@ def test_provisions(clients, journee):
     assert "irrécupérable" in agent.post("/api/credit/provisions/radiation", {"date": "2026-12-31", "credits": [cid]}, **H).json()["message"]
     recule(400)
     agent.post("/api/credit/balance-agee", {"date": "2026-12-31"}, **H)
-    r = agent.post("/api/credit/provisions/radiation", {"date": "2026-12-31", "credits": [cid]}, **H)
+    # Conformité C3 (V024-9) : société de microfinance, la radiation du crédit d'une personne apparentée demande l'autorisation préalable de la BCC
+    # (Instr. BCC 51, art. 2 et 14 ; registre T335) ; une COOPEC n'est pas visée
+    from noyau.bd import executer
+    executer("update tiers set apparente = 'dirigeant' where id = (select tiers_id from credit where id = %s)", (cid,))
+    lu = lambda: agent.get("/api/credit/provisions", {"date": "2026-12-31"}, **H).json()[0]["apparente"]
+    assert lu() is False
+    executer("update institution set profil = 'societe_microfinance'")
+    assert lu() is True
+    n = ident("select numero from credit where id = %s", (cid,))
+    assert agent.post("/api/credit/provisions/radiation", {"date": "2026-12-31", "credits": [cid]}, **H).json()["message"] == (
+        f"Crédit {n} : personne apparentée, référence de l'autorisation préalable de la Banque Centrale du Congo pour la radiation (Instr. BCC 51, art. 14).")
+    assert ident("select count(*) from provision_credit where credit_id = %s and nature = 'radiation'", (cid,)) == 0
+    assert ident("select statut from credit where id = %s", (cid,)) != "passe_en_perte"
+    r = agent.post("/api/credit/provisions/radiation", {"date": "2026-12-31", "credits": [cid], "autorisationsBcc": {str(cid): " BCC/2026/77 "}}, **H)
     assert r.status_code == 200, r.content
+    assert ident("select autorisation_bcc_ref from provision_credit where credit_id = %s and nature = 'radiation'", (cid,)) == "BCC/2026/77"
+    executer("update institution set profil = 'coopec'")
+    executer("update tiers set apparente = null where id = (select tiers_id from credit where id = %s)", (cid,))
     assert ident("select statut from credit where id = %s", (cid,)) == "passe_en_perte"
     hb = solde("0630")                                                   # intérêts non réglés, suivis en hors bilan (CR-19)
     assert hb > 0 and hb == ident("select interets_hors_bilan from credit where id = %s", (cid,))
