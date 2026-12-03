@@ -9133,7 +9133,11 @@ interface ModeleEtats { liquidites: string[]; bilan: { actif: PosteBilan[]; pass
   rapportActivites: { contre: string[]; rediger: { titre: string; rubriques?: string[] }[]; autres: string[]; conclusion: string;
     bilan: { libelle: string; titre?: boolean; total?: string; fondsPropres?: boolean; actif?: string[]; passif?: string[]; resultat?: boolean }[];
     resultat: { libelle: string; solde?: string; plus?: string[]; produits?: string[]; charges?: string[] }[];
-    ratios: { libelle: string; code?: string; fondsPropres?: boolean }[]; indicateurs: { type: string; libelle: string; ratio: string }[] } }
+    ratios: { libelle: string; code?: string; fondsPropres?: boolean }[]; indicateurs: { type: string; libelle: string; ratio: string }[] };
+  // Rapport Pilier III : tableaux VI à VIII de l'annexe de l'Instr. BCC 55 (art. 11 ; registre T337)
+  pilier3: { unite: string; tableaux: { titre: string; entete: string; note?: string; colonnes: string[]; vide?: number; lignes: LigneP3[] }[] } }
+type LigneP3 = { libelle: string; fondsPropres?: "base" | "retenus" | "prudentiels"; debiteur?: string[]; crediteur?: string[]; calcul?: "bruts" | "nets" | "proroges" | "part";
+  code?: string; ratio?: string; norme?: string; taux?: boolean; gras?: boolean };
 const ME = MODELE_ETATS as unknown as ModeleEtats;
 const TYPES_EF: Record<string, string> = { developpe: "Version développée", modele: "Modèle PCCI" }, TYPES_BILAN_EF: Record<string, string> = { ...TYPES_EF, masses: "Par masses" }, TYPES_HB: Record<string, string> = { developpe: "Hors bilan développé", modele: "Modèle PCCI" };
 const PERIODICITES_EF: Record<string, string> = { mensuel: "Mensuel", annuel: "Annuel" };
@@ -10180,6 +10184,7 @@ const etatsFinanciers = {
         lignes: (a.lignes ?? []).map((m, k) => ({ libelle: m.libelle, valeurs: [n[k]!, n1[k]!] })), totaux: [] as number[] };
     }
     if (a.code === "rapport-activites") return { ...base, forme: "rapport" as const, ...rapportActivites(du, au, ex) };   // B13 : Instr. BCC 009, art. 3 et annexe
+    if (a.code === "pilier-3") return { ...base, forme: "rapport" as const, ...pilier3(au) };   // Instr. BCC 55, art. 11 : toute l'institution, le critère Agence ne joue pas (T337)
     if (a.code === "durees-initiales" || a.code === "durees-residuelles") {   // B27 : PCCI § 10.6 et 10.7. Comme etats_financiers.durees
       const initiale = a.code === "durees-initiales", g = new Map(LIGNES_DUREE.map(([k]) => [k, TRANCHES_DUREE.map(() => 0)]));
       const porter = (cle: string, m: number, devise: Devise, mois: number, fin: string) => { if (m <= 0) return;
@@ -10385,7 +10390,8 @@ function etatNormes(p: { date?: string }) {
 // modèle dans replica/etats-pcci.json (rapportActivites). Les rubriques à rédiger et les réponses Oui/Non sortent vides. Registre T110. ----------
 const RA = ME.rapportActivites;
 type LigneRa = { libelle: string; valeurs: (number | string | null)[]; type?: string; gras?: boolean; titre?: boolean };
-type SectionRa = { titre: string; rubriques?: string[]; colonnes?: { titre: string; type: string }[]; lignes?: LigneRa[] };
+type SectionRa = { titre: string; entete?: string; rubriques?: string[]; colonnes?: { titre: string; type: string }[]; lignes?: LigneRa[] };
+type RapportRa = { unite?: string; sections: SectionRa[] };
 const contreRa = (k: string) => RA.contre.some((x) => k.startsWith(x)), debuteRa = (k: string, pref: readonly string[]) => pref.some((x) => k.startsWith(x));
 const posteActifRa = (s: Map<string, number>, pref: readonly string[]) => [...s].reduce((t, [k, v]) => t + ("2345".includes(k[0]!) && debuteRa(k, pref) ? (k[0] === "2" || contreRa(k) ? v : Math.max(v, 0)) : 0), 0);
 const postePassifRa = (s: Map<string, number>, pref: readonly string[]) => [...s].reduce((t, [k, v]) => t + ("1345".includes(k[0]!) && !contreRa(k) && debuteRa(k, pref) ? (k[0] === "1" ? -v : Math.max(-v, 0)) : 0), 0);
@@ -10421,7 +10427,7 @@ function identiteRa(au: string, au1: string): LigneRa[] {
     L("- Hommes", organes.filter((t) => t.sexe === "M").length, null, "nombre"),
     L("Personnel dont :", p.n, p1.n, "nombre"), L("- Femmes", p.f, p1.f, "nombre"), L("- Hommes", p.h, p1.h, "nombre"), L("Salaire moyen (salaire de base, CDF)", p.moyen, p1.moyen, "montant")];
 }
-function rapportActivites(du: string, au: string, ex: number): { sections: SectionRa[] } {
+function rapportActivites(du: string, au: string, ex: number): RapportRa {
   const du1 = anDernier(du), au1 = anDernier(au), b = bilanRa(soldesEf(au, ex, true)), b1 = bilanRa(soldesEf(au1, ex - 1, true));
   const r = compteResultatRa(mouvementsGestionEf(du, au, false)), r1 = compteResultatRa(mouvementsGestionEf(du1, au1, false));
   const total = (v: (number | null)[], actif: boolean) => v[RA.bilan.findIndex((x) => x.total === (actif ? "actif" : "passif"))]!;
@@ -10446,6 +10452,51 @@ function rapportActivites(du: string, au: string, ex: number): { sections: Secti
     { titre: "RATIOS PRUDENTIELS", colonnes: C(["NORME", "texte"], ["N", "taux"], ["N-1", "taux"]), lignes: lp },
     { titre: "INDICATEURS DE PERFORMANCE", colonnes: C(["INDICATEUR", "texte"], ["N", "taux"], ["N-1", "taux"]), lignes: li },
     { titre: RA.conclusion }] };
+}
+
+// ---------- Rapport Pilier III : tableaux VI à VIII de l'annexe de l'Instr. BCC 55 (art. 11), arrêtés au 30 juin ou au 31 décembre (art. 15 et 21), sur toute
+// l'institution (art. 3, al. 2). Colonnes : la période concernée, puis les trois fins de trimestre précédentes. Montants en millions de CDF, ratios en %.
+// Mêmes règles que serveur/noyau/pilier3.py ; modèle dans replica/etats-pcci.json (pilier3). Registre T337. ----------
+/** L'arrêté, puis les trois fins de trimestre qui le précèdent */
+function finsP3(au: string) {
+  const out = [au];
+  for (let k = 0; k < 3; k++) { const [a, m] = out.at(-1)!.split("-").map(Number) as [number, number], an = m > 3 ? a : a - 1, mois = m > 3 ? m - 3 : m + 9;
+    out.push(`${an}-${String(mois).padStart(2, "0")}-${new Date(Date.UTC(an, mois, 0)).getUTCDate()}`); }
+  return out;
+}
+const millionsP3 = (v: number | null) => (v === null ? null : Math.round(v / 1e6) / 100);
+function colonneP3(d: string, du: string) {
+  const { s } = soldesEf(d, Number(d.slice(0, 4)), true);
+  let n: ReturnType<typeof etatNormes> | null = null, ind = new Map<string, number | null>(), vol: number | null = null;
+  try { n = etatNormes({ date: d }); } catch (x) { if (!(x instanceof ErreurMetier)) throw x; }   // sans cours du dollar à cette date, les normes restent vides
+  try { ind = new Map(rapportsCredit.indicateurs!({ du, au: d }).lignes.map((x) => [String(x.v[1]), x.v[4] as number | null])); } catch (x) { if (!(x instanceof ErreurMetier)) throw x; }
+  // Volume des crédits prorogés : capital restant dû, au cours du jour, des crédits en cours prorogés à la date (Instr. BCC 003, art. 5 et 12)
+  try { vol = enCoursRapport({}, d).filter(({ c }) => E.prorogations.some((x) => x.creditId === c.id && x.date <= d)).reduce((t, { c, s: e }) => t + Math.round(e.capitalRestant * coursDe(c.devise, d)), 0); }
+  catch (x) { if (!(x instanceof ErreurMetier)) throw x; }
+  const bruts = debitNormes(s, ["30", "31", "32", "39"]);   // PCCI, terminologie : « Encours brut de crédit » ; « Encours net de crédit » : le brut moins les provisions
+  return { s, fp: n?.fondsPropres ?? null, normes: new Map((n?.normes ?? []).map((x) => [x.code, x])), ind, bruts, nets: bruts - creditNormes(s, ["38"]), proroges: vol };
+}
+function valeurP3(l: LigneP3, k: ReturnType<typeof colonneP3>): number | null {
+  if (l.fondsPropres) return k.fp ? millionsP3(k.fp[l.fondsPropres]) : null;
+  if (l.debiteur) return millionsP3(debitNormes(k.s, l.debiteur));
+  if (l.crediteur) return millionsP3(creditNormes(k.s, l.crediteur));
+  if (l.calcul === "part") return pctRa(debitNormes(k.s, ["3900", "3901", "3902", "3903", "3904"]), k.bruts);   // (13) = (7) / (11)
+  if (l.calcul) return millionsP3(k[l.calcul]);
+  if (l.code) return k.normes.get(l.code)?.ratio ?? null;
+  if (l.ratio) return k.ind.get(l.ratio) ?? null;
+  return null;
+}
+function pilier3(au: string): RapportRa {
+  if (!["06-30", "12-31"].includes(au.slice(5))) throw new ErreurMetier("Rapport Pilier III : arrêté au 30 juin (premier semestre) ou au 31 décembre (fin d'exercice) (Instr. BCC 55, art. 15 et 21).");
+  const cols = finsP3(au).map((d, k) => colonneP3(d, k === 0 ? `${d.slice(0, 4)}-01-01` : `${d.slice(0, 4)}-${String(Number(d.slice(5, 7)) - 2).padStart(2, "0")}-01`));
+  return { unite: ME.pilier3.unite, sections: ME.pilier3.tableaux.map((t) => {
+    const ratios = !!t.lignes[0]!.norme;
+    const colonnes = [...(t.note ? [{ titre: t.note, type: "texte" }] : []), ...t.colonnes.map((titre) => ({ titre, type: ratios ? "taux" : "millions" })), ...(ratios ? [{ titre: "Normes", type: "texte" }] : [])];
+    return { titre: t.titre, entete: t.entete, colonnes, lignes: t.lignes.map((l) => {
+      const v: (number | string | null)[] = cols.map((k) => valeurP3(l, k));
+      if (t.vide !== undefined) v.splice(t.vide, 0, null);   // tableau VII : la seconde colonne « VALEUR DE LA PERIODE CONCERNEE » reste vide
+      return { libelle: l.libelle, valeurs: [...(t.note ? [null] : []), ...v, ...(ratios ? [l.norme!] : [])], ...(l.taux ? { type: "taux" } : {}), ...(l.gras ? { gras: true } : {}) }; }) };
+  }) };
 }
 
 // B27 : durées initiales et résiduelles (PCCI § 10.6 et 10.7). Le texte s'arrête à 6 mois : ce qui va au-delà forme la dernière colonne. Comme etats_financiers.py.

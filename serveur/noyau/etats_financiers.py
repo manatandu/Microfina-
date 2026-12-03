@@ -516,6 +516,10 @@ def annexe(u, p) -> dict:
         # B13 : rapport d'activités annuel au modèle de l'annexe de l'Instr. BCC 009 (art. 3)
         from .rapport_activites import rapport
         return {**base, "forme": "rapport", **rapport(u, du, au, ex)}
+    if a["code"] == "pilier-3":
+        # Rapport Pilier III, tableaux VI à VIII (Instr. BCC 55, art. 11) : toute l'institution, le critère Agence ne joue pas (art. 3, al. 2 ; registre T337)
+        from . import pilier3
+        return {**base, "forme": "rapport", **pilier3.rapport(u, au)}
     if a["code"] in ("durees-initiales", "durees-residuelles"):
         # B27 : pas de total général, les lignes mêlent emplois, ressources et hors bilan
         return {**base, "forme": "tableau", "colonnes": [{"titre": t, "type": "montant"} for t in (*TRANCHES_DUREE, "Total")],

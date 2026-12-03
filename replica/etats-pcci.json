@@ -924,6 +924,10 @@
   {
    "code": "rapport-activites",
    "libelle": "RAPPORT D'ACTIVITES ANNUEL (Instr. BCC 009, art. 3 et annexe)"
+  },
+  {
+   "code": "pilier-3",
+   "libelle": "RAPPORT PILIER III : TABLEAUX VI A VIII (Instr. BCC 55, art. 11)"
   }
  ],
  "rapportActivites": {
@@ -1281,5 +1285,249 @@
    }
   ],
   "conclusion": "8. CONCLUSION ET PERSPECTIVES D'AVENIR"
+ },
+ "pilier3": {
+  "source": "Instr. BCC 55, art. 11, 15 et 21, annexe : tableaux VI à VIII, recopiés tels quels (fautes et repères compris)",
+  "unite": "Montant en millions de Francs Congolais",
+  "tableaux": [
+   {
+    "titre": "TABLEAU VI : FONDS PROPRES REGLEMENTAIRES DES INSTITUTIONS DE MICROFINANCE",
+    "entete": "LIBELLE",
+    "note": "Numéro de référence de la note explicative",
+    "colonnes": [
+     "VALEUR DE LA PERIODE CONCERNEE (PREMIER SEMESTRE OU FIN DE L'EXERCICE COMPTABLE)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-1)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-2)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-3)"
+    ],
+    "lignes": [
+     {
+      "libelle": "Fonds Propres de base (1)",
+      "fondsPropres": "base"
+     },
+     {
+      "libelle": "Fonds Propres complémentaires (2)",
+      "fondsPropres": "retenus"
+     },
+     {
+      "libelle": "Fonds propres réglementaires (3) = (1)+(2)",
+      "fondsPropres": "prudentiels"
+     }
+    ]
+   },
+   {
+    "titre": "TABLEAU VII : QUALITE DU PORTEFEUILLE DES INSTITUTIONS DE MICROFINANCE",
+    "entete": "LIBELLE",
+    "colonnes": [
+     "VALEUR DE LA PERIODE CONCERNEE (PREMIER SEMESTRE OU FIN DE L'EXERCICE COMPTABLE)",
+     "VALEUR DE LA PERIODE CONCERNEE",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-1)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-2)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-3)"
+    ],
+    "vide": 1,
+    "lignes": [
+     {
+      "libelle": "crédits litigieux ( ≤ à 30 jours de retard) (1)",
+      "debiteur": [
+       "3900"
+      ]
+     },
+     {
+      "libelle": "crédits litigieux ( de 31 à 60 jours de retard) (2)",
+      "debiteur": [
+       "3901"
+      ]
+     },
+     {
+      "libelle": "crédits litigieux ( de 61 à 90 jours de retard) (3)",
+      "debiteur": [
+       "3902"
+      ]
+     },
+     {
+      "libelle": "crédits litigieux ( de 91 à 180 jours de retard) (4)",
+      "debiteur": [
+       "3903"
+      ]
+     },
+     {
+      "libelle": "crédits litigieux ( de plus de 180 jours de retard) (5)",
+      "debiteur": [
+       "3904"
+      ]
+     },
+     {
+      "libelle": "provisions pour crédits litigieux (5)",
+      "crediteur": [
+       "3800",
+       "3801",
+       "3802",
+       "3803",
+       "3804"
+      ]
+     },
+     {
+      "libelle": "Crédits litigieux bruts (7) = (1)+(2)+(3)+(4)+(5)",
+      "gras": true,
+      "debiteur": [
+       "3900",
+       "3901",
+       "3902",
+       "3903",
+       "3904"
+      ]
+     },
+     {
+      "libelle": "Crédits litigieux nets (8) = (1)+(2)+(3)+(4)+(5)",
+      "gras": true
+     },
+     {
+      "libelle": "Taux de provisionnement des crédits litigieux (9)=(6)/(7) en %",
+      "gras": true,
+      "taux": true
+     },
+     {
+      "libelle": "Total crédits nets (10)",
+      "calcul": "nets"
+     },
+     {
+      "libelle": "Total crédits bruts (11)",
+      "calcul": "bruts"
+     },
+     {
+      "libelle": "Fonds propres de base (12)",
+      "fondsPropres": "base"
+     },
+     {
+      "libelle": "Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %",
+      "gras": true,
+      "taux": true,
+      "calcul": "part"
+     },
+     {
+      "libelle": "Part des crédits litigieux nets/Total crédits nets (14)=(8)/(10) en %",
+      "gras": true,
+      "taux": true
+     },
+     {
+      "libelle": "Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %",
+      "gras": true,
+      "taux": true
+     },
+     {
+      "libelle": "Volume des crédits prorogés",
+      "calcul": "proroges"
+     },
+     {
+      "libelle": "Total crédits sortis du bilan",
+      "debiteur": [
+       "0612"
+      ]
+     }
+    ]
+   },
+   {
+    "titre": "TABLEAU VIII : NORMES PRUDENTIELLES ET INDICATEURS DE PERFORMANCE DES INSTITUTIONS DE MICROFINANCE",
+    "entete": "Ratios prudentiels",
+    "colonnes": [
+     "VALEUR DE LA PERIODE CONCERNEE (PREMIER SEMESTRE OU FIN DE L'EXERCICE COMPTABLE)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-1)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-2)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-3)"
+    ],
+    "lignes": [
+     {
+      "libelle": "Ratio de Solvabilité",
+      "code": "solvabilite",
+      "norme": "≥10%"
+     },
+     {
+      "libelle": "Liquidité Immédiate",
+      "code": "liquidite",
+      "norme": "≥20%"
+     },
+     {
+      "libelle": "Couverture des emplois à moyen et long termes par les ressources stables",
+      "code": "ressources",
+      "norme": "≥100%"
+     },
+     {
+      "libelle": "Couverture des imobilisations",
+      "code": "immobilisations",
+      "norme": "≤50 %"
+     }
+    ]
+   },
+   {
+    "titre": "",
+    "entete": "Indicateurs de performance",
+    "colonnes": [
+     "VALEUR DE LA PERIODE CONCERNEE (PREMIER SEMESTRE OU FIN DE L'EXERCICE COMPTABLE)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-1)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-2)",
+     "VALEUR DU TRIMESTRE PRECEDENT (N-3)"
+    ],
+    "lignes": [
+     {
+      "libelle": "PAR30",
+      "norme": "< 5 %"
+     },
+     {
+      "libelle": "Ratio d'abondon des créances",
+      "ratio": "Ratio d'abandon des créances",
+      "norme": "< 2 %"
+     },
+     {
+      "libelle": "Taux de capitalisation",
+      "norme": "> 15 %"
+     },
+     {
+      "libelle": "Taux d'encours de crédit",
+      "ratio": "Taux d'encours de crédit",
+      "norme": "> 70 %"
+     },
+     {
+      "libelle": "Taux des immoblisations",
+      "ratio": "Taux des immobilisations",
+      "norme": "< 10 %"
+     },
+     {
+      "libelle": "Taux d'encaisses oisives",
+      "ratio": "Taux d'encaisse oisive",
+      "norme": "< 20 %"
+     },
+     {
+      "libelle": "Autosuffisance opérationnelle",
+      "ratio": "Autosuffisance opérationnelle",
+      "norme": "> 119,2 %"
+     },
+     {
+      "libelle": "Rendement sur actif",
+      "ratio": "Rendement sur actif",
+      "norme": "> 3 %"
+     },
+     {
+      "libelle": "Rentabilité des fonds propres",
+      "ratio": "Rentabilité des fonds propres",
+      "norme": "> 15 %"
+     },
+     {
+      "libelle": "Rendement du portefeuille",
+      "ratio": "Rendement du portefeuille",
+      "norme": "> 15 %"
+     },
+     {
+      "libelle": "Coefficient d'exploitation",
+      "norme": "<60 %"
+     },
+     {
+      "libelle": "Efficacité opérationnelle",
+      "ratio": "Efficacité opérationnelle",
+      "norme": "Entre 13 % et 21 %"
+     }
+    ]
+   }
+  ]
  }
 }

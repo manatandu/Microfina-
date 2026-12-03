@@ -206,8 +206,8 @@ function EditionAnnexes({ ctx, jour }: { ctx: Ctx; jour: string }) {
       r.lignes.map((x) => [x.devise, x.avoirs / 100, x.avoirsCdf / 100, x.engagements / 100, x.engagementsCdf / 100, x.positionCdf / 100]));
     else if (r.forme === "tableau") exporterExcel(r.titre, ["", ...r.colonnes.map((c) => c.titre)],
       [...r.lignes.map((l) => [l.libelle, ...l.valeurs.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]), ...(r.totaux.length ? [["TOTAL", ...r.totaux.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]] : [])]);
-    else if (r.forme === "rapport") exporterExcel(r.titre, ["Rubrique", "", "", "", "", ""], r.sections.flatMap((x) => [[x.titre], ...(x.rubriques ?? []).map((t) => [t]),
-      ...(x.colonnes ? [["", ...x.colonnes.map((c) => c.titre)]] : []), ...(x.lignes ?? []).map((l) => [l.libelle, ...l.valeurs.map((v, i) => celluleRapport(v, l.type ?? x.colonnes![i]!.type, true))]), [""]]));
+    else if (r.forme === "rapport") exporterExcel(r.titre, ["Rubrique", "", "", "", "", "", ""], r.sections.flatMap((x) => [[x.titre], ...(x.rubriques ?? []).map((t) => [t]),
+      ...(x.colonnes ? [[x.entete ?? "", ...x.colonnes.map((c) => c.titre)]] : []), ...(x.lignes ?? []).map((l) => [l.libelle, ...l.valeurs.map((v, i) => celluleRapport(v, l.type ?? x.colonnes![i]!.type, true))]), [""]]));
     else exporterExcel(r.titre, ["Rubrique", "Compte", "Intitulé", "N", "N - 1"], r.sections.flatMap((s) => [[s.libelle, "", "", s.n / 100, s.n1 / 100], ...s.lignes.map((l) => ["", l.compte, l.intitule, l.n / 100, l.n1 / 100])]));
   }
   return (
@@ -256,12 +256,12 @@ function EditionAnnexes({ ctx, jour }: { ctx: Ctx; jour: string }) {
         <tfoot><tr><td></td><th scope="row">TOTAL</th><td className="num chiffres"><strong>{n(r.n)}</strong></td><td className="num chiffres"><strong>{n(r.n1)}</strong></td></tr></tfoot>
       </table></div>}
       {r?.forme === "rapport" && <div className="pile">
-        <p className="aide">{r.titre}, du {fr(r.du)} au {fr(r.au)}, montants en CDF{texteEdition(r?.edition)}</p>
-        {r.sections.map((x, k) => <section key={k} className="pile" aria-label={x.titre || "Identité de l'institution"}>
+        <p className="aide">{r.titre}, du {fr(r.du)} au {fr(r.au)}, {r.unite ?? "montants en CDF"}{texteEdition(r?.edition)}</p>
+        {r.sections.map((x, k) => <section key={k} className="pile" aria-label={x.titre || x.entete || "Identité de l'institution"}>
           {x.titre && <h3>{x.titre}</h3>}
           {x.rubriques?.map((t) => <p key={t}>{t}</p>)}
           {x.colonnes && <div className="defile-x"><table className="grille">
-            <thead><tr><th scope="col">{x.titre === "INDICATEURS DE PERFORMANCE" ? "TYPE D'INDICATEUR" : x.titre === "RATIOS PRUDENTIELS" ? "RATIOS" : "RUBRIQUES"}</th>
+            <thead><tr><th scope="col">{x.entete ?? (x.titre === "INDICATEURS DE PERFORMANCE" ? "TYPE D'INDICATEUR" : x.titre === "RATIOS PRUDENTIELS" ? "RATIOS" : "RUBRIQUES")}</th>
               {x.colonnes.map((c, i) => <th key={i} scope="col" className={c.type === "texte" ? undefined : "num"}>{c.titre}</th>)}</tr></thead>
             <tbody>{(x.lignes ?? []).map((l, j) => <tr key={j}><th scope="row">{l.titre || l.gras ? <strong>{l.libelle}</strong> : l.libelle}</th>
               {l.valeurs.map((v, i) => <td key={i} className={typeof v === "number" ? "num chiffres" : undefined}>{celluleRapport(v, l.type ?? x.colonnes![i]!.type)}</td>)}</tr>)}</tbody>
@@ -461,12 +461,13 @@ export function EtatsFinanciers() {
     {page === "reseau" && <Reseau jour={jour} />}</>;
 }
 
-/** B13 : une case du rapport d'activités. Texte tel quel ; nombre selon le type de la ligne ou de la colonne (montant en centimes, taux en %, nombre) */
+/** B13 : une case du rapport d'activités. Texte tel quel ; nombre selon le type de la ligne ou de la colonne (montant en centimes, millions de CDF au centième
+ *  pour le Rapport Pilier III, taux en %, nombre) */
 function celluleRapport(v: number | string | null, type: string, brut = false): string | number {
   if (v === null) return "";
   if (typeof v === "string") return v;
   if (brut) return type === "montant" ? v / 100 : v;
-  return type === "montant" ? n(v) : type === "taux" ? `${String(v).replace(".", ",")} %` : String(v);
+  return type === "montant" ? n(v) : type === "millions" ? decimal.format(v) : type === "taux" ? `${String(v).replace(".", ",")} %` : String(v);
 }
 
 /** Exporter la liasse : bilan, hors bilan, compte de résultat, tableau de flux et notes de l'exercice, dans un classeur Excel aux couleurs des liasses

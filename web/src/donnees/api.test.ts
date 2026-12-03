@@ -3062,6 +3062,85 @@ describe("journée de guichet", () => {
     expect([table(6).get("Capitalisation"), table(6).get("Solvabilité")![0], [r.sections[7]!.lignes![3]!.libelle, r.sections[7]!.lignes![3]!.valeurs[0]]]).toEqual([["", null, null], "≥ 10 %", ["II. INDICATEUR DE QUALITE DU PORTEFEUILLE", "Portefeuille à Risque (PAR)"]]);
   });
 
+  it("Rapport Pilier III, tableaux VI à VIII (Conformité C3, V027-4, V027-5, V027-6 ; Instr. BCC 55, art. 3, 11, 15 et 21) : 30 juin ou 31 décembre, toute l'institution, millions de CDF, colonnes N-1 à N-3, comme le serveur", async () => {
+    const pe = await creditDebloque({ ...PRODUIT_CREDIT, epargneValeur: 0 });                    // irrécupérable au 31 décembre : passé en perte
+    // Second crédit, prorogé, la journée déjà ouverte (mêmes étapes que demandeVerifiee, creditVise et creditDebloque)
+    await connecter("jpmukendi");
+    const pid = (await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, numero: "L009", epargneValeur: 0 })).produits.find((x) => x.numero === "L009")!.id;
+    await connecter("bkasongo");
+    const ctx = await api.dossiers.contexte(), prv = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, ville = ctx.villes.find((x) => x.provinceId === prv)!.id;
+    const ef = { nbHommes: 0, nbFemmes: 1, montantHommes: 0, montantFemmes: 100000000, nbGroupes: 0 };
+    const dm = await api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: prv, villeId: ville, ...ef, ressaisie: ef, consentementLe: "2026-11-01", consentementRef: "CR-1",
+      ...(await infosCredit(ctx.objets.find((x) => x.libelle === "Achat de marchandises")!.id)) });
+    await connecter("stshibanda"); await api.dossiers.controler(dm.id, VERIF);
+    await connecter("jpmukendi");
+    const pr = (await api.dossiers.approuver(dm.id, { montantApprouve: 100000000, ...DECISION })).creditId!;
+    await connecter("lkabeya"); await api.visasCredit.viser(pr, "service_financier", { avis: "accepte" });
+    await connecter("engalula"); await api.deblocage.encaisserFrais(pr);
+    const net = (await api.deblocage.detail(pr)).retenues.net, ss = (await api.caisses.duCaissier())!;
+    await api.deblocage.debloquerCaisse(pr, { cle: cle(), coupures: billets(await api.caisses.theorique(ss.id, "CDF"), net) });
+    await connecter("bkasongo");
+    await api.litigieux.proroger(pr, { mois: 2, motif: "Marché incendié", demandeLe: "2026-11-04" });
+    const E = _etat(), jo = (await api.journees.courante())!, j = E.journees.find((x) => x.id === jo.id)!;
+    E.institution.profil = "societe_microfinance";
+    j.date = "2026-12-31";
+    for (const e of E.credits.find((x) => x.id === pe)!.echeancier) e.date = new Date(Date.parse(`${e.date}T00:00:00Z`) - 400 * 86400000).toISOString().slice(0, 10);
+    await api.balanceAgee.lancer({ date: "2026-12-31" });
+    await api.provisions.provisionner({ date: "2026-12-31", credits: [pr] });
+    await api.provisions.radier({ date: "2026-12-31", credits: [pe] });
+    j.statut = "fermee";                                                                          // écritures définitives seulement
+    const cdf = (p: string) => E.ecritures.filter((e) => E.journees.find((x) => x.id === e.journeeId)?.statut === "fermee").flatMap((e) => e.lignes)
+      .filter((l) => l.compte.startsWith(p)).reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
+    const M = (v: number) => Math.round(v / 1e6) / 100;
+    await connecter("plumbala");
+    const q = { exercice: "2026", du: "2026-01-01", au: "2026-12-31", annexe: "pilier-3" };
+    await expect(api.etatsFinanciers.annexe({ ...q, au: "2026-11-05" })).rejects
+      .toThrow("Rapport Pilier III : arrêté au 30 juin (premier semestre) ou au 31 décembre (fin d'exercice) (Instr. BCC 55, art. 15 et 21).");
+    const r = await api.etatsFinanciers.annexe(q);
+    if (r.forme !== "rapport") throw new Error("forme");
+    expect([r.unite, r.sections.map((x) => x.titre.slice(0, 13)), r.sections.map((x) => x.entete)]).toEqual(["Montant en millions de Francs Congolais",
+      ["TABLEAU VI : ", "TABLEAU VII :", "TABLEAU VIII ", ""], ["LIBELLE", "LIBELLE", "Ratios prudentiels", "Indicateurs de performance"]]);
+    const [vi, vii, ratios, ind] = r.sections.map((s) => new Map(s.lignes!.map((x) => [x.libelle, x.valeurs])));
+    // Tableau VI : fonds propres de base, complémentaires retenus (Instr. BCC 002, art. 11), réglementaires ; colonne des notes vide
+    const n = await api.normes.etat({ date: "2026-12-31" }), fp = n.fondsPropres;
+    expect([vi!.get("Fonds Propres de base (1)")!.slice(0, 2), vi!.get("Fonds Propres complémentaires (2)")![1], vi!.get("Fonds propres réglementaires (3) = (1)+(2)")![1], fp.base + fp.retenus])
+      .toEqual([[null, M(fp.base)], M(fp.retenus), M(fp.prudentiels), fp.prudentiels]);
+    // Tableau VII : crédits litigieux par tranche (PCCI 3900 à 3904), provisions (3800 à 3804), encours brut et net, crédits prorogés, sortis du bilan (0612)
+    const tranches = ["3900", "3901", "3902", "3903", "3904"].map(cdf), total = tranches.reduce((t, v) => t + v, 0), bruts = ["30", "31", "32", "39"].reduce((t, p) => t + cdf(p), 0);
+    expect([total > 0, tranches[4], cdf("380") < 0, cdf("0612") > 0]).toEqual([true, 0, true, true]);
+    expect(["( ≤ à 30 jours de retard) (1)", "( de 31 à 60 jours de retard) (2)", "( de 61 à 90 jours de retard) (3)", "( de 91 à 180 jours de retard) (4)", "( de plus de 180 jours de retard) (5)"]
+      .map((l) => vii!.get(`crédits litigieux ${l}`)![0])).toEqual(tranches.map(M));
+    expect([vii!.get("provisions pour crédits litigieux (5)")![0], vii!.get("Crédits litigieux bruts (7) = (1)+(2)+(3)+(4)+(5)")![0], vii!.get("Total crédits bruts (11)")![0],
+      vii!.get("Total crédits nets (10)")![0], vii!.get("Fonds propres de base (12)")![0], vii!.get("Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %")![0],
+      vii!.get("Volume des crédits prorogés")![0], vii!.get("Total crédits sortis du bilan")![0]])
+      .toEqual([M(-cdf("380")), M(total), M(bruts), M(bruts + cdf("38")), M(fp.base), Math.round(total * 10000 / bruts) / 100, M(E.credits.find((x) => x.id === pr)!.montant), M(cdf("0612"))]);
+    // Lignes que les textes ne définissent pas, et seconde colonne « VALEUR DE LA PERIODE CONCERNEE » : vides
+    expect(["Crédits litigieux nets (8) = (1)+(2)+(3)+(4)+(5)", "Taux de provisionnement des crédits litigieux (9)=(6)/(7) en %", "Part des crédits litigieux nets/Total crédits nets (14)=(8)/(10) en %",
+      "Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %"].map((l) => vii!.get(l))).toEqual(Array(4).fill([null, null, null, null, null]));
+    expect([...vii!.values()].every((v) => v[1] === null)).toBe(true);
+    // Tableau VIII : ratios prudentiels des normes (Instr. BCC 002) ; indicateurs de performance (Instr. BCC 004) sous les libellés de l'annexe
+    const code = new Map(n.normes.map((x) => [x.code, x.ratio]));
+    expect([ratios!.get("Ratio de Solvabilité")![0], ratios!.get("Ratio de Solvabilité")![4], ratios!.get("Couverture des imobilisations")![0], ratios!.get("Couverture des imobilisations")![4]])
+      .toEqual([code.get("solvabilite"), "≥10%", code.get("immobilisations"), "≤50 %"]);
+    await connecter("bkasongo");
+    const i = new Map((await api.rapportsCredit.rapport("indicateurs", { du: "2026-01-01", au: "2026-12-31" })).lignes.map((x) => [String(x.v[1]), x.v[4]]));
+    expect([ind!.get("Rendement sur actif")![0], ind!.get("Ratio d'abondon des créances")![0], ind!.get("Taux des immoblisations")![0], ind!.get("Taux d'encaisses oisives")![4]])
+      .toEqual([i.get("Rendement sur actif"), i.get("Ratio d'abandon des créances"), i.get("Taux des immobilisations"), "< 20 %"]);
+    expect(i.get("Ratio d'abandon des créances")).toBeGreaterThan(0);
+    expect(["PAR30", "Taux de capitalisation", "Coefficient d'exploitation"].map((l) => ind!.get(l)!.slice(0, 4))).toEqual(Array(3).fill([null, null, null, null]));
+    // Colonnes N-1 à N-3 : fins des trois trimestres précédents (30/09, 30/06, 31/03)
+    await connecter("plumbala");
+    for (const [k, d] of [[2, "2026-09-30"], [3, "2026-06-30"], [4, "2026-03-31"]] as const) {
+      const x = await api.normes.etat({ date: d }).catch(() => null);
+      expect(vi!.get("Fonds propres réglementaires (3) = (1)+(2)")![k]).toBe(x ? M(x.fondsPropres.prudentiels) : null);
+      expect([vii!.get("crédits litigieux ( ≤ à 30 jours de retard) (1)")![k], vii!.get("Volume des crédits prorogés")![k]]).toEqual([0, 0]);   // pas encore en retard
+    }
+    await expect(api.etatsFinanciers.annexe({ ...q, au: "2026-06-30" })).resolves.toMatchObject({ forme: "rapport" });
+    // Toute l'institution : le critère Agence ne change rien
+    const r2 = await api.etatsFinanciers.annexe({ ...q, agenceId: 99 });
+    expect(r2.forme === "rapport" && r2.sections).toEqual(r.sections);
+  });
+
   it("pièce d'identité univoque (A9 ; Instr. BCC 15, art. 23 ; Code du numérique, art. 171) : une pièce ne sert qu'à une fiche de client en cours", async () => {
     await connecter("bkasongo");
     const fiche = (nom: string, pieceNumero: string, pieceType = "Passeport") => api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom, prenom: "Essai", pieceType, pieceNumero },
@@ -5214,7 +5293,7 @@ describe("journée de guichet", () => {
     await connecter("plumbala");
     const q = { du: "2026-01-01", au: "2026-11-05", exercice: 2026 };
     const ctx = await api.etatsFinanciers.contexte();
-    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "rapport-activites"]);
+    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "rapport-activites", "pilier-3"]);
     for (const annexe of ["engagements-normaux", "hors-bilan-litigieux", "agr", "balance-agee-nature"]) {   // B7 : Instr. BCC 009, art. 1er
       const x = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe });
       expect(x.forme).toBe(annexe === "agr" || annexe === "balance-agee-nature" ? "tableau" : "ventilation");
