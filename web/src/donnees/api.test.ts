@@ -947,6 +947,20 @@ describe("journée de guichet", () => {
     await expect(api.plaintes.lister()).rejects.toThrow("Droit manquant");
   });
 
+  it("plainte reçue par l'Unité Centrale (Instr. BCC 39, art. 4 ; registre T364) : rattachée à l'agence cochée Siège, comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    const corps = { recueLe: "2026-11-05", plaignant: "Mbala Jean", canal: "lettre", provenance: "siege", nature: "credit", objet: "Retard de déblocage" };
+    expect((await api.plaintes.enregistrer({ cle: cle(), ...corps })).id).toBeGreaterThan(0);   // utilisateur d'une agence : son agence
+    const e = _etat();
+    e.agence = { ...e.agence, id: undefined as unknown as number };   // utilisateur de « Toutes les agences »
+    for (const a of e.agences) a.siege = false;
+    await expect(api.plaintes.enregistrer({ cle: cle(), ...corps })).rejects.toThrow("Cocher l'agence Siège");
+    e.agences[0]!.siege = true;
+    const p = await api.plaintes.enregistrer({ cle: cle(), ...corps });
+    expect(e.plaintes.find((x) => x.id === p.id)!.agenceId).toBe(e.agences[0]!.id);
+  });
+
   it("refuse ce qui doit l'être", async () => {
     await journeeOuverte();
     await expect(api.guichet.retrait({ cle: cle(), compteId: 3, montant: 60000, coupures: { 100: 6 } })).rejects.toThrow("solde disponible");

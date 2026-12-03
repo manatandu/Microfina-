@@ -7107,8 +7107,11 @@ const plaintes = {
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
     if (!(d.canal in CANAUX_PLAINTE) || !(d.provenance in PROVENANCES_PLAINTE) || !(d.nature in NATURES_PLAINTE))
       throw new ErreurMetier("Choisir le canal, la provenance et la nature de l'opération (Instr. BCC 39, art. 10 et 19).");
+    // Art. 4 : reçue par l'Unité Centrale (utilisateur de « Toutes les agences »), la plainte se rattache à l'agence cochée Siège (registre T364). Comme le serveur.
+    const agenceId = E.agence.id ?? E.agences.find((a) => a.siege && !a.supprime)?.id;
+    if (agenceId == null) throw new ErreurMetier("Cocher l'agence Siège (Paramétrage > Info société > Agence) : la plainte reçue par l'Unité Centrale s'y rattache (Instr. BCC 39, art. 4).");
     const n = E.plaintes.filter((x) => x.recueLe.slice(0, 4) === recue.slice(0, 4)).length + 1;
-    const x: Plainte = { id: prochain(E.plaintes), agenceId: E.agence.id ?? 1, reference: `PL-${recue.slice(0, 4)}-${String(n).padStart(6, "0")}`, cle: d.cle, recueLe: recue,
+    const x: Plainte = { id: prochain(E.plaintes), agenceId, reference: `PL-${recue.slice(0, 4)}-${String(n).padStart(6, "0")}`, cle: d.cle, recueLe: recue,
       tiersId: t?.id ?? null, plaignant, contact: (d.contact ?? "").trim(), canal: d.canal, provenance: d.provenance, nature: d.nature, objet: d.objet.trim(),
       enregistreePar: u.id, statut: "recue", fondee: null, reponse: "", reparation: "", repondueLe: "", repondueePar: null };
     E.plaintes.push(x); enregistrer(); return vuePlainte(x);

@@ -61,12 +61,17 @@ def enregistrer(u: dict, d: dict) -> dict:
         raise ErreurMetier("À remplir : " + ", ".join(manque) + ".")
     if t("canal") not in CANAUX or t("provenance") not in PROVENANCES or t("nature") not in NATURES:
         raise ErreurMetier("Choisir le canal, la provenance et la nature de l'opération (Instr. BCC 39, art. 10 et 19).")
+    # Art. 4 : le client peut s'adresser directement à l'Unité Centrale ; reçue par un utilisateur de « Toutes les agences », la plainte se rattache
+    # à l'agence cochée Siège (registre T364)
+    agence = u["agence_id"] or valeur("select id from agence where institution_id = %s and siege and not supprime", (u["institution_id"],))
+    if not agence:
+        raise ErreurMetier("Cocher l'agence Siège (Paramétrage > Info société > Agence) : la plainte reçue par l'Unité Centrale s'y rattache (Instr. BCC 39, art. 4).")
     verrou_numero("plainte", u["institution_id"])
     n = int(valeur("select count(*) + 1 from plainte where institution_id = %s and extract(year from recue_le) = %s", (u["institution_id"], int(recue[:4]))))
     ref = f"PL-{recue[:4]}-{n:06d}"                          # art. 7 : référence unique, transmise au client
     pid = valeur("""insert into plainte (institution_id, agence_id, reference, cle_idempotence, recue_le, tiers_id, plaignant, contact, canal, provenance, nature,
                     objet, enregistree_par) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
-                 (u["institution_id"], u["agence_id"], ref, cle, recue, tid, plaignant, t("contact") or None, t("canal"), t("provenance"), t("nature"),
+                 (u["institution_id"], agence, ref, cle, recue, tid, plaignant, t("contact") or None, t("canal"), t("provenance"), t("nature"),
                   t("objet"), u["id"]))
     return vue(une("select * from plainte where id = %s", (pid,)), jour)
 

@@ -5068,6 +5068,26 @@ def test_plaintes(clients, journee):
     assert "nature de l'opération" in pl("2026-10-05", "virement").json()["message"]
 
 
+def test_plainte_unite_centrale(clients, journee):
+    """Instr. BCC 39, art. 4 (registre T364) : le client peut s'adresser directement à l'Unité Centrale ; la plainte reçue par un utilisateur de
+    « Toutes les agences » se rattache à l'agence cochée Siège, et l'Unité Centrale y répond"""
+    from noyau.bd import executer
+    caisse, chef = clients["caisse"], clients["chef"]
+    corps = {"cle": cle(), "recueLe": "2026-11-05", "plaignant": "Mbala Jean", "canal": "lettre", "provenance": "siege", "nature": "credit", "objet": "Retard de déblocage"}
+    p = caisse.post("/api/plaintes", {**corps, "cle": cle()}, **H).json()
+    assert p["agence"] == ident("select a.nom from agence a join utilisateur u on u.agence_id = a.id where u.login = 'engalula'")   # rattachée à son agence
+    executer("update utilisateur set agence_id = null where login = 'jpmukendi'")
+    executer("update agence set siege = false")
+    r = chef.post("/api/plaintes", corps, **H)
+    assert r.status_code == 422 and r.json()["message"].startswith("Cocher l'agence Siège")
+    executer("update agence set siege = true where id = (select min(id) from agence)")
+    r = chef.post("/api/plaintes", corps, **H)
+    assert r.status_code == 200, r.content
+    assert r.json()["agence"] == ident("select nom from agence where siege")
+    rp = chef.post(f"/api/plaintes/{r.json()['id']}/reponse", {"fondee": False, "reponse": "Déblocage fait le jour prévu au contrat", "repondueLe": "2026-11-05"}, **H)
+    assert rp.status_code == 200 and rp.json()["statut"] == "repondue"
+
+
 def test_balance_agee(clients, journee):
     """S98 (p. 120) : Date lancement, Lancer la balance âgée ; classement à la date (Instr. BCC 003, art. 3, 6, 7) ; un crédit sain d'un client qui a un
     crédit litigieux est classé impayé (art. 6, al. 2) ; une nouvelle génération à la même date remplace la précédente (registre S98-1 à S98-4, CR-16)"""
