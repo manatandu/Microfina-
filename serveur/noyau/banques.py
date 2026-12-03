@@ -35,7 +35,7 @@ def lire(u) -> dict:
     i = u["institution_id"]
     return {
         "devises": [r["code"] for r in lignes("select code from devise order by code")],   # S35 : toutes les devises créées
-        "banques": lignes("""select id, code, nom as libelle, compte_liaison as "compteLiaison", coalesce(adresse, '') as adresse
+        "banques": lignes("""select id, code, nom as libelle, compte_liaison as "compteLiaison", coalesce(adresse, '') as adresse, congolaise
                              from banque where institution_id = %s and supprime_le is null order by code""", (i,)),
         "comptes": [{**r, "intitule": intitule_pcci(r["compte"])} for r in
                     lignes("""select cb.id, cb.banque_id as "banqueId", c.numero as compte, c.libelle, cb.numero as "numeroBancaire", trim(cb.devise) as devise,
@@ -57,20 +57,21 @@ def controler_banque(u, d, bid=None):
     compte_du_plan(u, liaison, "Compte liaison")              # registre S58-1 (T16) ; le PCCI ne nomme pas de compte pour cela
     if valeur("select 1 from banque where institution_id = %s and code = %s and id is distinct from %s and supprime_le is null", (u["institution_id"], code, bid)):
         raise ErreurMetier("Ce code banque existe déjà.")
-    return code, libelle, liaison, texte(d, "adresse") or None
+    # Instr. BCC 002, art. 15 : « banques, institutions financières congolaises : 25 % » ; une banque étrangère pèse 100 % (registre T318)
+    return code, libelle, liaison, texte(d, "adresse") or None, d.get("congolaise") is not False
 
 
 def enregistrer_banque(u, d, bid: int | None = None) -> dict:
-    """« Banque Client » (p. 67) : Code Banque*, Libellé*, Compte Liaison*, Adresse"""
+    """« Banque Client » (p. 67) : Code Banque*, Libellé*, Compte Liaison*, Adresse ; banque ou institution financière congolaise (T318)"""
     droit(u)
     if bid is not None and not une("select 1 from banque where id = %s and institution_id = %s and supprime_le is null for update", (bid, u["institution_id"])):
         raise ErreurMetier("Banque introuvable.")
-    code, libelle, liaison, adresse = controler_banque(u, d, bid)
+    code, libelle, liaison, adresse, congolaise = controler_banque(u, d, bid)
     if bid is None:
-        bid = valeur("insert into banque (institution_id, code, nom, compte_liaison, adresse) values (%s, %s, %s, %s, %s) returning id",
-                     (u["institution_id"], code, libelle, liaison, adresse))
+        bid = valeur("insert into banque (institution_id, code, nom, compte_liaison, adresse, congolaise) values (%s, %s, %s, %s, %s, %s) returning id",
+                     (u["institution_id"], code, libelle, liaison, adresse, congolaise))
     else:
-        executer("update banque set code = %s, nom = %s, compte_liaison = %s, adresse = %s where id = %s", (code, libelle, liaison, adresse, bid))
+        executer("update banque set code = %s, nom = %s, compte_liaison = %s, adresse = %s, congolaise = %s where id = %s", (code, libelle, liaison, adresse, congolaise, bid))
     return lire(u)
 
 

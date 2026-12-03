@@ -4698,6 +4698,53 @@ describe("journée de guichet", () => {
     _etat().institution.profil = "coopec";
     expect((await api.normes.etat({ date: "2026-11-05" })).normes.some((z) => z.code === "capital_libere")).toBe(false);
   });
+  it("solvabilité : dépôt de garantie sous convention de fusion de compte déduit des crédits, au plus l'encours, rien après sa libération (Conformité C1, V031-5 ; Instr. BCC 002, art. 15 ; T318), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    await connecter("bkasongo");
+    const E = _etat(), k = E.comptes.find((x) => x.numero === "0412-000318-02")!.id;
+    let s = await api.garanties.ajouter(cid, { type: "depot_garantie", compteId: k, montant: 300000, fusionCompte: true });
+    expect(s.garanties.map((g) => g.fusionCompte)).toEqual([true]);
+    s = await api.garanties.ajouter(cid, { type: "depot_garantie", compteId: k, montant: 200000 });
+    expect(s.garanties.map((g) => g.fusionCompte)).toEqual([true, false]);
+    const j = E.journees.at(-1)!;
+    await comptabiliserJournee(j.id, E.sessions.find((x) => x.journeeId === j.id && x.statut !== "fermee")!.id);
+    await connecter("plumbala");
+    const den = async (au = "2026-11-05") => (await api.normes.etat({ date: au })).normes.find((z) => z.code === "solvabilite")!.denominateur;
+    const g = E.garanties.find((x) => x.id === s.garanties[0]!.id)!, d1 = await den();
+    g.fusionCompte = false;
+    const d0 = await den();
+    expect(d0 - d1).toBe(300000);
+    g.fusionCompte = true;
+    const encours = E.ecritures.flatMap((e) => e.lignes).filter((l) => l.contrat === `credit:${cid}` && ["30", "31", "32", "39"].includes(l.compte.slice(0, 2)))
+      .reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
+    g.montant = encours + 1_000_000;
+    expect(d0 - await den()).toBe(encours);                                         // au plus l'encours du crédit
+    E.liberationsGarantie.push({ id: 9001, garantieId: g.id, montant: g.montant, date: "2026-11-05", ecritureId: null, par: 1 });
+    expect(await den()).toBe(d0);                                                   // libéré : plus rien à déduire
+  });
+  it("avoirs chez un même correspondant additionnés ; banque non congolaise à 100 % (Conformité C1, V031-5, V031-11, V031-12 ; Instr. BCC 002, art. 15, 28 et 29 ; T318), comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    await connecter("plumbala");
+    const c0 = (await api.normes.etat({ date: "2026-11-05" })).normes.find((z) => z.code === "correspondants")!.numerateur;
+    await connecter("jpmukendi");
+    let l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    expect(l.banques[0]!.congolaise).toBe(true);
+    l = await api.banques.enregistrerBanque({ code: "CIT", libelle: "Citibank Londres", compteLiaison: "56010000", adresse: "", congolaise: false });
+    const b = Object.fromEntries(l.banques.map((x) => [x.code, x]));
+    expect([b.RAW!.congolaise, b.CIT!.congolaise]).toEqual([true, false]);
+    for (const [banque, compte, num] of [["RAW", "56010001", "R-1"], ["RAW", "56010002", "R-2"], ["CIT", "56010003", "C-1"]] as const)
+      l = await api.banques.enregistrerCompte({ banqueId: b[banque]!.id, compte, numeroBancaire: num, devise: "CDF", journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "" });
+    const ligne = (compte: string, sens: "D" | "C", m: number) => ({ compte, sens, devise: "CDF" as const, montant: m, montantCdf: m });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Avoirs chez les correspondants", piece: "ESSAI-318", saisiPar: 1, validePar: 2,
+      lignes: [ligne("56010001", "D", 3_000_000), ligne("56010002", "D", 4_000_000), ligne("56010003", "D", 5_000_000), ligne("530", "D", 6_500_000), ligne("330", "C", 18_500_000)] });
+    await comptabiliserJournee(j.id, s.id);
+    await connecter("plumbala");
+    const etat = async () => Object.fromEntries((await api.normes.etat({ date: "2026-11-05" })).normes.map((z) => [z.code, z]));
+    const x = await etat();
+    expect(x.correspondants!.numerateur).toBe(Math.max(c0, 7_000_000));          // Rawbank : 3 000 000 + 4 000 000 ; le compte 530 reste seul
+    _etat().banques.find((z) => z.code === "CIT")!.congolaise = true;
+    expect(x.solvabilite!.denominateur - (await etat()).solvabilite!.denominateur).toBe(3_750_000);   // 5 000 000 à 100 % au lieu de 25 %
+  });
   it("consolidation du réseau par la faîtière (loi 002/2002, art. 65 ; Instr. BCC 0011, art. 47 ; PCCI § 10.3 ; registre T235)", async () => {
     const { j, s } = await journeeOuverte();
     const co = api.consolidation, jour = { au: "2026-11-05" };
@@ -4724,13 +4771,15 @@ describe("journée de guichet", () => {
     // 3. Le fichier de balance : en-tête, une ligne par compte, la colonne Réseau, les totaux
     await expect(co.exporter({})).rejects.toThrow("Date d'arrêté");
     const x = await co.exporter(jour), lg = x.contenu.split("\r\n");
-    expect([x.nom, lg.slice(0, 3)]).toEqual(["balance-consolidation-CTJ-2026-11-05.csv", ["Exofina;balance pour consolidation;2", "Institution;CTJ;COOPEC Tujenge;", "Arrêté;2026-11-05"]]);
-    // ce que la balance ne dit pas (normes sur une base consolidée, Instr. BCC 002, art. 2 ; cotisation sur l'actif productif, Instr. BCC 0011, art. 37)
-    expect(lg.slice(5, 10).map((l) => l.split(";")[0])).toEqual(["Crédits et engagements aux apparentés", "Plus gros risque sur un seul membre", "Décote des dettes subordonnées",
-      "Encaisse couverte par une assurance", "Actif productif moyen"]);
+    expect([x.nom, lg.slice(0, 3)]).toEqual(["balance-consolidation-CTJ-2026-11-05.csv", ["Exofina;balance pour consolidation;3", "Institution;CTJ;COOPEC Tujenge;", "Arrêté;2026-11-05"]]);
+    // ce que la balance ne dit pas (normes sur une base consolidée, Instr. BCC 002, art. 2 ; cotisation sur l'actif productif, Instr. BCC 0011, art. 37) ;
+    // version 3 : dépôts sous convention de fusion, avoirs non congolais, plus gros avoir chez un correspondant (art. 15, 28 et 29 ; T318)
+    expect(lg.slice(5, 13).map((l) => l.split(";")[0])).toEqual(["Crédits et engagements aux apparentés", "Plus gros risque sur un seul membre", "Décote des dettes subordonnées",
+      "Encaisse couverte par une assurance", "Actif productif moyen", "Dépôts de garantie sous convention de fusion de compte", "Avoirs chez des correspondants non congolais",
+      "Plus gros avoir chez un correspondant hors réseau"]);
     expect(lg[9]).toBe("Actif productif moyen;0.00");                                // il ne se calcule qu'à la fin de l'exercice
     const tete = lg.indexOf("Compte;PCCI;Libellé;Débit;Crédit;Réseau");
-    expect([lg.slice(10, tete).every((l) => l.startsWith("Position de change;")), lg.slice(10, tete).some((l) => l.startsWith("Position de change;USD;"))]).toEqual([true, true]);
+    expect([lg.slice(13, tete).every((l) => l.startsWith("Position de change;")), lg.slice(13, tete).some((l) => l.startsWith("Position de change;USD;"))]).toEqual([true, true]);
     expect([lg.at(-2)!.startsWith("Total;;;"), lg.at(-1)]).toEqual([true, ""]);
     expect(lg).toContain("56220001;5622;COOPEC Bolingo, compte à vue;0.00;100000.00;O");
     expect(lg).toContain("70400001;7040;Intérêts reçus de la COOPEC Bolingo;0.00;30000.00;O");
@@ -4739,10 +4788,12 @@ describe("journée de guichet", () => {
     _etat().institution.profil = "faitiere";
     const dec = (v: number) => `${Math.floor(v / 100)}.${String(v % 100).padStart(2, "0")}`;
     type L = [string, string, string, number, number, string];
-    type Plus = { version?: string; apparentes?: number; plusGros?: number; couverte?: number; productif?: number; change?: [string, string, string][] };
-    const fichier = (sigle: string, nom: string, lignes: L[], resultat = 0, arrete = "2026-11-05", o: Plus = {}) => [`Exofina;balance pour consolidation;${o.version ?? "2"}`, `Institution;${sigle};${nom};A-${sigle}`, `Arrêté;${arrete}`,
+    type Plus = { version?: string; apparentes?: number; plusGros?: number; couverte?: number; productif?: number; change?: [string, string, string][]; fusion?: number; etrangers?: number; corresp?: number };
+    const fichier = (sigle: string, nom: string, lignes: L[], resultat = 0, arrete = "2026-11-05", o: Plus = {}) => [`Exofina;balance pour consolidation;${o.version ?? "3"}`, `Institution;${sigle};${nom};A-${sigle}`, `Arrêté;${arrete}`,
       `Résultat en formation;${dec(resultat)}`, "Résultats antérieurs non clôturés;0.00", `Crédits et engagements aux apparentés;${dec(o.apparentes ?? 0)}`, `Plus gros risque sur un seul membre;${dec(o.plusGros ?? 0)}`,
-      "Décote des dettes subordonnées;0.00", `Encaisse couverte par une assurance;${dec(o.couverte ?? 0)}`, `Actif productif moyen;${dec(o.productif ?? 0)}`, ...(o.change ?? []).map(([dv, pos, vol]) => `Position de change;${dv};${pos};${vol}`),
+      "Décote des dettes subordonnées;0.00", `Encaisse couverte par une assurance;${dec(o.couverte ?? 0)}`, `Actif productif moyen;${dec(o.productif ?? 0)}`,
+      `Dépôts de garantie sous convention de fusion de compte;${dec(o.fusion ?? 0)}`, `Avoirs chez des correspondants non congolais;${dec(o.etrangers ?? 0)}`,
+      `Plus gros avoir chez un correspondant hors réseau;${dec(o.corresp ?? 0)}`, ...(o.change ?? []).map(([dv, pos, vol]) => `Position de change;${dv};${pos};${vol}`),
       "Compte;PCCI;Libellé;Débit;Crédit;Réseau", ...lignes.map(([c, p, l, d, k, r]) => `${c};${p};${l};${dec(d)};${dec(k)};${r}`),
       `Total;;;${dec(lignes.reduce((t, z) => t + z[3], 0))};${dec(lignes.reduce((t, z) => t + z[4], 0))};${lignes.length}`, ""].join("\r\n");
     const bolingo: L[] = [["57000001", "570", "Caisse", 25_000_000, 0, "N"], ["56000001", "5600", "COOCEC, compte à vue", 10_000_000, 0, "O"], ["33000001", "330", "Épargne des membres", 0, 30_000_000, "N"],
@@ -4759,7 +4810,7 @@ describe("journée de guichet", () => {
     await expect(imp(fichier("BOL", "COOPEC Bolingo", [["49000001", "4900", "x", 1, 0, "N"], ["57000001", "570", "Caisse", 0, 1, "N"]]))).rejects.toThrow("aucun compte du PCCI");
     await expect(imp(fichier("BOL", "COOPEC Bolingo", [["57000001", "570", "Caisse", 1, 0, "N"], ["57000001", "570", "Caisse", 0, 1, "N"]]))).rejects.toThrow("en double");
     await expect(imp(bol.replace("250000.00", "=1+1"))).rejects.toThrow("montant illisible");
-    await expect(imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, "2026-11-05", { version: "1" }))).rejects.toThrow("autre version du logiciel");
+    await expect(imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, "2026-11-05", { version: "2" }))).rejects.toThrow("autre version du logiciel");
     await expect(imp(bol.replace("Actif productif moyen", "Actif moyen"))).rejects.toThrow("pas une balance pour consolidation");
     await expect(imp(bol.replace("Position de change;EUR", "Position de change;USD"))).rejects.toThrow("position de change illisible");       // devise en double
     await expect(imp(bol.replace("Position de change;EUR", "Position de change;CDF"))).rejects.toThrow("position de change illisible");
@@ -4807,6 +4858,10 @@ describe("journée de guichet", () => {
     const avant = nc.solvabilite!.denominateur;
     r = await imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, "2026-11-05", { couverte: 25_000_000 }));
     expect(r.normes!.normes.find((z) => z.code === "solvabilite")!.denominateur).toBe(avant - 5_000_000);
+    // art. 15 : dépôts de garantie sous convention de fusion déduits, avoirs chez une banque non congolaise à 100 % ; art. 29, al. 2 : le plus gros avoir déclaré (T318)
+    const r2 = await imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, "2026-11-05", { couverte: 25_000_000, fusion: 2_000_000, etrangers: 4_000_000, corresp: 900_000_000 }));
+    const n2 = Object.fromEntries(r2.normes!.normes.map((z) => [z.code, z]));
+    expect([n2.solvabilite!.denominateur, n2.correspondants!.numerateur]).toEqual([avant - 5_000_000 - 2_000_000 + 3_000_000, 900_000_000]);
     const ra = r.rapport!;
     expect(ra.depots.map((z) => z.libelle)).toEqual(["Epargnes et comptes ordinaires", "Comptes sur livrets", "Dépôts à terme", "Dépôts à régime spécial", "Autres comptes de la clientèle ou des membres", "TOTAL"]);
     expect(ra.credits.map((z) => z.libelle)).toEqual(["Crédits à long terme", "Crédits à moyen terme", "Crédits à court terme", "Créances litigieuses ou en retard", "TOTAL"]);

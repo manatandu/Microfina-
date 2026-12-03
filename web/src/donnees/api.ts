@@ -1702,7 +1702,7 @@ const rapports = {
 /** PCCI, compte 560 « Comptes NOSTRI disponible » */
 const NOSTRI: Record<string, string> = { "5600": "Organe faîtier", "5601": "Banque et autres intermédiaires financiers", "5602": "Coopérative d'Epargne et de Crédit",
   "5603": "Institution de Micro Finance" };
-export type SaisieBanque = { code: string; libelle: string; compteLiaison: string; adresse: string };
+export type SaisieBanque = { code: string; libelle: string; compteLiaison: string; adresse: string; congolaise?: boolean };   // Instr. BCC 002, art. 15 (T318)
 export type SaisieCompteBancaire = { banqueId: number; compte: string; numeroBancaire: string; devise: string; journalId: number; contactNom: string; contactNomComplet: string; contactTelephone: string;
   comptePenalite?: string; contactAdresse?: string };   // registre S58-3
 // ---------- Info de base > Client > Général : moteur des listes simples (S14, S14a à S14n ; COMPLEMENTS § 7.2).
@@ -3101,7 +3101,7 @@ const banques = {
   enregistrerBanque(d: SaisieBanque, id?: number) {
     exiger("chef_agence");   // profil habilité : à confirmer
     if (id !== undefined && !E.banques.some((b) => b.id === id)) throw new ErreurMetier("Banque introuvable.");
-    const v = { code: d.code.trim(), libelle: d.libelle.trim(), compteLiaison: d.compteLiaison.trim(), adresse: d.adresse.trim() };
+    const v = { code: d.code.trim(), libelle: d.libelle.trim(), compteLiaison: d.compteLiaison.trim(), adresse: d.adresse.trim(), congolaise: d.congolaise !== false };
     const manque = manquants([["code banque", v.code], ["libellé", v.libelle], ["compte liaison", v.compteLiaison]]);
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
     if (!/^\d+$/.test(v.compteLiaison)) throw new ErreurMetier("Compte liaison : chiffres seulement.");
@@ -4119,7 +4119,8 @@ function creditGarantie(id: number) {
   return c;
 }
 const vueGarantie = (g: GarantieCredit) => { const k = E.comptes.find((x) => x.id === g.compteId);
-  return { id: g.id, type: g.type, ajoute: g.montant, libere: g.libere, reste: g.montant - g.libere, date: g.ajouteLe, membre: k ? titulaire(E.tiers.find((t) => t.id === k.tiersId)!) : "", compte: k?.numero ?? "" }; };
+  return { id: g.id, type: g.type, ajoute: g.montant, libere: g.libere, reste: g.montant - g.libere, date: g.ajouteLe, membre: k ? titulaire(E.tiers.find((t) => t.id === k.tiersId)!) : "", compte: k?.numero ?? "",
+    fusionCompte: !!g.fusionCompte }; };
 function horsBilanGarantie(c: CreditPret, montant: number, sens: "ajout" | "liberation", libelle: string, u: number) {
   const [a, b] = sens === "ajout" ? ["091", "0112"] : ["0112", "091"];
   return poster({ evenement: "garantie_caution", journal: "OD", journeeId: jourDeblocage().id, libelle, piece: piece("OD"), saisiPar: u, validePar: u, lignes: [
@@ -4181,7 +4182,7 @@ const garanties = {
     return { credit: { id: c.id, numero: c.numero, montant: c.montant, devise: c.devise as string, client: titulaire(t), tiersId: c.tiersId, membre: t.numero },
       garanties: out, total: out.reduce((s, x) => s + x.reste, 0), proposees: garantiesProposees(c) };
   },
-  ajouter(id: number, p: { type: string; cautionId?: number | null; compteId?: number | null; montant?: number | null; dateOperation?: string }) {
+  ajouter(id: number, p: { type: string; cautionId?: number | null; compteId?: number | null; montant?: number | null; dateOperation?: string; fusionCompte?: boolean }) {
     const u = exiger();
     const t = typeGarantie(p.type), c = creditGarantie(id), d = dateOperation(p.dateOperation);
     if (!Number.isInteger(p.montant) || p.montant! <= 0) throw new ErreurMetier("À remplir : Montant " + (t === "caution" ? "caution." : "dépôt de garantie."));
@@ -4199,7 +4200,7 @@ const garanties = {
     E.blocages.push(bl);
     const e = t === "caution" ? horsBilanGarantie(c, p.montant!, "ajout", `Caution reçue, crédit ${c.numero}`, u.id) : null;
     const g: GarantieCredit = { id: prochain(E.garanties), creditId: c.id, type: t, cautionId: t === "caution" ? p.cautionId! : null, compteId: k.id, montant: p.montant!, libere: 0,
-      blocageId: bl.id, ajouteLe: d, ajoutePar: u.id, ecritureId: e?.id ?? null, libereeLe: "" };
+      blocageId: bl.id, ajouteLe: d, ajoutePar: u.id, ecritureId: e?.id ?? null, libereeLe: "", fusionCompte: t === "depot_garantie" && p.fusionCompte === true };
     E.garanties.push(g); enregistrer();
     return { ...garanties.situation(c.id, t), piece: pieceDe(g.ecritureId), garantieId: g.id };
   },
@@ -9738,14 +9739,18 @@ function postesHorsBilan(sn: Map<string, number>, s1: Map<string, number>, noms:
 // Aucun texte lu ne donne la méthode : les balances s'additionnent, compte du PCCI par compte du PCCI, puis les comptes que les institutions ont
 // marqués « Réseau » sont retirés. Les comptes réciproques doivent s'accorder ; sinon l'écart est montré et les états ne s'établissent pas. ----------
 type LigneBalanceReseau = { compte: string; pcci: string; libelle: string; debit: number; credit: number; reseau: boolean };
-type MemoReseau = { apparentes: number; plusGros: number; decote: number; caisseCouverte: number; actifProductif: number; positions: Record<string, { position: number; volume: number }> };
+type MemoReseau = { apparentes: number; plusGros: number; decote: number; caisseCouverte: number; actifProductif: number; depotsFusion: number; avoirsEtrangers: number; correspondant: number;
+  positions: Record<string, { position: number; volume: number }> };
 type BalanceReseau = { sigle: string; denomination: string; agrement: string; date: string; resultat: number; anterieurs: number; memo: MemoReseau; lignes: LigneBalanceReseau[] };
 type BalanceReunie = BalanceReseau & { id: number | null; propre: boolean; importeLe: string; importePar: string };
-const ENTETE_CONSO = ["Exofina", "balance pour consolidation", "2"], COLONNES_CONSO = ["Compte", "PCCI", "Libellé", "Débit", "Crédit", "Réseau"];
+const ENTETE_CONSO = ["Exofina", "balance pour consolidation", "3"], COLONNES_CONSO = ["Compte", "PCCI", "Libellé", "Débit", "Crédit", "Réseau"];
 // Suite (demande du porteur du 27/11/2026 ; registre T237) : hors bilan consolidé ; normes sur une base consolidée (Instr. BCC 002, art. 2) ; cotisations des
 // assujettis (Instr. BCC 0011, art. 29, 31 et 37 ; PCCI, compte 172) ; états du rapport annuel (art. 47). Ce que la balance ne dit pas voyage dans le fichier.
 const MEMOS_CONSO: [Exclude<keyof MemoReseau, "positions">, string][] = [["apparentes", "Crédits et engagements aux apparentés"], ["plusGros", "Plus gros risque sur un seul membre"],
-  ["decote", "Décote des dettes subordonnées"], ["caisseCouverte", "Encaisse couverte par une assurance"], ["actifProductif", "Actif productif moyen"]];
+  ["decote", "Décote des dettes subordonnées"], ["caisseCouverte", "Encaisse couverte par une assurance"], ["actifProductif", "Actif productif moyen"],
+  // version 3 : Instr. BCC 002, art. 15, 28 et 29 (registre T318)
+  ["depotsFusion", "Dépôts de garantie sous convention de fusion de compte"], ["avoirsEtrangers", "Avoirs chez des correspondants non congolais"],
+  ["correspondant", "Plus gros avoir chez un correspondant hors réseau"]];
 const CHANGE_CONSO = "Position de change", DEVISES_MAX_CONSO = 30;
 const PRODUCTIFS_CONSO = ["30", "31", "32", "530", "560"], ENCOURS_NET_CONSO = ["30", "31", "32", "38", "39"], FONDS_SECURITE = "172";
 type CategorieRapport = [string, string[], string[]];
@@ -9754,7 +9759,7 @@ const DEPOTS_RAPPORT: CategorieRapport[] = [["Epargnes et comptes ordinaires", [
 const CREDITS_RAPPORT: CategorieRapport[] = [["Crédits à long terme", ["30"], ["710"]], ["Crédits à moyen terme", ["31"], ["711"]], ["Crédits à court terme", ["32"], ["712"]],
   ["Créances litigieuses ou en retard", ["39"], ["717"]]];
 const PLACEMENTS_RAPPORT: CategorieRapport[] = [["Comptes NOSTRI et prêts à terme", ["530", "560"], ["702", "704"]], ["Titres à court terme", ["52"], ["732"]], ["Titres de participation", ["25"], ["730"]]];
-const MEMO_VIDE = (): MemoReseau => ({ apparentes: 0, plusGros: 0, decote: 0, caisseCouverte: 0, actifProductif: 0, positions: {} });
+const MEMO_VIDE = (): MemoReseau => ({ apparentes: 0, plusGros: 0, decote: 0, caisseCouverte: 0, actifProductif: 0, depotsFusion: 0, avoirsEtrangers: 0, correspondant: 0, positions: {} });
 const MONTANT_MAX_CONSO = 9_000_000_000_000_000, LIGNES_MAX_CONSO = 20_000, TAILLE_MAX_CONSO = 2_000_000;
 const estFaitiere = () => E.institution.profil === "faitiere";
 const ENSEMBLE_PCCI = new Set(NUMEROS_PCCI);
@@ -9776,7 +9781,8 @@ function balancePropre(au: string): BalanceReseau {
   }
   const i = E.institution, el = elementsNormes(au, s);
   const memo: MemoReseau = { apparentes: el.apparentes, plusGros: Math.max(0, ...el.groupes.values()), decote: el.decote,
-    caisseCouverte: assuranceCourante(au) ? somme([...s].filter(([k, v]) => k.startsWith("57") && v > 0).map(([, v]) => v)) : 0, actifProductif: actifProductifMoyen(au), positions: el.positions };
+    caisseCouverte: assuranceCourante(au) ? somme([...s].filter(([k, v]) => k.startsWith("57") && v > 0).map(([, v]) => v)) : 0, actifProductif: actifProductifMoyen(au),
+    depotsFusion: el.fusion, avoirsEtrangers: el.etrangers, correspondant: el.correspondantHorsReseau, positions: el.positions };
   return { sigle: (i.sigle ?? "").trim(), denomination: i.nom, agrement: i.numeroAgrement ?? "", date: au, resultat, anterieurs, memo, lignes };
 }
 /** Instr. BCC 0011, art. 37 : moyenne des douze fins de mois de l'exercice. Elle n'a de sens qu'à la fin de l'exercice : zéro à une autre date. */
@@ -9831,7 +9837,7 @@ function lireFichierBalance(contenu: unknown): BalanceReseau {
   const autre = "Fichier de balance : ce n'est pas une balance pour consolidation.";
   const tete = net(rangs[0]);
   if (rangs.length && pareil(tete.slice(0, 2), ENTETE_CONSO.slice(0, 2)) && tete[2] !== ENTETE_CONSO[2]) throw new ErreurMetier("Fichier de balance : il vient d'une autre version du logiciel ; l'affiliée l'exporte de nouveau.");
-  if (rangs.length < 12 || !pareil(tete.slice(0, 3), ENTETE_CONSO)) throw new ErreurMetier(autre);
+  if (rangs.length < 7 + MEMOS_CONSO.length || !pareil(tete.slice(0, 3), ENTETE_CONSO)) throw new ErreurMetier(autre);
   const inst = net(rangs[1]), arr = net(rangs[2]);
   if (inst.length < 3 || inst[0] !== "Institution" || !inst[1] || !inst[2] || arr.length < 2 || arr[0] !== "Arrêté") throw new ErreurMetier(autre);
   if (inst[1]!.length > 30 || inst[2]!.length > 200) throw new ErreurMetier("Fichier de balance : sigle ou dénomination trop long.");
@@ -9906,16 +9912,17 @@ function etatsConsolides(c: ReturnType<typeof consoliderBalances>, c1: ReturnTyp
     // Le hors bilan consolidé s'établit quand les engagements réciproques retirés s'accordent
     horsBilan: c.ecart.horsBilan ? null : { au, precedent: `${ex - 1}-12-31`, postes: postesHorsBilan(hors(c), hors(c1), noms, tout) } };
 }
-/** Instr. BCC 002, art. 2 : les normes sur une base consolidée. Comme le serveur (consolidation.normes_consolidees). */
+/** Instr. BCC 002, art. 2 : les normes sur une base consolidée. Comme le serveur (consolidation.normes_consolidees) : le plus gros avoir chez un correspondant
+ *  hors réseau est le plus gros de ceux que déclarent les institutions ; dépôts sous convention de fusion et avoirs non congolais s'additionnent (T237, T318). */
 function normesConsolidees(bs: BalanceReunie[], c: ReturnType<typeof consoliderBalances>, c1: ReturnType<typeof consoliderBalances> | null, usd: number) {
   const s = new Map<string, number>();
   for (const [n, [d, k]] of c.cumul) if ("012345".includes(n[0]!)) { if (d) s.set(n, d); if (k) s.set(`${n}~`, 0 - k); }
   const produits = (x: ReturnType<typeof consoliderBalances>, pref: string[]) => 0 - somme([...x.cumul].filter(([n]) => pref.some((q) => n.startsWith(q))).map(([, [d, k]]) => d - k));
   const positions: Record<string, { position: number; volume: number }> = {};
   for (const b of bs) for (const [dv, x] of Object.entries(b.memo.positions)) { const t = (positions[dv] ??= { position: 0, volume: 0 }); t.position += x.position; t.volume += x.volume; }
-  const correspondant = Math.max(0, ...bs.flatMap((b) => b.lignes.filter((l) => !l.reseau && (l.pcci.startsWith("53") || l.pcci.startsWith("56"))).map((l) => l.debit - l.credit)));
   return calculerNormes("faitiere", s, c.resultat + c.anterieurs, produits(c, CONNEXES), c1 ? produits(c1, ["7"]) : 0, positions, new Map(bs.map((b) => [b.sigle, b.memo.plusGros])),
-    somme(bs.map((b) => b.memo.apparentes)), usd, false, somme(bs.map((b) => b.memo.decote)), correspondant, somme(bs.map((b) => b.memo.caisseCouverte)));
+    somme(bs.map((b) => b.memo.apparentes)), usd, false, somme(bs.map((b) => b.memo.decote)), Math.max(0, ...bs.map((b) => b.memo.correspondant)), somme(bs.map((b) => b.memo.caisseCouverte)),
+    somme(bs.map((b) => b.memo.depotsFusion)), somme(bs.map((b) => b.memo.avoirsEtrangers)));
 }
 /** Instr. BCC 0011, art. 29, 31 et 37 : ce que chaque assujetti doit à la faîtière, sur sa balance de fin d'exercice. Comme le serveur (consolidation.cotisations). */
 function cotisationsReseau(bs: Pick<BalanceReunie, "propre" | "sigle" | "denomination" | "memo" | "lignes">[], actifReseau: number | null, au: string) {
@@ -10177,7 +10184,7 @@ function fondsPropresNormes(s: Map<string, number>, resultat: number, decote = 0
   return { base, complementaires, retenus, prudentiels: base + retenus };
 }
 function calculerNormes(profil: string, s: Map<string, number>, resultat: number, connexesN: number, produitsN1: number, positions: Record<string, { position: number; volume: number }>,
-  encours: Map<number | string, number>, apparentes: number, usd: number, tresorerieAssuree: boolean, decote = 0, correspondant = 0, caisseCouverte = 0) {
+  encours: Map<number | string, number>, apparentes: number, usd: number, tresorerieAssuree: boolean, decote = 0, correspondant = 0, caisseCouverte = 0, fusion = 0, etrangers = 0) {
   const coopec = profil === "coopec" || profil === "faitiere", emc = profil === "entreprise_microcredit";
   const fp = fondsPropresNormes(s, resultat, decote), fpp = fp.prudentiels, depots = creditNormes(s, ["33", "34", "35", "36", "373"]);
   const out: LigneNorme[] = [];
@@ -10189,8 +10196,9 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
   const deduits = ["20", "252", "2510", "255"], provisions = ["28", "29", "38", "48", "58"];
   let pondere = 0;
   for (const [k, v] of s) if ("2345".includes(k[0]!) && !deduits.some((p) => k.startsWith(p)) && (v > 0 || provisions.some((p) => k.startsWith(p))))
-    pondere += v * (k.startsWith("57") ? (tresorerieAssuree ? 0 : 20) : k.startsWith("53") || k.startsWith("56") ? 25 : 100) / 100;
-  pondere = Math.round(pondere) + debitNormes(s, ["00"]) - (tresorerieAssuree ? 0 : Math.floor(caisseCouverte * 20 / 100));   // base consolidée : encaisse des institutions assurées
+    pondere += v * (k.startsWith("57") ? (tresorerieAssuree ? 0 : 20) : ["53", "56", "581", "582"].some((p) => k.startsWith(p)) ? 25 : 100) / 100;   // 581, 582 : provisions des avoirs à 25 %
+  pondere = Math.round(pondere) + debitNormes(s, ["00"]) - (tresorerieAssuree ? 0 : Math.floor(caisseCouverte * 20 / 100))   // base consolidée : encaisse des institutions assurées
+    - fusion + Math.floor((etrangers * 75 + 50) / 100);   // art. 15 : dépôts de garantie sous convention de fusion déduits des crédits ; banques non congolaises à 100 % (T318)
   out.push(ligneNorme("solvabilite", "Solvabilité : fonds propres prudentiels / actifs pondérés", "Instr. BCC 002, art. 12 à 15", fpp, pondere, 10, "min", !emc));
   out.push(ligneNorme("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", debitNormes(s, ["56", "57"]), creditNormes(s, ["330", "331", "332"]), 20, "min", !emc));
   if (coopec) out.push(ligneNorme("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°",
@@ -10221,15 +10229,17 @@ const normes = {
 };
 const assuranceCourante = (au: string) => !!(E.institution.assurancePolice && (E.institution.assuranceEcheance ?? "") >= au);
 /** Ce que les normes demandent en plus de la balance : positions de change, risques par signature, apparentés, décote des dettes subordonnées, plus gros
- *  avoir chez un correspondant. L'écran SN01 et la balance remise à la faîtière les lisent ici (comme normes.elements). */
+ *  avoir chez un correspondant, dépôts de garantie sous convention de fusion de compte, avoirs chez des correspondants non congolais. L'écran SN01 et la
+ *  balance remise à la faîtière les lisent ici (comme normes.elements). */
 function elementsNormes(au: string, s: Map<string, number>) {
-  const net: Record<string, { net: number; volume: number }> = {}, encours = new Map<number, number>();
+  const net: Record<string, { net: number; volume: number }> = {}, encours = new Map<number, number>(), duCredit = new Map<number, number>();
   for (const { e } of ecrituresDefinitives(null, au, true)) for (const l of e.lignes) {
     if (l.devise !== "CDF" && "1345".includes(l.compte[0]!) && !COMPTES_POSITION.some((p) => l.compte.startsWith(p))) { const x = (net[l.devise] ??= { net: 0, volume: 0 }); x.net += l.sens === "D" ? l.montant : -l.montant; x.volume += l.montant; }
     if (["30", "31", "32", "39", "00"].includes(l.compte.slice(0, 2)) && l.contrat) {
       const [genre, ref] = l.contrat.split(":");
       const tid = genre === "credit" ? E.credits.find((c) => c.id === Number(ref))?.tiersId : genre === "engagement" ? E.engagementsSignature.find((x) => x.reference === ref)?.tiersId : undefined;
       if (tid !== undefined) encours.set(tid, (encours.get(tid) ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf));
+      if (genre === "credit" && l.compte.slice(0, 2) !== "00") duCredit.set(Number(ref), (duCredit.get(Number(ref)) ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf));
     }
   }
   for (const [k, v] of encours) if (v <= 0) encours.delete(k);
@@ -10244,8 +10254,27 @@ function elementsNormes(au: string, s: Map<string, number>) {
     const annees = Math.floor(Math.max(joursEntre(au, ajouterMois(e.dateEmprunt, e.duree)), 0) / 365);
     if (annees < 5) decote += Math.round((e.montant - amorti) * coursDe(e.devise, au) * (5 - annees) * 20 / 100);
   }
-  const correspondant = Math.max(0, ...[...s].filter(([k, v]) => (k.startsWith("53") || k.startsWith("56")) && v > 0).map(([, v]) => v));
-  return { positions, groupes, apparentes, decote, correspondant };
+  // B15 : avoirs chez un correspondant (art. 28, al. 4 ; art. 29, al. 2), additionnés par banque quand le compte est celui d'un compte bancaire de l'institution ;
+  // un compte sans banque reste seul (T97). Pour la faîtière, le même sans les comptes « Réseau » (T237). Art. 15 : une banque non congolaise pèse 100 % (T318).
+  const banqueDe = new Map(E.comptesBancaires.map((cb) => [cb.compte, cb.banqueId])), reseau = new Set(E.comptesInstitution.filter((c) => c.reseau).map((c) => c.numero));
+  const parBanque = new Map<number | string, number>(), horsReseau = new Map<number | string, number>();
+  let etrangers = 0;
+  for (const [k, v] of s) if ((k.startsWith("53") || k.startsWith("56")) && v > 0) {
+    const b = banqueDe.get(k), cle = b ?? k;
+    parBanque.set(cle, (parBanque.get(cle) ?? 0) + v);
+    if (!reseau.has(k)) horsReseau.set(cle, (horsReseau.get(cle) ?? 0) + v);
+    if (b !== undefined && E.banques.find((x) => x.id === b)?.congolaise === false) etrangers += v;
+  }
+  // Art. 15 : crédits après déduction des dépôts de garantie assortis d'une convention de fusion de compte en cas d'impayés : ce qui reste engagé à la date,
+  // au cours du jour, au plus l'encours du crédit (T318)
+  const engage = new Map<number, number>();
+  for (const g of E.garanties.filter((x) => x.type === "depot_garantie" && x.fusionCompte && x.ajouteLe && x.ajouteLe <= au)) {
+    const reste = g.montant - E.liberationsGarantie.filter((x) => x.garantieId === g.id && x.date <= au).reduce((t, x) => t + x.montant, 0);
+    const c = E.credits.find((x) => x.id === g.creditId);
+    if (reste > 0 && c) engage.set(c.id, (engage.get(c.id) ?? 0) + Math.round(reste * coursDe(c.devise, au)));
+  }
+  const fusion = [...engage].reduce((t, [cid, v]) => t + Math.min(v, Math.max(duCredit.get(cid) ?? 0, 0)), 0);
+  return { positions, groupes, apparentes, decote, correspondant: Math.max(0, ...parBanque.values()), correspondantHorsReseau: Math.max(0, ...horsReseau.values()), fusion, etrangers };
 }
 /** Le calcul des normes à une date, sans contrôle du droit : l'écran SN01 et le rapport d'activités (B13) le font de la même façon */
 /** Fonds propres prudentiels à la date, sur la balance, comme normes.prudentiels (Instr. BCC 008, art. 12 ; registre T272) */
@@ -10264,7 +10293,7 @@ function etatNormes(p: { date?: string }) {
     const el = elementsNormes(au, s);
     const ins = E.institution, assuree = assuranceCourante(au);   // police déclarée dans la fiche (S32), en cours à l'arrêté
     return { date: au, profil: ins.profil, ...calculerNormes(ins.profil, s, resultat + anterieurs, connexes, produitsN1, el.positions, el.groupes, el.apparentes,
-      coursDe("USD", au), assuree, el.decote, el.correspondant),
+      coursDe("USD", au), assuree, el.decote, el.correspondant, 0, el.fusion, el.etrangers),
       assuranceTresorerie: { couverte: assuree, assureur: ins.assuranceAssureur ?? "", police: ins.assurancePolice ?? "", echeance: ins.assuranceEcheance ?? "" } };
   }
 }

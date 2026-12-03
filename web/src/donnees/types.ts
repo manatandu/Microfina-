@@ -418,7 +418,8 @@ export interface Etat {
   plaintes: Plainte[];   // écart E07
   // Balances des affiliées importées par la faîtière pour une date d'arrêté (loi 002/2002, art. 65 ; registre T235)
   consolidationBalances?: { id: number; date: string; sigle: string; denomination: string; agrement: string; resultat: number; anterieurs: number;
-    memo?: { apparentes: number; plusGros: number; decote: number; caisseCouverte: number; actifProductif: number; positions: Record<string, { position: number; volume: number }> };
+    memo?: { apparentes: number; plusGros: number; decote: number; caisseCouverte: number; actifProductif: number; depotsFusion: number; avoirsEtrangers: number; correspondant: number;
+      positions: Record<string, { position: number; volume: number }> };
     lignes: { compte: string; pcci: string; libelle: string; debit: number; credit: number; reseau: boolean }[]; importePar: number; importeLe: string }[];
   // Fonds envoyés à une autre agence, en route puis reçus ou repris (PCCI, compte 45 ; registre T233)
   transfertsAgence?: { id: number; origineId: number; destinationId: number; devise: Devise; montant: number; compte: "450" | "451"; statut: "envoye" | "recu" | "annule";
@@ -480,7 +481,7 @@ export interface Etat {
   interdictionsJudiciaires?: InterdictionJudiciaire[];   // loi 18/019, art. 91
   remettants?: (Omit<Representant, "photo" | "specimen" | "copiePiece" | "copiePouvoir"> & { operationId: number; copiePiece: string; saisiPar: number })[];   // Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32
   consultationsSrcc?: { compteId: number; consulteLe: string; reponse: string; par: number }[];   // registre E06-2 (Instr. BCC 52, art. 13)   // écart E06   // S46, S42, S43
-  banques: { id: number; code: string; libelle: string; compteLiaison: string; adresse: string }[];   // S58
+  banques: { id: number; code: string; libelle: string; compteLiaison: string; adresse: string; congolaise?: boolean }[];   // S58 ; Instr. BCC 002, art. 15 (T318)
   budget: Record<string, LigneBudget[]>;
   referentiels: Record<string, Record<string, LigneBudget[]>>;   // replica/referentiels.json : taxes (S104), tiers (S103), paie, immobilisations
   credit: Record<string, LigneBudget[]>;
@@ -675,6 +676,7 @@ export interface NantissementMateriel {
 export interface GarantieCredit {
   id: number; creditId: number; type: "caution" | "depot_garantie"; cautionId: number | null; compteId: number; montant: number; libere: number;
   blocageId: number | null; ajouteLe: string; ajoutePar: number; ecritureId: number | null; libereeLe: string;
+  fusionCompte?: boolean;   // dépôt de garantie sous convention de fusion de compte en cas d'impayés (Instr. BCC 002, art. 15 ; T318)
 }
 
 /** S90 : visa d'un niveau (registre S90, CR-4, CR-5) */

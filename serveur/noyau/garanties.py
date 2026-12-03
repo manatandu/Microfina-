@@ -5,7 +5,8 @@ Registre S94-1 à S94-7, CR-21.
 - Caution : un autre client engage son épargne ; le montant est bloqué sur son compte, lié au crédit (S71) ; la caution reçue est suivie en hors bilan,
   crédit de 0112 « Garanties reçues de la clientèle » par le débit de 091 « Compte général des engagements reçus », extournée à la libération (PCCI, comptes
   hors bilan 01 et 09 ; CR-21).
-- Dépôt de garantie (nantissement) : bloqué sur un compte du client emprunteur (loi 11/020, art. 43 et 48 ; Instr. BCC 38, art. 9).
+- Dépôt de garantie (nantissement) : bloqué sur un compte du client emprunteur (loi 11/020, art. 43 et 48 ; Instr. BCC 38, art. 9). La case « Convention de
+  fusion de compte en cas d'impayés » le fait déduire des crédits dans la solvabilité (Instr. BCC 002, art. 15 ; registre T318).
 - Libération, totale ou partielle, par cet écran seulement (S71-5) ; elle ne dépasse pas ce qui reste engagé."""
 import uuid
 from datetime import date
@@ -55,7 +56,7 @@ def credit_de(u, cid) -> dict:
 def vue_garantie(g: dict) -> dict:
     cpt = une("select numero, tiers_id from compte_depot where id = %s", (g["compte_id"],))
     return {"id": g["id"], "type": g["type"], "ajoute": g["montant"], "libere": g["libere"], "reste": g["montant"] - g["libere"], "date": g["ajoute_le"].isoformat() if g["ajoute_le"] else "",
-            "membre": titulaire(cpt["tiers_id"]) if cpt else "", "compte": cpt["numero"] if cpt else ""}
+            "membre": titulaire(cpt["tiers_id"]) if cpt else "", "compte": cpt["numero"] if cpt else "", "fusionCompte": bool(g.get("fusion_compte"))}
 
 
 def credits(u, tid: int) -> list[dict]:
@@ -109,9 +110,9 @@ def ajouter(u, cid: int, p) -> dict:
     motif = f"{TYPES[t]} du crédit {c['numero']}"
     bid = valeur("insert into blocage (compte_id, montant, motif, garantie_de, pose_par) values (%s, %s, %s, %s, %s) returning id", (k["id"], m, motif, c["id"], u["id"]))
     eid = hors_bilan(u, c, d, m, "ajout", f"Caution reçue, crédit {c['numero']}") if t == "caution" else None
-    gid = valeur("""insert into garantie (credit_id, type, caution_id, compte_id, montant, blocage_id, ajoute_le, ajoute_par, ecriture_id)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
-                 (c["id"], t, p.get("cautionId") if t == "caution" else None, k["id"], m, bid, d, u["id"], eid))
+    gid = valeur("""insert into garantie (credit_id, type, caution_id, compte_id, montant, blocage_id, ajoute_le, ajoute_par, ecriture_id, fusion_compte)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                 (c["id"], t, p.get("cautionId") if t == "caution" else None, k["id"], m, bid, d, u["id"], eid, t == "depot_garantie" and p.get("fusionCompte") is True))
     return {**situation(u, c["id"], t), "piece": piece(eid), "garantieId": gid}
 
 

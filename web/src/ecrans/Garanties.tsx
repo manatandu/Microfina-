@@ -167,7 +167,7 @@ const VIDE_MATERIEL = { acte: "", requerant: "", description: "", emplacement: "
 /** Ajout de dépôt de garantie (p. 117), seulement en complément de l'épargne obligatoire ; nantissement du matériel professionnel (loi 11/020, art. 49 à 51) */
 function AjoutNantissement({ e, fini, fermer }: { e: Ensemble; fini: (piece?: string) => void; fermer: () => void }) {
   const [nature, setNature] = useState<"depot" | "materiel">("depot");
-  const [d, setD] = useState({ date: "", compte: "", montant: "" });
+  const [d, setD] = useState({ date: "", compte: "", montant: "", fusionCompte: false });
   const [f, setF] = useState(VIDE_MATERIEL);
   const { confirmer, dialogue } = useEnregistrer(fini);
   const { donnees } = useDonnees(async () => ({ j: await api.journees.courante(), comptes: await api.tiers.comptes(e.credit.tiersId),
@@ -184,12 +184,13 @@ function AjoutNantissement({ e, fini, fermer }: { e: Ensemble; fini: (piece?: st
         <label className="case"><input type="radio" name="nature-nantissement" checked={nature === "materiel"} onChange={() => setNature("materiel")} /><span>Matériel professionnel</span></label>
       </div></fieldset>
       {nature === "depot" ? <Formulaire className="pile" envoyer={() => confirmer(() => api.garanties.ajouter(e.credit.id, { type: "depot_garantie", compteId: d.compte ? Number(d.compte) : null,
-          montant: somme(d.montant), dateOperation: d.date || undefined }))}>
+          montant: somme(d.montant), dateOperation: d.date || undefined, fusionCompte: d.fusionCompte }))}>
         <ChampDate libelle="Date opération : *" valeur={d.date || donnees.j?.date || ""} onChange={(v) => setD({ ...d, date: v })} />
         <Champ libelle="Compte: *">{(p) => <select {...p} className="saisie code" value={d.compte} onChange={(x) => setD({ ...d, compte: x.target.value })}><option value=""></option>
           {donnees.comptes.filter((x) => x.devise === e.credit.devise).map((x) => <option key={x.id} value={x.id}>{x.numero}</option>)}</select>}</Champ>
         <Champ libelle="Solde:">{(p) => <Lecture {...p} value={k ? (k.masque ? "" : montant(k.disponible, k.devise as Devise)) : ""} />}</Champ>
         <Champ libelle="Montant dépôt de garantie *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={d.montant} onChange={(x) => setD({ ...d, montant: x.target.value })} />}</Champ>
+        <label className="case"><input type="checkbox" checked={d.fusionCompte} onChange={(x) => setD({ ...d, fusionCompte: x.target.checked })} /><span>Convention de fusion de compte en cas d'impayés</span></label>
         <Pied fermer={fermer} />
       </Formulaire> : <Formulaire className="pile" envoyer={() => confirmer(() => api.garanties.ajouterMateriel(e.credit.id, { ...f, montant: somme(f.montant) }))}>
         <dl className="infos">

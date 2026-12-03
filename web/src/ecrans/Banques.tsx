@@ -36,14 +36,14 @@ export function CreationBanque() {
   );
 }
 
-const BANQUE_VIDE: SaisieBanque = { code: "", libelle: "", compteLiaison: "", adresse: "" };
+const BANQUE_VIDE: SaisieBanque = { code: "", libelle: "", compteLiaison: "", adresse: "", congolaise: true };
 
 /** 8.1 Banque Client : Info Banque Client, Enregistrer, Supprimer, Annuler, Liste Banque Client */
 function BanqueClient({ d, confirmer }: Props) {
   const [f, setF] = useState(BANQUE_VIDE);
   const [choisi, setChoisi] = useState<number | null>(null);
   const annuler = () => { setF(BANQUE_VIDE); setChoisi(null); };
-  const t = (k: keyof SaisieBanque) => ({ value: f[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value }) });
+  const t = (k: "code" | "libelle" | "compteLiaison" | "adresse") => ({ value: f[k], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value }) });
   return (
     <>
       <Formulaire className="pile" envoyer={() => confirmer("Voulez-vous vraiment enregistrer ?", () => api.banques.enregistrerBanque(f, choisi ?? undefined), annuler)}><fieldset className="cadre-champs formulaire">
@@ -52,6 +52,7 @@ function BanqueClient({ d, confirmer }: Props) {
         <Champ libelle="Libellé : *">{(p) => <input {...p} className="saisie" required autoComplete="off" {...t("libelle")} />}</Champ>
         <Champ libelle="Compte Liaison *">{(p) => <input {...p} className="saisie code" required inputMode="numeric" autoComplete="off" {...t("compteLiaison")} />}</Champ>
         <Champ libelle="Adresse :">{(p) => <textarea {...p} className="saisie" rows={2} {...t("adresse")} />}</Champ>
+        <label className="case"><input type="checkbox" checked={f.congolaise !== false} onChange={(e) => setF({ ...f, congolaise: e.target.checked })} /><span>Banque ou institution financière congolaise</span></label>
       </fieldset>
       <div className="actions-onglets">
         <button className="bouton" type="submit">Enregistrer</button>
@@ -61,7 +62,7 @@ function BanqueClient({ d, confirmer }: Props) {
       <fieldset className="pile cadre-champs">
         <legend>Liste des banques</legend>
         <TableFiltree lignes={d.banques} cle={(b) => b.id} choisi={choisi}
-          choisir={(b) => { setChoisi(b.id); setF({ code: b.code, libelle: b.libelle, compteLiaison: b.compteLiaison, adresse: b.adresse }); }}
+          choisir={(b) => { setChoisi(b.id); setF({ code: b.code, libelle: b.libelle, compteLiaison: b.compteLiaison, adresse: b.adresse, congolaise: b.congolaise !== false }); }}
           colonnes={[{ titre: "Code Banque", valeur: (b) => b.code, classe: "chiffres" }, { titre: "Compte Liaison", valeur: (b) => b.compteLiaison, classe: "chiffres" },
             { titre: "Désignation", valeur: (b) => b.libelle }, { titre: "Adresse", valeur: (b) => b.adresse }]} />
       </fieldset>

@@ -3,7 +3,9 @@ en CDF, avec les comptes que nomme l'Instruction BCC 002 relative aux normes pru
 - fonds propres de base, complémentaires et prudentiels (art. 7 à 11) ;
 - capital minimum (art. 3, 4 et 6 ; Instr. BCC 0010, art. 2 et 4 : 250 000 USD pour une entreprise de microcrédit, 700 000 USD pour une société de microfinance) :
   le capital social libéré (compte 100, PCCI 1000 : capital souscrit et libéré) et les fonds propres de base au moins égaux au minimum ;
-- solvabilité, 10 % au moins, sauf entreprise de microcrédit (art. 12 à 15) ; liquidité immédiate, 20 % au moins, sauf entreprise de microcrédit (art. 16 à 18) ;
+- solvabilité, 10 % au moins, sauf entreprise de microcrédit (art. 12 à 15) : crédits après déduction des dépôts de garantie sous convention de fusion de compte,
+  banques et institutions financières congolaises à 25 %, les autres à 100 % (registre T318) ;
+- liquidité immédiate, 20 % au moins, sauf entreprise de microcrédit (art. 16 à 18) ;
 - risques d'une COOPEC, au plus le double des dépôts (art. 22 à 24 ; loi 002/2002, art. 59, 5°) ; apparentés (art. 25 et 26 ; loi 002/2002, art. 59, 4°) ;
   un seul client (art. 28 et 29 ; loi 002/2002, art. 59, 6°) ; participations (art. 30) ;
 - ressources stables (art. 31 à 33 ; loi 002/2002, art. 59, 2°) ; immobilisations (art. 34 à 36) ; produits connexes (art. 39) ; positions de change (art. 40 à 43).
@@ -50,9 +52,11 @@ def ligne(code, libelle, reference, num, den, norme, sens, applicable=True) -> d
 
 
 def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: int, positions: dict, encours: dict, apparentes: int,
-             usd: float, tresorerie_assuree: bool, decote: int = 0, correspondant: int = 0, caisse_couverte: int = 0) -> dict:
+             usd: float, tresorerie_assuree: bool, decote: int = 0, correspondant: int = 0, caisse_couverte: int = 0, fusion: int = 0, etrangers: int = 0) -> dict:
     """Le calcul, sans base de données : les deux côtés (serveur et navigateur) le font de la même façon. caisse_couverte : sur une base consolidée,
-    l'encaisse des institutions qui déclarent une police en cours (art. 15 : 0 % au lieu de 20 %)."""
+    l'encaisse des institutions qui déclarent une police en cours (art. 15 : 0 % au lieu de 20 %). fusion : dépôts de garantie sous convention de fusion
+    de compte, déduits des crédits ; etrangers : avoirs (comptes 53 et 56) chez des banques ou institutions financières qui ne sont pas congolaises,
+    pondérés à 100 % au lieu de 25 % (art. 15 ; registre T318)."""
     coopec = profil in ("coopec", "faitiere")
     emc = profil == "entreprise_microcredit"
     fp = fonds_propres(s, resultat, decote)
@@ -63,11 +67,12 @@ def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: 
         mini = CAPITAL_MINIMUM_USD.get(profil, 0) * usd
         out.append(ligne("capital_libere", "Capital social libéré / capital minimum", "Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3", c(s, "100"), round(mini * 100), 100, "min"))
         out.append(ligne("capital", "Fonds propres de base / capital minimum", "Instr. BCC 002, art. 6 ; Instr. BCC 0010, art. 4", fp["base"], round(mini * 100), 100, "min"))
-    # Solvabilité : actifs pondérés (art. 14 et 15), hors éléments déduits des fonds propres (art. 8 et 9)
+    # Solvabilité : actifs pondérés (art. 14 et 15), hors éléments déduits des fonds propres (art. 8 et 9). Les provisions des prêts à terme et des comptes
+    # NOSTRI (PCCI, comptes 581 et 582) suivent la pondération des avoirs qu'elles corrigent.
     deduits = ("20", "252", "2510", "255")
     actif = {k: v for k, v in s.items() if k[0] in "2345" and not k.startswith(deduits) and (v > 0 or k.startswith(("28", "29", "38", "48", "58")))}
-    pondere = round(sum(v * (0 if k.startswith("57") and tresorerie_assuree else 20 if k.startswith("57") else 25 if k.startswith(("53", "56")) else 100) / 100
-                        for k, v in actif.items())) + d(s, "00") - (0 if tresorerie_assuree else caisse_couverte * 20 // 100)
+    pondere = round(sum(v * (0 if k.startswith("57") and tresorerie_assuree else 20 if k.startswith("57") else 25 if k.startswith(("53", "56", "581", "582")) else 100) / 100
+                        for k, v in actif.items())) + d(s, "00") - (0 if tresorerie_assuree else caisse_couverte * 20 // 100) - fusion + (etrangers * 75 + 50) // 100
     out.append(ligne("solvabilite", "Solvabilité : fonds propres prudentiels / actifs pondérés", "Instr. BCC 002, art. 12 à 15", fpp, pondere, 10, "min", not emc))
     out.append(ligne("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", d(s, "56", "57"), c(s, "330", "331", "332"), 20, "min", not emc))
     if coopec:
@@ -110,7 +115,8 @@ def assurance(u, au: date) -> tuple[bool, dict]:
 
 def elements(u, au: date, s: dict) -> dict:
     """Ce que les normes demandent en plus de la balance : positions de change, risques par signature, apparentés, décote des dettes subordonnées,
-    plus gros avoir chez un correspondant. L'écran SN01 et la balance remise à la faîtière (consolidation) les lisent ici."""
+    plus gros avoir chez un correspondant, dépôts de garantie sous convention de fusion de compte, avoirs chez des correspondants non congolais.
+    L'écran SN01 et la balance remise à la faîtière (consolidation) les lisent ici."""
     i = u["institution_id"]
     # Positions de change (art. 42) : avoirs moins engagements en devises, hors immobilisations et comptes de gestion, au cours du jour de l'arrêté
     positions = {}
@@ -147,10 +153,45 @@ def elements(u, au: date, s: dict) -> dict:
         annees = max((ajouter_mois(e["date_emprunt"], e["duree_mois"]) - au).days, 0) // 365
         if annees < 5:
             decote += round((int(e["montant"]) - int(e["amorti"])) * cours(e["devise"].strip(), au) * (5 - annees) * 20 / 100)
-    # B15 : le plafond par signature vaut aussi pour les avoirs chez un correspondant (art. 28, al. 4 ; art. 29, al. 2) : comptes 53 et 56
-    correspondant = max((v for k, v in s.items() if k.startswith(("53", "56")) and v > 0), default=0)
+    # B15 : le plafond par signature vaut aussi pour les avoirs chez un correspondant (art. 28, al. 4 ; art. 29, al. 2) : comptes 53 et 56, additionnés
+    # par banque quand le compte est celui d'un compte bancaire de l'institution (Banque Institution) ; un compte sans banque reste seul (registre T97).
+    # Pour la faîtière, le même plus gros avoir sans les comptes marqués « Réseau » (registre T237). Art. 15 : une banque qui n'est pas congolaise pèse 100 %.
+    banque_de = {r["numero"]: (r["banque_id"], r["congolaise"]) for r in
+                 lignes("""select c.numero, cb.banque_id, b.congolaise from compte_bancaire cb join compte c on c.id = cb.compte_id join banque b on b.id = cb.banque_id
+                           where cb.institution_id = %s and cb.supprime_le is null""", (i,))}
+    reseau = {r["numero"] for r in lignes("select numero from compte where institution_id = %s and reseau", (i,))}
+    par_banque: dict = defaultdict(int)
+    hors_reseau: dict = defaultdict(int)
+    etrangers = 0
+    for k, v in s.items():
+        if k.startswith(("53", "56")) and v > 0:
+            b = banque_de.get(k)
+            cle = b[0] if b else k
+            par_banque[cle] += v
+            if k not in reseau:
+                hors_reseau[cle] += v
+            if b and not b[1]:
+                etrangers += v
+    # Art. 15 : crédits à la clientèle après déduction des dépôts de garantie assortis d'une convention de fusion de compte en cas d'impayés (registre T318) :
+    # ce qui reste engagé à la date, au cours du jour, au plus l'encours du crédit
+    engage: dict = defaultdict(int)
+    for g in lignes("""select g.credit_id, cr.devise,
+                              g.montant - coalesce((select sum(x.montant) from garantie_liberation x where x.garantie_id = g.id and x.date_op <= %s), 0) as reste
+                       from garantie g join credit cr on cr.id = g.credit_id
+                       where cr.institution_id = %s and g.type = 'depot_garantie' and g.fusion_compte and g.ajoute_le <= %s""", (au, i, au)):
+        if int(g["reste"]) > 0:
+            engage[g["credit_id"]] += round(int(g["reste"]) * cours(g["devise"].strip(), au))
+    fusion = 0
+    if engage:
+        du_credit = {r["contrat_ref"]: int(r["s"]) for r in
+                     lignes("""select l.contrat_ref, sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end) as s
+                               from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join journee_comptable jc on jc.id = e.journee_id join compte k on k.id = l.compte_id
+                               where e.institution_id = %s and jc.statut = 'fermee' and e.date_valeur <= %s and left(k.numero, 2) in ('30', '31', '32', '39')
+                                 and l.contrat_ref = any(%s)
+                               group by 1""", (i, au, [f"credit:{c}" for c in engage]))}
+        fusion = sum(min(v, max(du_credit.get(f"credit:{c}", 0), 0)) for c, v in engage.items())
     return {"positions": positions, "groupes": dict(groupes), "apparentes": sum(v for k, v in encours.items() if k in apparentes), "decote": decote,
-            "correspondant": correspondant}
+            "correspondant": max(par_banque.values(), default=0), "correspondantHorsReseau": max(hors_reseau.values(), default=0), "fusion": fusion, "etrangers": etrangers}
 
 
 def prudentiels(u, au: date) -> int:
@@ -178,6 +219,7 @@ def etat(u, p) -> dict:
     connexes = -sum(v for k, v in mv.items() if k.startswith(CONNEXES))
     produits_n1 = -sum(v for k, v in mv1.items() if k.startswith("7"))
     e = elements(u, au, s)
-    x = calculer(profil, s, resultat + anterieurs, connexes, produits_n1, e["positions"], e["groupes"], e["apparentes"], cours("USD", au), assuree, e["decote"], e["correspondant"])
+    x = calculer(profil, s, resultat + anterieurs, connexes, produits_n1, e["positions"], e["groupes"], e["apparentes"], cours("USD", au), assuree, e["decote"], e["correspondant"],
+                 fusion=e["fusion"], etrangers=e["etrangers"])
     return {"date": au.isoformat(), "profil": profil, **x, "assuranceTresorerie": {"couverte": assuree, "assureur": (pol or {}).get("assureur") or "",
                                                                                 "police": (pol or {}).get("police") or "", "echeance": (pol or {}).get("echeance") or ""}}

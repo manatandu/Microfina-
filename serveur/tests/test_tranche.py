@@ -6633,6 +6633,70 @@ def test_normes_prudentielles_calcul():
     assert fonds_propres(s, -1_000_000, 10_000_000)["complementaires"] == 20_000_000 + 5_000_000   # B21 : décote des subordonnés (art. 10)
     co = {n["code"]: n for n in calculer("coopec", s, -1_000_000, 0, 0, {}, {}, 0, 2800.0, False, 0, 25_000_000)["normes"]}["correspondants"]
     assert (co["numerateur"], co["norme"]) == (25_000_000, 10)                                    # B15 : art. 29, al. 2
+    # Conformité C1 (V031-5) : art. 15, crédits après déduction des dépôts de garantie sous convention de fusion ; banques non congolaises à 100 % ;
+    # provisions des prêts à terme et des comptes NOSTRI (581, 582) à 25 % comme les avoirs qu'elles corrigent (registre T318)
+    sol = lambda s_, **k: {n["code"]: n for n in calculer("coopec", s_, -1_000_000, 0, 0, {}, {}, 0, 2800.0, False, **k)["normes"]}["solvabilite"]["denominateur"]
+    assert sol(s) == pondere and sol(s, fusion=5_000_000) == pondere - 5_000_000
+    assert sol(s, etrangers=8_000_000) == pondere + 6_000_000
+    assert sol({**s, "5810": -4_000_000}) == pondere - 1_000_000 and sol({**s, "5820": -4_000_000}) == pondere - 1_000_000
+    assert sol({**s, "5800": -4_000_000}) == pondere - 4_000_000                                  # titres à court terme : 100 %
+
+
+def test_normes_correspondants_par_banque(clients):
+    """Conformité C1 (V031-5, V031-11, V031-12) : une banque est congolaise par défaut ; les avoirs chez un même correspondant s'additionnent (Instr. BCC 002,
+    art. 28, al. 4, et art. 29, al. 2) ; ceux d'une banque non congolaise pèsent 100 % (art. 15) ; registre T318"""
+    from datetime import date as D
+    from noyau.bd import executer
+    from noyau.normes import elements
+    chef = clients["chef"]
+    connecter(chef, "jpmukendi")
+    l = chef.post("/api/banques", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": ""}, **H).json()
+    assert l["banques"][0]["congolaise"] is True
+    r = chef.post("/api/banques", {"code": "CIT", "libelle": "Citibank Londres", "compteLiaison": "56010000", "adresse": "", "congolaise": False}, **H)
+    assert r.status_code == 200, r.content
+    b = {x["code"]: x for x in r.json()["banques"]}
+    assert (b["RAW"]["congolaise"], b["CIT"]["congolaise"]) == (True, False)
+    assert chef.post(f"/api/banques/{b['RAW']['id']}", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": "", "congolaise": False}, **H).json()["banques"][1]["congolaise"] is False
+    chef.post(f"/api/banques/{b['RAW']['id']}", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": ""}, **H)
+    j = r.json()["journaux"][0]["id"]
+    for banque, compte, num in (("RAW", "56010001", "R-1"), ("RAW", "56010002", "R-2"), ("CIT", "56010003", "C-1")):
+        x = chef.post("/api/banques/comptes", {"banqueId": b[banque]["id"], "compte": compte, "numeroBancaire": num, "devise": "CDF", "journalId": j, "contactNom": "Mutombo"}, **H)
+        assert x.status_code == 200, x.content
+    u = {"institution_id": ident("select institution_id from utilisateur where login = 'jpmukendi'")}
+    s = {"56010001": 3_000_000, "56010002": 4_000_000, "56010003": 5_000_000, "53000001": 6_500_000, "56010004": -9_000_000}
+    e = elements(u, D(2026, 11, 5), s)
+    assert (e["correspondant"], e["etrangers"], e["fusion"]) == (7_000_000, 5_000_000, 0)      # Rawbank : 3 000 000 + 4 000 000 ; le compte 530 reste seul
+    assert elements(u, D(2026, 11, 5), {**s, "53000001": 7_500_000})["correspondant"] == 7_500_000
+    executer("update compte set reseau = true where numero = '56010002'")
+    assert elements(u, D(2026, 11, 5), s)["correspondantHorsReseau"] == 6_500_000                # pour la faîtière, sans les comptes « Réseau »
+
+
+def test_normes_depot_garantie_fusion(clients, journee):
+    """Conformité C1 (V031-5) : un dépôt de garantie sous convention de fusion de compte en cas d'impayés se déduit des crédits (Instr. BCC 002, art. 15) :
+    ce qui reste engagé à la date, au plus l'encours du crédit ; rien après sa libération totale (registre T318)"""
+    from datetime import date as D
+    from noyau.bd import executer, valeur
+    from noyau.normes import elements
+    agent = clients["agent"]
+    cid = credit_debloque(clients, journee)
+    k = C("0412-000318-02")
+    r = agent.post(f"/api/credit/garanties/{cid}/ajout", {"type": "depot_garantie", "compteId": k, "montant": 300000, "fusionCompte": True}, **H)
+    assert r.status_code == 200, r.content
+    assert [g["fusionCompte"] for g in r.json()["garanties"]] == [True]
+    r = agent.post(f"/api/credit/garanties/{cid}/ajout", {"type": "depot_garantie", "compteId": k, "montant": 200000}, **H).json()
+    assert [g["fusionCompte"] for g in r["garanties"]] == [True, False]
+    gid = r["garanties"][0]["id"]
+    u = {"institution_id": ident("select institution_id from credit where id = %s", (cid,))}
+    assert elements(u, D(2026, 11, 5), {})["fusion"] == 0                 # le crédit n'est pas encore en comptabilité : rien à déduire
+    comptabiliser_journee(clients, journee)
+    assert elements(u, D(2026, 11, 5), {})["fusion"] == 300000 and elements(u, D(2026, 11, 4), {})["fusion"] == 0
+    encours = ident("""select sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end) from ligne_ecriture l join compte c on c.id = l.compte_id
+                       where l.contrat_ref = %s and left(c.numero, 2) in ('30', '31', '32', '39')""", (f"credit:{cid}",))
+    executer("update garantie set montant = %s where id = %s", (encours + 1_000_000, gid))
+    assert elements(u, D(2026, 11, 5), {})["fusion"] == encours           # au plus l'encours du crédit
+    executer("insert into garantie_liberation (garantie_id, montant, date_op, par) values (%s, %s, '2026-11-05', %s)",
+             (gid, encours + 1_000_000, valeur("select id from utilisateur where login = 'bkasongo'")))
+    assert elements(u, D(2026, 11, 5), {})["fusion"] == 0
 
 
 def test_normes_capital_social_libere():
@@ -7470,24 +7534,28 @@ def test_consolidation_du_reseau(clients, journee):
     assert "Date d'arrêté" in refus(compta.get(f"{CO}/export", **H))
     x = compta.get(f"{CO}/export", jour, **H).json()
     lg = x["contenu"].split("\r\n")
-    assert x["nom"] == "balance-consolidation-CTJ-2026-11-05.csv" and lg[:3] == ["Exofina;balance pour consolidation;2", "Institution;CTJ;COOPEC Tujenge;", "Arrêté;2026-11-05"]
+    assert x["nom"] == "balance-consolidation-CTJ-2026-11-05.csv" and lg[:3] == ["Exofina;balance pour consolidation;3", "Institution;CTJ;COOPEC Tujenge;", "Arrêté;2026-11-05"]
     # ce que la balance ne dit pas (normes sur une base consolidée, Instr. BCC 002, art. 2 ; cotisation sur l'actif productif, Instr. BCC 0011, art. 37)
-    assert [l.split(";")[0] for l in lg[5:10]] == ["Crédits et engagements aux apparentés", "Plus gros risque sur un seul membre", "Décote des dettes subordonnées",
-                                                   "Encaisse couverte par une assurance", "Actif productif moyen"]
+    # version 3 : dépôts de garantie sous convention de fusion de compte, avoirs non congolais, plus gros avoir chez un correspondant (Instr. BCC 002, art. 15, 28, 29 ; T318)
+    assert [l.split(";")[0] for l in lg[5:13]] == ["Crédits et engagements aux apparentés", "Plus gros risque sur un seul membre", "Décote des dettes subordonnées",
+                                                   "Encaisse couverte par une assurance", "Actif productif moyen", "Dépôts de garantie sous convention de fusion de compte",
+                                                   "Avoirs chez des correspondants non congolais", "Plus gros avoir chez un correspondant hors réseau"]
     assert lg[9] == "Actif productif moyen;0.00"                                    # il ne se calcule qu'à la fin de l'exercice
     tete = lg.index("Compte;PCCI;Libellé;Débit;Crédit;Réseau")
-    assert all(l.startswith("Position de change;") for l in lg[10:tete]) and any(l.startswith("Position de change;USD;") for l in lg[10:tete])
+    assert all(l.startswith("Position de change;") for l in lg[13:tete]) and any(l.startswith("Position de change;USD;") for l in lg[13:tete])
     assert lg[-2].startswith("Total;;;") and lg[-1] == ""
     assert "56220001;5622;COOPEC Bolingo, compte à vue;0.00;100000.00;O" in lg and "70400001;7040;Intérêts reçus de la COOPEC Bolingo;0.00;30000.00;O" in lg
     assert all(l.endswith(";N") for l in lg[tete + 1:-2] if not l.startswith(("56220001", "70400001")))
     # 4. La faîtière : sa balance se lit dans ses livres ; elle importe celle de chaque affiliée
     executer("update institution set profil = 'faitiere'")
     dec = lambda v: f"{v // 100}.{v % 100:02d}"
-    def fichier(sigle, nom, lignes, resultat=0, arrete="2026-11-05", version="2", apparentes=0, plus_gros=0, couverte=0, productif=0, change=()):
+    def fichier(sigle, nom, lignes, resultat=0, arrete="2026-11-05", version="3", apparentes=0, plus_gros=0, couverte=0, productif=0, change=(), fusion=0, etrangers=0, corresp=0):
         corps = [f"{c};{p};{l};{dec(d)};{k and dec(k) or '0.00'};{r}" for c, p, l, d, k, r in lignes]
         return "\r\n".join([f"Exofina;balance pour consolidation;{version}", f"Institution;{sigle};{nom};A-{sigle}", f"Arrêté;{arrete}", f"Résultat en formation;{dec(resultat)}",
                             "Résultats antérieurs non clôturés;0.00", f"Crédits et engagements aux apparentés;{dec(apparentes)}", f"Plus gros risque sur un seul membre;{dec(plus_gros)}",
                             "Décote des dettes subordonnées;0.00", f"Encaisse couverte par une assurance;{dec(couverte)}", f"Actif productif moyen;{dec(productif)}",
+                            f"Dépôts de garantie sous convention de fusion de compte;{dec(fusion)}", f"Avoirs chez des correspondants non congolais;{dec(etrangers)}",
+                            f"Plus gros avoir chez un correspondant hors réseau;{dec(corresp)}",
                             *[f"Position de change;{dv};{pos};{vol}" for dv, pos, vol in change], "Compte;PCCI;Libellé;Débit;Crédit;Réseau", *corps,
                             f"Total;;;{dec(sum(z[3] for z in lignes))};{dec(sum(z[4] for z in lignes))};{len(lignes)}", ""])
     bolingo = [("57000001", "570", "Caisse", 25_000_000, 0, "N"), ("56000001", "5600", "COOCEC, compte à vue", 10_000_000, 0, "O"),
@@ -7505,7 +7573,7 @@ def test_consolidation_du_reseau(clients, journee):
     assert "aucun compte du PCCI" in refus(imp(fichier("BOL", "COOPEC Bolingo", [("49000001", "4900", "x", 1, 0, "N"), ("57000001", "570", "Caisse", 0, 1, "N")])))
     assert "en double" in refus(imp(fichier("BOL", "COOPEC Bolingo", [("57000001", "570", "Caisse", 1, 0, "N"), ("57000001", "570", "Caisse", 0, 1, "N")])))
     assert "montant illisible" in refus(imp(bol.replace("250000.00", "=1+1", 1)))
-    assert "autre version du logiciel" in refus(imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, version="1")))
+    assert "autre version du logiciel" in refus(imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, version="2")))
     assert "pas une balance pour consolidation" in refus(imp(bol.replace("Actif productif moyen", "Actif moyen")))
     assert "position de change illisible" in refus(imp(bol.replace("Position de change;EUR", "Position de change;USD")))       # devise en double
     assert "position de change illisible" in refus(imp(bol.replace("Position de change;EUR", "Position de change;CDF")))
@@ -7563,6 +7631,10 @@ def test_consolidation_du_reseau(clients, journee):
     avant = nc["solvabilite"]["denominateur"]
     r = imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, couverte=25_000_000)).json()
     assert next(z for z in r["normes"]["normes"] if z["code"] == "solvabilite")["denominateur"] == avant - 5_000_000
+    # art. 15 : dépôts de garantie sous convention de fusion déduits, avoirs chez une banque non congolaise à 100 % ; art. 29, al. 2 : le plus gros avoir déclaré (T318)
+    r2 = imp(fichier("BOL", "COOPEC Bolingo", bolingo, 5_000_000, couverte=25_000_000, fusion=2_000_000, etrangers=4_000_000, corresp=900_000_000)).json()
+    n2 = {z["code"]: z for z in r2["normes"]["normes"]}
+    assert n2["solvabilite"]["denominateur"] == avant - 5_000_000 - 2_000_000 + 3_000_000 and n2["correspondants"]["numerateur"] == 900_000_000
     ra = r["rapport"]
     assert [z["libelle"] for z in ra["depots"]] == ["Epargnes et comptes ordinaires", "Comptes sur livrets", "Dépôts à terme", "Dépôts à régime spécial",
                                                     "Autres comptes de la clientèle ou des membres", "TOTAL"]
