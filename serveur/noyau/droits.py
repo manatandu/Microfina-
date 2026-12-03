@@ -155,7 +155,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/credit/garanties-materiel/\d+/ajout", ["S94"]),
     (r"/credit/garanties-materiel/(renouvellement|liberation)/\d+", ["S94"]),
     (r"/credit/affectation", ["S96"]),
-    (r"/credit/liste-rouge/(ajout|retrait)", ["S97"]),
+    (r"/credit/liste-rouge/(ajout|retrait|plan)", ["S97"]),
     (r"/referentiels/taxes/.*", ["S104"]),
     (r"/comptabilite/comptabilisation/\d+", ["S111"]),
     (r"/comptabilite/factures/(commandes|apercu|enregistrement|reglements)", ["S107"]),

@@ -72,7 +72,7 @@ def credit_vise(u, cid, agir: bool = False) -> dict:
     if c["statut"] != "vise":
         raise ErreurMetier("Ce crédit n'est pas prêt au déblocage : il faut les trois visas (Crédit > Visas).")
     from .liste_rouge import controler as liste_rouge
-    liste_rouge(c["tiers_id"])                                         # registre CR-9 ; Instr. BCC 13, art. 7 a et b
+    liste_rouge(u, c["tiers_id"])                                      # registre CR-9 ; Instr. BCC 13, art. 7 a et b
     if agir:                                                            # frais et déblocage : manipulation des valeurs (Instr. BCC 008, art. 66 ; registre CR-28)
         from .separation_credit import separer
         separer(u, "manipulation", c["demande_id"], c["id"])

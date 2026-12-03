@@ -157,7 +157,7 @@ def enregistrer(u, p) -> dict:
     if gel_actif(tid):
         raise ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).")
     from .liste_rouge import controler as liste_rouge
-    liste_rouge(tid)
+    liste_rouge(u, tid)
     from .dossiers import controler_plafonds
     controler_plafonds(u, tid, round(m * cours(dv, j)), valeur("select apparente from tiers where id = %s", (tid,)), None)
     executer("insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par) values (%s, %s, %s, null, %s, %s)",

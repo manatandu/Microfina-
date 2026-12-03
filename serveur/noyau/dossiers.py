@@ -150,7 +150,7 @@ def demander(u, d) -> dict:
     if not t:
         raise ErreurMetier("À remplir : Numéro client.")
     from .liste_rouge import controler as liste_rouge
-    liste_rouge(t["id"])                                               # registre CR-9
+    liste_rouge(u, t["id"])                                            # registre CR-9
     controler_retard(u, t["id"])                                       # registre CR-15
     if t["statut"] != "actif":
         raise ErreurMetier("Le client n'est pas actif (adhésion visée et payée).")
@@ -429,7 +429,7 @@ def approuver(u, did: int, d) -> dict:
     if gel_actif(x["tiers_id"]):                                       # registre CR-25
         raise ErreurMetier("Avoirs gelés : aucun crédit à ce client (loi 22/068, art. 158 bis ; E10).")
     from .liste_rouge import controler as liste_rouge
-    liste_rouge(x["tiers_id"])                                         # registre CR-9
+    liste_rouge(u, x["tiers_id"])                                      # registre CR-9
     controler_retard(u, x["tiers_id"])                                 # registre CR-15
     if not une("""select 1 from consentement where tiers_id = %s and date_debut <= %s and (date_fin is null or date_fin >= %s)""", (x["tiers_id"], j, j)):
         raise ErreurMetier("Pas de consentement écrit à la Centrale des risques en cours de validité (demande de crédit ; Instr. BCC 05, art. 13).")

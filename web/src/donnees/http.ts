@@ -158,6 +158,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       lister: () => get("/credit/liste-rouge"),
       ajouter: (p: unknown) => post("/credit/liste-rouge/ajout", p),
       retirer: (p: unknown) => post("/credit/liste-rouge/retrait", p),
+      noterPlan: (p: unknown) => post("/credit/liste-rouge/plan", p),
     },
     balanceAgee: {
       lancer: (p: unknown) => post("/credit/balance-agee", p),

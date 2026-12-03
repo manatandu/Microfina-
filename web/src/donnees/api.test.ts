@@ -2488,12 +2488,12 @@ describe("journée de guichet", () => {
     await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: { 500: 1 } })).rejects.toThrow("liste rouge");
     await expect(api.deblocage.detail(cid)).rejects.toThrow("liste rouge");
     await connecter("bkasongo");
-    await api.listeRouge.retirer({ tiersId: 1, motif: "Levée" });
+    await api.listeRouge.retirer({ tiersId: 1, motif: "Levée", leveeReference: "BCC/LV/2026/01", leveeLe: "2026-11-05" });
     await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/12", requerant: "Banque X", personnesVisees: [{ nom: "Kalala", piece: _etat().tiers.find((t) => t.id === 1)!.pieceNumero! }] });
     await connecter("engalula");
     await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: { 500: 1 } })).rejects.toThrow("dirigeant ou associé");
     await connecter("bkasongo");
-    await api.listeRouge.retirer({ tiersId: 3, motif: "Levée" });
+    await api.listeRouge.retirer({ tiersId: 3, motif: "Levée", leveeReference: "BCC/LV/2026/01", leveeLe: "2026-11-05" });
     await connecter("engalula");
     const s = (await api.caisses.duCaissier())!, stock = await api.caisses.theorique(s.id, "CDF");
     const cp: Comptage = {}; let reste = 990000;
@@ -2846,7 +2846,7 @@ describe("journée de guichet", () => {
     const ecr = _etat().ecritures;
     ecr.forEach((e, k) => { if (e.journeeId === j.id && e.lignes.some((x) => x.contrat === "depot:2" || x.contrat === "depot:4")) ecr[k] = { ...e, journeeId: veille.id }; });
     for (const x of _etat().listeRouge) x.ajouteLe = "2026-11-04";
-    await api.listeRouge.retirer({ tiersId: 1, motif: "Levée" });
+    await api.listeRouge.retirer({ tiersId: 1, motif: "Levée", leveeReference: "BCC/LV/2026/01", leveeLe: "2026-11-05" });
     _etat().listeRouge.find((x) => x.tiersId === 1)!.retireLe = "2026-11-04";
     await depot(2);                                                     // après le retrait : rien
     expect((await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/22", requerantInstitution: true }))[0]!.requerant).toBe("");
@@ -2935,7 +2935,15 @@ describe("journée de guichet", () => {
     const e = { nbHommes: 0, nbFemmes: 1, montantHommes: 0, montantFemmes: 100000000, nbGroupes: 0 };
     const pid = _etat().produitsCredit[0]!.id;
     await expect(api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1" })).rejects.toThrow("liste rouge");
-    expect(await api.listeRouge.retirer({ tiersId: 1, motif: "Régularisé" })).toEqual([]);
+    // retrait d'une mise à l'index de la BCC : décision de levée, référence et date (Instr. BCC 13, art. 11, al. 1 ; registre T284), comme le serveur
+    await expect(api.listeRouge.retirer({ tiersId: 1, motif: "Régularisé" })).rejects.toThrow("décision de levée de la BCC");
+    await expect(api.listeRouge.retirer({ tiersId: 1, motif: "Régularisé", leveeReference: "BCC/LV/2026/07", leveeLe: "2026-11-06" })).rejects.toThrow("décision de levée de la BCC");
+    await expect(api.listeRouge.retirer({ tiersId: 1, motif: "Régularisé", leveeReference: "BCC/LV/2026/07", leveeLe: "2026-11-04" })).rejects.toThrow("décision de levée de la BCC");
+    expect(await api.listeRouge.retirer({ tiersId: 1, motif: "Régularisé", leveeReference: "BCC/LV/2026/07", leveeLe: "2026-11-05" })).toEqual([]);
+    const lv = _etat().listeRouge.find((x) => x.tiersId === 1)!;
+    expect([lv.leveeReference, lv.leveeLe, lv.motifRetrait]).toEqual(["BCC/LV/2026/07", "2026-11-05", "Régularisé"]);
+    await api.listeRouge.ajouter({ tiersId: 2, motif: "Fraude" });
+    expect(await api.listeRouge.retirer({ tiersId: 2, motif: "Régularisé" })).toEqual([]);   // inscription de l'institution : le motif seul
     await expect(api.listeRouge.retirer({ tiersId: 1, motif: "x" })).rejects.toThrow("pas sur la liste");
   });
 
@@ -3147,6 +3155,40 @@ describe("journée de guichet", () => {
     await connecter("jpmukendi");
     const ev = (await api.centraleRisques.evenements("2026-11-01", j)).map((x) => x.type);
     expect([ev.includes("prorogation"), ev.includes("contentieux")]).toEqual([true, true]);
+  });
+
+  it("liste rouge : plan de remboursement, exécution de la mise à l'index gelée trois mois (Instr. BCC 13, art. 11, al. 3 ; registre T285), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-11-01", 100000000000);
+    await api.produitsEpargne.enregistrer({ numero: 5, code: "G", famille: "BLOQUE", libelle: "Epargne De Garantie", devise: "CDF", soldeMinimum: 0, nbMaxComptes: 1,
+      operer: true, depotCheque: false, caution: false, nantissement: true, calculerInteret: false, soldeNegatif: false, repartitionGroupe: false, actif: true });
+    await connecter("bkasongo");
+    await api.listeRouge.ajouter({ tiersId: 3, motif: "Fraude" });
+    await expect(api.listeRouge.noterPlan({ tiersId: 3, planConcluLe: "2026-11-05" })).rejects.toThrow("seulement pour une mise à l'index de la BCC");
+    await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/30", requerant: "Banque X" });
+    const ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!, g = (await api.comptesEpargne.produits()).find((x) => x.code === "G")!;
+    const eng = (reference: string) => api.engagements.enregistrer({ reference, type: "caution", description: "Caution", montant: 1000000, duree: 6, pourcentage: "0", forfait: 0, garantie: 200000,
+      consultationCrLe: "2026-11-05", consultationCrRef: "CR-2026-0130", consentementLe: "2026-11-05", consentementRef: "CS-2026-0130", tiersId: 1, compteEpargneId: ce.id, compteGarantiId: ce.id });
+    await expect(eng("ES-030")).rejects.toThrow("liste rouge");
+    await expect(api.comptesEpargne.ouvrir({ cle: cle(), tiersId: 1, produitId: g.id })).rejects.toThrow("pas d'ouverture de compte");
+    await expect(api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-11-06" })).rejects.toThrow("Plan ou arrangement conclu le");
+    await expect(api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-11-04" })).rejects.toThrow("Plan ou arrangement conclu le");
+    const x = (await api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-11-05" })).find((y) => y.tiersId === 1)!;
+    expect([x.planConcluLe, x.gelJusquau]).toEqual(["2026-11-05", "2027-02-05"]);
+    expect((await eng("ES-030")).reference).toBe("ES-030");
+    await api.comptesEpargne.ouvrir({ cle: cle(), tiersId: 1, produitId: g.id });
+    await connecter("engalula");
+    await api.guichet.depot({ cle: cle(), compteId: 2, montant: 1000000, coupures: { 10000: 1 } });
+    await connecter("jpmukendi");
+    expect((await api.centraleRisques.evenements("2026-11-01", "2026-11-05")).filter((y) => y.type === "credit_recu_index")).toEqual([]);   // gel : rien à porter (T283)
+    await connecter("bkasongo");
+    // bornes du gel, vues depuis la journée du 05/11 : un plan du 06/08 la couvre encore (dernier jour), un plan du 05/08 ne la couvre plus
+    const i = _etat().listeRouge.find((y) => y.tiersId === 1 && !y.retireLe)!;
+    i.planConcluLe = "2026-08-06";
+    expect((await eng("ES-031")).reference).toBe("ES-031");
+    i.planConcluLe = "2026-08-05";
+    await expect(eng("ES-032")).rejects.toThrow("liste rouge");
   });
 
   it("liste rouge : associé visé par la mise à l'index d'une société (S97-4 ; Instr. BCC 13, art. 7 b) ; fin d'un engagement par signature (S100-7)", async () => {

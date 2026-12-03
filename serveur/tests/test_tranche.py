@@ -2076,7 +2076,7 @@ def test_deblocage_caisse(clients, journee):
     assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/11", "requerant": "Banque X"}, **H).status_code == 200
     assert "liste rouge" in refus(caisse, f"/api/credit/deblocage/{cid}/frais")
     assert "liste rouge" in refus(caisse, f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": {"500": 1}})
-    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": k318, "motif": "Levée"}, **H).status_code == 200
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": k318, "motif": "Levée", "leveeReference": "BCC/LV/2026/01", "leveeLe": "2026-11-05"}, **H).status_code == 200
     assert caisse.post(f"/api/credit/deblocage/{cid}/frais", **H).json()["fraisEncaisses"] is True
     stock = caisse.get(f"/api/caisses/{s['id']}/theorique?devise=CDF", **H).json()
     cp, reste = {}, 990000                                              # coupures en unités, montants en centimes
@@ -2127,7 +2127,7 @@ def test_deblocage_banque(clients, journee):
     assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": soc, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/12", "requerant": "Banque X",
                                                          "personnesVisees": [{"nom": "Kalala", "piece": piece}]}, **H).status_code == 200
     assert "dirigeant ou associé" in refus({"cheque": "0000001"})
-    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": soc, "motif": "Levée"}, **H).status_code == 200
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": soc, "motif": "Levée", "leveeReference": "BCC/LV/2026/01", "leveeLe": "2026-11-05"}, **H).status_code == 200
     assert "Banque et Compte" in refus({"cheque": "0000001"})          # plus d'étape « Prélever les frais » (plan d'allègement, point 6.7)
     assert "devise du crédit" in refus({"compteBancaireId": ids["R-USD-1"], "cheque": "0000001"})
     assert "N° chèque" in refus({"compteBancaireId": ids["R-CDF-1"], "cheque": " "})
@@ -2239,7 +2239,7 @@ def test_deblocage_epargne(clients, journee):
     assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": tid, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/13", "requerantInstitution": True}, **H).status_code == 200
     r = compta.post(f"/api/comptabilite/deblocage/{cid}", {}, **H)
     assert r.status_code == 422 and "liste rouge" in r.json()["message"], r.content
-    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": tid, "motif": "Levée"}, **H).status_code == 200
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": tid, "motif": "Levée", "leveeReference": "BCC/LV/2026/01", "leveeLe": "2026-11-05"}, **H).status_code == 200
     x = par_la_file(clients, compta.post(f"/api/comptabilite/deblocage/{cid}", {}, **H))        # un seul Débloquer (plan 6.7)
     assert (x["statut"], x["compteCredite"], "OD" in x["piece"]) == ("debloque", d["comptePositionnement"], True)
     assert ident("select mode_deblocage from credit where id = %s", (cid,)) == "epargne"
@@ -2542,12 +2542,73 @@ def test_liste_rouge(clients, journee):
     e = {"nbHommes": 0, "nbFemmes": 1, "montantHommes": 0, "montantFemmes": 100000000, "nbGroupes": 0}
     dem = {"produitId": pid, "tiersId": k, "duree": 12, "provinceId": pr, "villeId": vi, **e, "ressaisie": e, "consentementLe": "2026-11-01", "consentementRef": "CR-1"}
     assert "liste rouge" in refus(agent, "/api/credit/dossiers", dem)
-    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": k, "motif": "Régularisé"}, **H).json() == []
+    # Mise à l'index de la BCC : retirée sur la décision de levée de la BCC, référence et date (Instr. BCC 13, art. 11, al. 1 ; registre T284)
+    rt = lambda **k2: refus(agent, "/api/credit/liste-rouge/retrait", {"tiersId": k, "motif": "Régularisé", **k2})
+    assert "décision de levée de la BCC" in rt()
+    assert "décision de levée de la BCC" in rt(leveeReference="BCC/LV/2026/07", leveeLe="2026-11-06")        # après la journée
+    assert "décision de levée de la BCC" in rt(leveeReference="BCC/LV/2026/07", leveeLe="2026-11-04")        # avant l'inscription
+    assert "décision de levée de la BCC" in rt(leveeReference=" ", leveeLe="2026-11-05")
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": k, "motif": "Régularisé", "leveeReference": "BCC/LV/2026/07", "leveeLe": "2026-11-05"}, **H).json() == []
+    assert ident("select (levee_reference, levee_le::text, motif_retrait) from liste_rouge where tiers_id = %s", (k,)) == ("BCC/LV/2026/07", "2026-11-05", "Régularisé")
     assert "pas sur la liste" in refus(agent, "/api/credit/liste-rouge/retrait", {"tiersId": k, "motif": "x"})
     _, did, _ = demande_verifiee(clients)
     agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": "Fraude"}, **H)
     assert "liste rouge" in refus(chef, f"/api/credit/dossiers/{did}/approbation", {"montantApprouve": 100000000, **DECISION})   # à la décision (plan 6.1)
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": k, "motif": "Régularisé"}, **H).json() == []        # inscription de l'institution : le motif seul
     assert clients["caisse"].post("/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": "x"}, **H).status_code == 403
+
+
+def test_liste_rouge_plan(clients, journee):
+    """Instr. BCC 13, art. 11, al. 3 (registre T285) : un plan de remboursement conclu entre parties gèle trois mois l'exécution de la mise à l'index de la
+    BCC : demande de crédit, engagement et ouverture de compte acceptés pendant le gel, refusés le jour qui suit ; pas de crédit reçu à porter (T283)"""
+    from django.db import connection
+    from noyau.bd import ErreurMetier, une
+    from noyau.liste_rouge import controler, controler_ouverture
+    chef, agent, caisse = clients["chef"], clients["agent"], clients["caisse"]
+    k, k320 = T("0412-000318"), T("0412-000320")
+    def refus(route, corps):
+        r = agent.post(route, corps, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
+    plan = lambda tid, le: agent.post("/api/credit/liste-rouge/plan", {"tiersId": tid, "planConcluLe": le}, **H)
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k320, "motif": "Fraude"}, **H).status_code == 200
+    assert "seulement pour une mise à l'index de la BCC" in refus("/api/credit/liste-rouge/plan", {"tiersId": k320, "planConcluLe": "2026-11-05"})
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/30", "requerant": "Banque X"}, **H).status_code == 200
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    eng = {"tiersId": k, "reference": "ES-030", "type": "caution", "description": "Caution de marché", "montant": 50000000, "duree": 6, "pourcentage": "1,5",
+           "forfait": 100000, "garantie": 200000, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0130",
+           "consentementLe": "2026-11-03", "consentementRef": "CS-2026-0130"}
+    assert chef.post("/api/produits-epargne", {"numero": 5, "code": "G", "famille": "BLOQUE", "libelle": "Epargne De Garantie", "devise": "CDF", "soldeMinimum": 0,
+                                               "nbMaxComptes": 1, "operer": True, "depotCheque": False, "caution": False, "nantissement": True, "calculerInteret": False,
+                                               "soldeNegatif": False, "repartitionGroupe": False, "actif": True}, **H).status_code == 200
+    g = next(x for x in agent.get("/api/epargne/comptes/produits").json() if x["code"] == "G")
+    assert "liste rouge" in refus("/api/credit/engagements", eng)
+    assert "mise à l'index" in refus("/api/epargne/comptes", {"cle": cle(), "tiersId": k, "produitId": g["id"]}).lower()
+    assert "Plan ou arrangement conclu le" in refus("/api/credit/liste-rouge/plan", {"tiersId": k, "planConcluLe": "2026-11-06"})     # après la journée
+    assert "Plan ou arrangement conclu le" in refus("/api/credit/liste-rouge/plan", {"tiersId": k, "planConcluLe": "2026-11-04"})     # avant l'inscription
+    assert "Plan ou arrangement conclu le" in refus("/api/credit/liste-rouge/plan", {"tiersId": k})
+    x = next(y for y in plan(k, "2026-11-05").json() if y["tiersId"] == k)
+    assert (x["planConcluLe"], x["gelJusquau"]) == ("2026-11-05", "2027-02-05")
+    r = agent.post("/api/credit/engagements", eng, **H); assert r.status_code == 200, r.content
+    r = agent.post("/api/epargne/comptes", {"cle": cle(), "tiersId": k, "produitId": g["id"]}, **H); assert r.status_code == 200, r.content
+    pid = chef.post("/api/produits-credit", {**PRODUIT, "numero": "L030"}, **H).json()["produit"]["id"]
+    ctx = agent.get("/api/credit/dossiers/contexte", **H).json()
+    pr = next(y for y in ctx["provinces"] if y["nom"] == "Kinshasa")["id"]; vi = next(y for y in ctx["villes"] if y["provinceId"] == pr)["id"]
+    r = agent.post("/api/credit/dossiers", {"produitId": pid, "tiersId": k, "duree": 12, "provinceId": pr, "villeId": vi, "consentementLe": "2026-11-01",
+                                             "consentementRef": "CR-1", "montant": 100000000, **infos_credit(chef, k)}, **H)
+    assert r.status_code == 200, r.content
+    r = caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H)
+    assert r.status_code == 200, r.content
+    assert [y for y in chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).json() if y["type"] == "credit_recu_index"] == []   # gel
+    u = une("select * from utilisateur where login = 'bkasongo'")
+    with connection.cursor() as cur:
+        cur.execute("update journee_comptable set date_comptable = '2027-02-04' where id = %s", (journee[0]["id"],))
+    controler(u, k); controler_ouverture(u, k)                           # dernier jour du gel
+    with connection.cursor() as cur:
+        cur.execute("update journee_comptable set date_comptable = '2027-02-05' where id = %s", (journee[0]["id"],))
+    with pytest.raises(ErreurMetier, match="liste rouge"):
+        controler(u, k)
+    with pytest.raises(ErreurMetier, match="pas d'ouverture de compte"):
+        controler_ouverture(u, k)
 
 
 def test_produit_credit(clients):
@@ -3295,7 +3356,7 @@ def test_nouveau_compte(clients, journee):
     agent.post("/api/credit/liste-rouge/ajout", {"tiersId": kalala, "motif": "Impayés", "referenceBcc": "BCC/MI/2026/09", "requerantInstitution": True}, **H)
     r = agent.post("/api/epargne/comptes", {"cle": cle(), "tiersId": kalala, "produitId": g["id"]}, **H)
     assert r.status_code == 422 and "mise à l'index" in r.json()["message"].lower(), r.content
-    agent.post("/api/credit/liste-rouge/retrait", {"tiersId": kalala, "motif": "Levée BCC"}, **H)
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": kalala, "motif": "Levée BCC", "leveeReference": "BCC/LV/2026/01", "leveeLe": "2026-11-05"}, **H).status_code == 200
     k = cle()
     c = agent.post("/api/epargne/comptes", {"cle": k, "tiersId": kalala, "produitId": g["id"]}, **H).json()
     assert (c["numero"], c["devise"], c["ouvertLe"]) == ("0412-000318-05", "CDF", "2026-11-05")
@@ -4864,9 +4925,9 @@ def test_credits_litigieux(clients, journee):
     assert "Réf. décision BCC" in lr({"tiersId": soc, "motif": "Mise à l'index", "personnesVisees": [{"nom": "Mwamba", "piece": piece}]}).json()["message"]
     assert lr({"tiersId": soc, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/09", "requerant": "Banque X", "personnesVisees": [{"nom": "Mwamba Ilunga", "piece": piece}]}).status_code == 200
     from noyau.liste_rouge import controler
-    from noyau.bd import ErreurMetier
+    from noyau.bd import ErreurMetier, une
     with pytest.raises(ErreurMetier, match="dirigeant ou associé"):
-        controler(T("0412-000319"))
+        controler(une("select * from utilisateur where login = 'bkasongo'"), T("0412-000319"))
 
 
 def test_referentiels_compta(clients, journee):

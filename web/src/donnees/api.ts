@@ -4099,17 +4099,22 @@ const garanties = {
 // ---------- S97 : Crédit > Liste rouge (manuel p. 119 et 120). Mêmes règles que serveur/noyau/liste_rouge.py.
 // Un inscrit n'obtient ni demande, ni approbation, ni mise en place, ni déblocage (CR-9, T282) ; mise à l'index BCC : ses dirigeants aussi (Instr. BCC 13, art. 7). Registre S97. ----------
 const inscriptionRouge = (tid: number) => E.listeRouge.find((x) => x.tiersId === tid && !x.retireLe);
+type InscriptionRouge = Etat["listeRouge"][number];
+/** Fin du gel de trois mois qu'ouvre un plan de remboursement ou un arrangement conclu entre parties (Instr. BCC 13, art. 11, al. 3 ; registre T285) */
+const gelJusquau = (x: InscriptionRouge) => (x.referenceBcc && x.planConcluLe ? plusMois(x.planConcluLe, 3) : "");
+const gelee = (x: InscriptionRouge, j: string) => { const g = gelJusquau(x); return !!g && x.planConcluLe! <= j && j < g; };
+const jourRouge = () => journees.courante()?.date ?? aujourdhui();
 function bloquantRouge(tid: number) {
-  const i = inscriptionRouge(tid); if (i) return i;
+  const j = jourRouge(), i = inscriptionRouge(tid); if (i && !gelee(i, j)) return i;
   const piece = (E.tiers.find((t) => t.id === tid)?.pieceNumero ?? "").trim().toUpperCase();
   if (!piece) return undefined;
-  return E.listeRouge.find((x) => !x.retireLe && x.referenceBcc && ((E.tiers.find((t) => t.id === x.tiersId)?.dirigeant?.pieceNumero ?? "").trim().toUpperCase() === piece
+  return E.listeRouge.find((x) => !x.retireLe && x.referenceBcc && !gelee(x, j) && ((E.tiers.find((t) => t.id === x.tiersId)?.dirigeant?.pieceNumero ?? "").trim().toUpperCase() === piece
     || (x.personnesVisees ?? []).some((y) => y.piece.trim().toUpperCase() === piece)));   // dirigeants et associés visés par la décision (registre S97-4)
 }
 /** P4 (confrontation du 21/11/2026) : la mise à l'index de la BCC suspend les services et facilités (Instr. BCC 13, art. 7 a et b) : pas d'ouverture de compte.
  * Comme le serveur (liste_rouge.controler_ouverture). */
 function controlerOuverture(tid: number) {
-  const direct = E.listeRouge.find((x) => x.tiersId === tid && !x.retireLe && x.referenceBcc), b = bloquantRouge(tid);
+  const direct = E.listeRouge.find((x) => x.tiersId === tid && !x.retireLe && x.referenceBcc && !gelee(x, jourRouge())), b = bloquantRouge(tid);
   const i = direct ?? (b?.referenceBcc ? b : undefined);
   if (i) { const cible = i.tiersId === tid ? "" : `, comme dirigeant ou associé de ${titulaire(E.tiers.find((t) => t.id === i.tiersId)!)}`;
     throw new ErreurMetier(`Mise à l'index de la BCC (décision ${i.referenceBcc}${cible}) : pas d'ouverture de compte (Instr. BCC 13, art. 7).`); }
@@ -4134,7 +4139,8 @@ const listeRouge = {
     lectureAdmin(["S97"]);
     return E.listeRouge.filter((x) => !x.retireLe).sort((a, b) => b.ajouteLe.localeCompare(a.ajouteLe) || b.id - a.id).map((x) => { const t = E.tiers.find((y) => y.id === x.tiersId)!;
       return { id: x.id, tiersId: x.tiersId, membre: t.numero, client: titulaire(t), date: x.ajouteLe, motif: x.motif, referenceBcc: x.referenceBcc, personnesVisees: x.personnesVisees ?? [],
-        requerantInstitution: x.requerantInstitution ?? false, requerant: x.requerant ?? "" }; });
+        requerantInstitution: x.requerantInstitution ?? false, requerant: x.requerant ?? "", leveeReference: x.leveeReference ?? "", leveeLe: x.leveeLe ?? "",
+        planConcluLe: x.planConcluLe ?? "", gelJusquau: gelJusquau(x) }; });
   },
   ajouter(p: { tiersId?: number | null; motif?: string; referenceBcc?: string; personnesVisees?: { nom?: string; piece?: string }[]; requerantInstitution?: boolean; requerant?: string }) {
     const u = exiger();
@@ -4152,14 +4158,30 @@ const listeRouge = {
       ajoutePar: u.id, retireLe: "", retirePar: null, motifRetrait: "", requerantInstitution: reqInst, requerant });
     enregistrer(); return listeRouge.lister();
   },
-  retirer(p: { tiersId?: number | null; motif?: string }) {
+  retirer(p: { tiersId?: number | null; motif?: string; leveeReference?: string; leveeLe?: string }) {
     const u = exiger();
     if (!p.tiersId || !E.tiers.some((t) => t.id === p.tiersId)) throw new ErreurMetier("À remplir : N° Client.");
     const motif = (p.motif ?? "").trim();
     if (!motif) throw new ErreurMetier("À remplir : Motif.");
     const i = inscriptionRouge(p.tiersId);
     if (!i) throw new ErreurMetier("Ce client n'est pas sur la liste rouge.");
-    Object.assign(i, { retireLe: journees.courante()?.date ?? aujourdhui(), retirePar: u.id, motifRetrait: motif });
+    const j = jourRouge(), ref = i.referenceBcc ? (p.leveeReference ?? "").trim() : "", le = i.referenceBcc ? (p.leveeLe ?? "").trim() : "";
+    // la BCC lève la mesure, d'office ou à la demande du requérant (Instr. BCC 13, art. 11, al. 1 ; registre T284)
+    if (i.referenceBcc && (!ref || !/^\d{4}-\d{2}-\d{2}$/.test(le) || le > j || le < i.ajouteLe))
+      throw new ErreurMetier("À remplir : référence et date de la décision de levée de la BCC (Instr. BCC 13, art. 11).");
+    Object.assign(i, { retireLe: j, retirePar: u.id, motifRetrait: motif, leveeReference: ref, leveeLe: le });
+    enregistrer(); return listeRouge.lister();
+  },
+  /** Plan de remboursement ou arrangement particulier conclu entre parties : exécution gelée trois mois ; un nouveau plan remplace le précédent
+   *  (Instr. BCC 13, art. 11, al. 3 ; registre T285). Comme le serveur (liste_rouge.noter_plan) */
+  noterPlan(p: { tiersId?: number | null; planConcluLe?: string }) {
+    exiger();
+    if (!p.tiersId || !E.tiers.some((t) => t.id === p.tiersId)) throw new ErreurMetier("À remplir : N° Client.");
+    const i = inscriptionRouge(p.tiersId);
+    if (!i?.referenceBcc) throw new ErreurMetier("Plan de remboursement : seulement pour une mise à l'index de la BCC.");
+    const le = (p.planConcluLe ?? "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(le) || le > jourRouge() || le < i.ajouteLe) throw new ErreurMetier("À remplir : Plan ou arrangement conclu le (Instr. BCC 13, art. 11).");
+    i.planConcluLe = le;
     enregistrer(); return listeRouge.lister();
   },
 };
@@ -6381,7 +6403,7 @@ function recusIndexCr() {
     e.lignes.forEach((l, k) => {
       if (l.sens !== "C" || !l.contrat?.startsWith("depot:")) return;
       const c = E.comptes.find((x) => x.id === Number(l.contrat!.slice(6)));
-      if (c && bcc.some((x) => x.ajouteLe <= d && (!x.retireLe || x.retireLe >= d) && vise(x, c.tiersId)))
+      if (c && bcc.some((x) => x.ajouteLe <= d && (!x.retireLe || x.retireLe >= d) && !gelee(x, d) && vise(x, c.tiersId)))   // hors gel (art. 11, al. 3 ; T285)
         out.push({ type: "credit_recu_index", objetId: e.id * 100000 + k + 1, date: d, tiersId: c.tiersId, reference: c.numero, montant: l.montant, devise: l.devise });
     }); }
   return out;

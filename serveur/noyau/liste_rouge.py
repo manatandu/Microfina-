@@ -3,7 +3,9 @@
 
 « Rechercher le numéro du client, renseigner le motif ensuite cliquer sur [Ajouter] » ; « … sur [Retirer] pour confirmer l'opération ».
 Effet (CR-9) : un client inscrit ne peut ni déposer une demande, ni être approuvé, ni recevoir une mise en place ni un déblocage. Une mise à l'index de la BCC s'inscrit
-avec la référence de la décision ; pour une personne morale, ses dirigeants sont touchés aussi (Instr. BCC 13, art. 7 a et b)."""
+avec la référence de la décision ; pour une personne morale, ses dirigeants sont touchés aussi (Instr. BCC 13, art. 7 a et b). Elle ne se retire que sur la
+décision de levée de la BCC (art. 11, al. 1 ; T284) ; un plan de remboursement ou un arrangement conclu entre parties en gèle l'exécution trois mois
+(art. 11, al. 3 ; T285)."""
 from datetime import date
 
 from .bd import ErreurMetier, executer, lignes, une, valeur
@@ -22,42 +24,54 @@ def inscription(tid: int) -> dict | None:
     return une("select * from liste_rouge where tiers_id = %s and retire_le is null", (tid,))
 
 
-def bloquant(tid: int) -> dict | None:
+def gel_jusquau(x: dict) -> date | None:
+    """Fin du gel de trois mois qu'ouvre un plan de remboursement ou un arrangement conclu entre parties (Instr. BCC 13, art. 11, al. 3 ; registre T285)"""
+    from .engagements import plus_mois
+    return plus_mois(x["plan_conclu_le"], 3) if x and x["reference_bcc"] and x["plan_conclu_le"] else None
+
+
+def gelee(x: dict, j: date) -> bool:
+    g = gel_jusquau(x)
+    return bool(g and x["plan_conclu_le"] <= j < g)
+
+
+def bloquant(tid: int, j: date) -> dict | None:
     """L'inscription du client, ou celle de la personne morale indexée par la BCC dont il est dirigeant (fiche de l'entreprise) ou dont la décision le vise
-    comme dirigeant ou associé (pièces notées à l'inscription, registre S97-4) : même pièce d'identité (Instr. BCC 13, art. 7 b)"""
+    comme dirigeant ou associé (pièces notées à l'inscription, registre S97-4) : même pièce d'identité (Instr. BCC 13, art. 7 b). Une mise à l'index gelée
+    ce jour-là par un plan de remboursement ne bloque pas (art. 11, al. 3)"""
     i = inscription(tid)
-    if i:
+    if i and not gelee(i, j):
         return i
-    return une("""select lr.* from liste_rouge lr join tiers_personne p on p.tiers_id = %s and p.piece_numero is not null and p.piece_numero <> ''
+    return next((x for x in lignes("""select lr.* from liste_rouge lr join tiers_personne p on p.tiers_id = %s and p.piece_numero is not null and p.piece_numero <> ''
                   where lr.retire_le is null and lr.reference_bcc is not null
                   and (exists (select 1 from representant r where r.tiers_id = lr.tiers_id and r.role = 'dirigeant' and r.retire_le is null
                                and upper(trim(r.piece_numero)) = upper(trim(p.piece_numero)))
                        or exists (select 1 from jsonb_array_elements(lr.personnes_visees) x where upper(trim(x->>'piece')) = upper(trim(p.piece_numero))))
-                  limit 1""", (tid,))
+                  order by lr.id""", (tid,)) if not gelee(x, j)), None)
 
 
-def index_bcc(tid: int) -> dict | None:
+def index_bcc(tid: int, j: date) -> dict | None:
     """Mise à l'index de la BCC seulement (décision avec sa référence), du client ou de la personne morale dont il est dirigeant ou associé"""
     i = une("select * from liste_rouge where tiers_id = %s and retire_le is null and reference_bcc is not null", (tid,))
-    if i:
+    if i and not gelee(i, j):
         return i
-    b = bloquant(tid)
+    b = bloquant(tid, j)
     return b if b and b["reference_bcc"] else None
 
 
-def controler_ouverture(tid: int) -> None:
+def controler_ouverture(u, tid: int) -> None:
     """P4 (confrontation du 21/11/2026) : la mise à l'index suspend les services et facilités auprès de tous les organismes de crédit (Instr. BCC 13,
     art. 7 a ; loi 22/069, titre III, chap. IV) : pas d'ouverture de compte pour la personne frappée, ni pour le dirigeant ou l'associé d'une personne
     morale frappée (art. 7 b)"""
-    i = index_bcc(tid)
+    i = index_bcc(tid, jour(u))
     if i:
         cible = "" if i["tiers_id"] == tid else f", comme dirigeant ou associé de {titulaire(i['tiers_id'])}"
         raise ErreurMetier(f"Mise à l'index de la BCC (décision {i['reference_bcc']}{cible}) : pas d'ouverture de compte (Instr. BCC 13, art. 7).")
 
 
-def controler(tid: int) -> None:
-    """CR-9 : refus de la demande, de l'approbation, de la mise en place et du déblocage (T282)"""
-    i = bloquant(tid)
+def controler(u, tid: int) -> None:
+    """CR-9 : refus de la demande, de l'approbation, de la mise en place et du déblocage (T282), sauf pendant le gel (T285)"""
+    i = bloquant(tid, jour(u))
     if i:
         quoi = f"mise à l'index, décision BCC {i['reference_bcc']} (Instr. BCC 13, art. 7)" if i["reference_bcc"] else f"motif : {i['motif']}"
         cible = "" if i["tiers_id"] == tid else f" ; dirigeant ou associé de {titulaire(i['tiers_id'])}"
@@ -65,9 +79,12 @@ def controler(tid: int) -> None:
 
 
 def vue(x: dict) -> dict:
+    g = gel_jusquau(x)
     return {"id": x["id"], "tiersId": x["tiers_id"], "membre": valeur("select numero from tiers where id = %s", (x["tiers_id"],)), "client": titulaire(x["tiers_id"]),
             "date": x["ajoute_le"].isoformat(), "motif": x["motif"], "referenceBcc": x["reference_bcc"] or "",
-            "personnesVisees": json_lu(x["personnes_visees"]) or [], "requerantInstitution": x["requerant_institution"], "requerant": x["requerant"] or ""}
+            "personnesVisees": json_lu(x["personnes_visees"]) or [], "requerantInstitution": x["requerant_institution"], "requerant": x["requerant"] or "",
+            "leveeReference": x["levee_reference"] or "", "leveeLe": x["levee_le"].isoformat() if x["levee_le"] else "",
+            "planConcluLe": x["plan_conclu_le"].isoformat() if x["plan_conclu_le"] else "", "gelJusquau": g.isoformat() if g else ""}
 
 
 def lister(u) -> list[dict]:
@@ -129,5 +146,33 @@ def retirer(u, p) -> list[dict]:
     i = inscription(tid)
     if not i:
         raise ErreurMetier("Ce client n'est pas sur la liste rouge.")
-    executer("update liste_rouge set retire_le = %s, retire_par = %s, motif_retrait = %s where id = %s", (jour(u), u["id"], motif, i["id"]))
+    ref, le = None, None
+    if i["reference_bcc"]:                          # la BCC lève la mesure, d'office ou à la demande du requérant (Instr. BCC 13, art. 11, al. 1 ; T284)
+        ref, le = texte(p, "leveeReference"), date_lue(p, "leveeLe")
+        if not ref or not le or le > jour(u) or le < i["ajoute_le"]:
+            raise ErreurMetier("À remplir : référence et date de la décision de levée de la BCC (Instr. BCC 13, art. 11).")
+    executer("update liste_rouge set retire_le = %s, retire_par = %s, motif_retrait = %s, levee_reference = %s, levee_le = %s where id = %s",
+             (jour(u), u["id"], motif, ref, le, i["id"]))
+    return lister(u)
+
+
+def date_lue(p, k) -> date | None:
+    try:
+        return date.fromisoformat(texte(p, k))
+    except ValueError:
+        return None
+
+
+def noter_plan(u, p) -> list[dict]:
+    """Plan de remboursement ou arrangement particulier conclu entre parties : l'exécution de la mise à l'index est gelée trois mois (Instr. BCC 13,
+    art. 11, al. 3 ; registre T285). Un nouveau plan remplace le précédent et ouvre trois nouveaux mois"""
+    exiger(u)
+    tid = tiers_de(u, p)
+    i = inscription(tid)
+    if not i or not i["reference_bcc"]:
+        raise ErreurMetier("Plan de remboursement : seulement pour une mise à l'index de la BCC.")
+    le = date_lue(p, "planConcluLe")
+    if not le or le > jour(u) or le < i["ajoute_le"]:
+        raise ErreurMetier("À remplir : Plan ou arrangement conclu le (Instr. BCC 13, art. 11).")
+    executer("update liste_rouge set plan_conclu_le = %s where id = %s", (le, i["id"]))
     return lister(u)

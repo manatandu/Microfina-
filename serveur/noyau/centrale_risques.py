@@ -123,6 +123,8 @@ EPARGNE = """b.motif in ('Épargne obligatoire du crédit ' || c.numero, 'Fonds 
 # elle-même ou comme dirigeant ou associé reconnu par sa pièce (comme liste_rouge.bloquant). La ligne au crédit se repère par écriture × 100000 + rang
 INDEX = """exists (select 1 from liste_rouge lr where lr.institution_id = cd.institution_id and lr.reference_bcc is not null and not lr.requerant_institution
                    and lr.ajoute_le <= e.date_valeur and (lr.retire_le is null or lr.retire_le >= e.date_valeur)
+                   and not (lr.plan_conclu_le is not null and e.date_valeur >= lr.plan_conclu_le                          -- hors gel (art. 11, al. 3 ; T285)
+                            and e.date_valeur < (lr.plan_conclu_le + interval '3 months')::date)
                    and (lr.tiers_id = cd.tiers_id
                         or exists (select 1 from tiers_personne p where p.tiers_id = cd.tiers_id and p.piece_numero is not null and p.piece_numero <> ''
                                    and (exists (select 1 from representant r where r.tiers_id = lr.tiers_id and r.role = 'dirigeant' and r.retire_le is null

@@ -520,6 +520,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "listeRouge.ajouter": [
 "S97"
 ],
+"listeRouge.noterPlan": [
+"S97"
+],
 "listeRouge.retirer": [
 "S97"
 ],

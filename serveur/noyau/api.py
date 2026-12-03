@@ -715,6 +715,12 @@ def liste_rouge_retirer(request, corps: dict = Body(...)):
     return lr.retirer(u(request), corps)
 
 
+@api.post("/credit/liste-rouge/plan")
+def liste_rouge_plan(request, corps: dict = Body(...)):
+    from . import liste_rouge as lr
+    return lr.noter_plan(u(request), corps)
+
+
 # ---------- S98 : génération de balance âgée (p. 120) ----------
 @api.post("/credit/balance-agee")
 def balance_agee_lancer(request, corps: dict = Body(...)):
