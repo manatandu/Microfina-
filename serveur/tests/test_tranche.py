@@ -5124,6 +5124,59 @@ def test_rapports_credit(clients, journee):
     assert caisse.get("/api/credit/rapports/base", {"du": "2026-11-01", "au": "2026-11-05"}, **H).status_code == 403
 
 
+def test_indicateurs_performance(clients, journee):
+    """V034 : indicateurs de performance de l'annexe de l'Instr. BCC 004 : rendement du portefeuille sur les intérêts perçus (pas les intérêts courus
+    passés aux créances rattachées) ; sans les écritures de clôture de l'exercice ; portefeuille lu sur toute l'institution, quelle que soit l'agence de
+    l'utilisateur ; total actif sans compensation entre contrats (PCCI § 4.3.8)"""
+    from datetime import date as D
+    from django.db import connection
+    from noyau import decouverts as dc
+    from noyau.bd import executer, une
+    from noyau.fin_periode import ecrire as ecrire_cloture
+    from noyau.services import compte_du_produit, solde_contrat
+    agent, compta = clients["agent"], clients["compta"]
+    cid = credit_debloque(clients, journee)
+    executer("update credit set debloque_le = '2026-10-16' where id = %s", (cid,))                 # crédit sain, débloqué 20 jours avant la journée
+    executer("update echeance set date_due = (date_due - interval '20 days')::date where credit_id = %s", (cid,))
+    ind = lambda: {y["v"][1]: y["v"] for y in agent.get("/api/credit/rapports/indicateurs", {"du": "2026-11-01", "au": "2026-11-05"}, **H).json()["lignes"]}
+    avant = ind()
+    assert compta.post("/api/autres/calculs/interets-credits", {"date": "2026-11-05"}, **H).status_code == 200   # intérêts courus non échus : D 3x8, C 71
+    assert ident("select interets_courus from credit where id = %s", (cid,)) > 0
+    assert ind()["Rendement du portefeuille"][2] == avant["Rendement du portefeuille"][2]                         # pas encore perçus
+    # Écriture de clôture de l'exercice (vidage) : produits soldés par le compte 13 ; les indicateurs n'en tiennent pas compte
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'"); util["roles"] = ["comptable"]
+    p71 = ident("""select c.numero from ligne_ecriture l join compte c on c.id = l.compte_id join ecriture e on e.id = l.ecriture_id
+                   where c.numero like '71%%' and e.date_valeur between '2026-11-01' and '2026-11-05' order by c.numero limit 1""")
+    r13 = "130"                                                                                   # résultat net : bénéfice (fin_periode.cloturer)
+    avant = ind()
+    ecrire_cloture(util, journee[0]["id"], D(2026, 11, 5), "Vidage d'essai", "vidage", "cloture_exercice",
+                   [{"compte": p71, "sens": "D", "devise": "CDF", "montant": 1_000_000, "cdf": 1_000_000}, {"compte": r13, "sens": "C", "devise": "CDF", "montant": 1_000_000, "cdf": 1_000_000}])
+    assert ind() == avant
+    # Portefeuille de toute l'institution, même pour l'utilisateur d'une agence dont le client n'est pas membre (registre T213 : états consolidés)
+    k = T("0412-000318")
+    with connection.cursor() as cur:
+        cur.execute("""insert into agence (institution_id, zone_id, code, nom, fuseau) select institution_id, zone_id, '0413', 'Témoin', fuseau from agence
+                       where id = (select agence_id from tiers where id = %s) returning id""", (k,))
+        b = cur.fetchone()[0]
+        cur.execute("update tiers set agence_id = %s where id = %s", (b, k))
+        cur.execute("update compte_depot set agence_id = %s where tiers_id = %s", (b, k))
+    assert ind() == avant and avant["Taux d'encours de crédit"][2] > 0
+    # Compte courant débiteur sur le même compte que des dépôts : le découvert compte à l'actif, contrat par contrat
+    kid = C("0412-000319-02")
+    kd = une("select c.*, p.famille, p.compte_lie from compte_depot c join produit_epargne p on p.id = c.produit_id where c.id = %s", (kid,))
+    executer("update produit_epargne set categorie_compte = 'Courant', solde_negatif = true where id = %s", (kd["produit_id"],))
+    solde = solde_contrat(f"depot:{kid}", "CDF", "C")
+    assert ident("""select count(distinct contrat_ref) from ligne_ecriture where compte_id in (select compte_id from ligne_ecriture where contrat_ref = %s)""",
+                 (f"depot:{kid}",)) > 1                                                     # le compte PCCI porte aussi les dépôts d'autres membres
+    dc.ecrire(util, D(2026, 11, 5), "Découvert d'essai", "provision_credit",        # le compte passe débiteur de 3 000 000 (contrepartie hors actif)
+              [{"compte": compte_du_produit(kd), "contrat": f"depot:{kid}", "sens": "D", "devise": "CDF", "montant": solde + 3_000_000},
+               {"compte": "130", "contrat": "", "sens": "C", "devise": "CDF", "montant": solde + 3_000_000}])
+    apres = ind()
+    assert apres["Taux d'encaisse oisive"][3] == avant["Taux d'encaisse oisive"][3] + 3_000_000        # le découvert compte au total actif
+    assert apres["Taux d'encours de crédit"][3] == apres["Taux des immobilisations"][3] == apres["Taux d'encaisse oisive"][3]
+    assert apres["Taux d'encaisse oisive"][2] == avant["Taux d'encaisse oisive"][2]
+
+
 def test_rapports_epargne_credit(clients, journee):
     """S72-2 et S72-4 lus du module Crédit : épargne obligatoire (S75), dépôt de garantie et caution (S94), crédits en cours par produit et devise"""
     agent, chef = clients["agent"], clients["chef"]

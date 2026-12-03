@@ -227,19 +227,35 @@ def soldes(u, d: date) -> dict[str, int]:
 
 
 def mouvements(u, du: date, au: date) -> dict[str, int]:
+    """Mouvements nets (D − C) de la période, en CDF, sans les écritures de clôture de l'exercice (vidage), comme les états financiers"""
     return {r["numero"]: int(r["s"]) for r in lignes("""select co.numero, sum(case when l.sens = 'D' then l.montant_cdf else -l.montant_cdf end) as s
                                                           from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte co on co.id = l.compte_id
-                                                          where e.institution_id = %s and e.date_valeur between %s and %s group by co.numero""", (u["institution_id"], du, au))}
+                                                          where e.institution_id = %s and e.date_valeur between %s and %s and e.type <> 'vidage'
+                                                          group by co.numero""", (u["institution_id"], du, au))}
+
+
+def debiteurs_contrats(u, d: date) -> dict[str, int]:
+    """Comptes des classes 3 et 4 : somme des soldes débiteurs de chaque contrat (compte de dépôt, crédit, tiers) au jour d, en CDF. Pas de compensation
+    entre le découvert d'un client et les dépôts des autres (PCCI § 4.3.8), comme le bilan (etats_financiers.parts_tiers)"""
+    out: dict[str, int] = defaultdict(int)
+    for r in lignes("""select co.numero, coalesce(l.contrat_ref, '') as contrat, sum(case when l.sens = 'D' then l.montant_cdf else -l.montant_cdf end) as s
+                       from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte co on co.id = l.compte_id
+                       where e.institution_id = %s and e.date_valeur <= %s and left(co.numero, 1) in ('3', '4') group by 1, 2""", (u["institution_id"], d)):
+        if int(r["s"]) > 0:
+            out[r["numero"]] += int(r["s"])
+    return dict(out)
 
 
 def classe(s: dict[str, int], prefixes: tuple[str, ...], exclus: tuple[str, ...] = ()) -> int:
     return sum(v for k, v in s.items() if k.startswith(prefixes) and not k.startswith(exclus))
 
 
-def actif(s: dict[str, int]) -> int:
-    """Total actif : soldes débiteurs des comptes des classes 2 à 5, moins les amortissements et provisions (28, 38, 48, 58)"""
+def actif(s: dict[str, int], deb: dict[str, int]) -> int:
+    """Total actif : soldes débiteurs des comptes des classes 2 à 5, contrat par contrat pour les classes 3 et 4 (deb, PCCI § 4.3.8), moins les
+    amortissements et provisions (28, 38, 48, 58)"""
     contra = ("28", "38", "48", "58")
-    return sum(max(v, 0) for k, v in s.items() if k[:1] in "2345" and not k.startswith(contra) and len(k) > 2) + sum(v for k, v in s.items() if k.startswith(contra))
+    return (sum(deb.get(k, 0) if k[:1] in "34" else max(v, 0) for k, v in s.items() if k[:1] in "2345" and not k.startswith(contra) and len(k) > 2)
+            + sum(v for k, v in s.items() if k.startswith(contra)))
 
 
 def fonds_propres(s: dict[str, int]) -> int:
@@ -267,8 +283,9 @@ def indicateurs(u, p) -> dict:
     du, au = periode(p)
     veille = du - timedelta(days=1)
     s0, s1, mv = soldes(u, veille), soldes(u, au), mouvements(u, du, au)
-    b0, _, _, _ = portefeuille(u, veille)
-    b1, risque, emprunteurs, agents = portefeuille(u, au)
+    inst = {**u, "agence_id": None}                               # toute l'institution, comme les charges, les produits et les fonds propres (T213)
+    b0, _, _, _ = portefeuille(inst, veille)
+    b1, risque, emprunteurs, agents = portefeuille(inst, au)
     brut_moyen = (b0 + b1) / 2
     pertes = sum(round(x["capital_restant"] * cours(x["devise"].strip(), x["date_operation"])) for x in lignes(
         """select pc.capital_restant, pc.date_operation, c.devise from provision_credit pc join credit c on c.id = pc.credit_id
@@ -277,9 +294,11 @@ def indicateurs(u, p) -> dict:
     produits = -classe(mv, ("7",), ("77",))                      # produits d'exploitation, hors produits exceptionnels
     resultat = produits + classe(mv, ("76",)) - charges           # hors subventions d'exploitation (76)
     fp_moyen = (fonds_propres(s0) + fonds_propres(s1)) / 2
-    actif0, actif1 = actif(s0), actif(s1)
+    actif0, actif1 = actif(s0, debiteurs_contrats(u, veille)), actif(s1, debiteurs_contrats(u, au))
     actif_moyen = (actif0 + actif1) / 2
-    interets = -classe(mv, ("71",))                               # intérêts et commissions sur opérations avec la clientèle
+    # Intérêts et commissions perçus sur opérations avec la clientèle : le 71, moins les intérêts courus non échus passés aux créances rattachées
+    # (308, 318, 328), pas encore perçus (annexe de l'Instr. BCC 004 ; PCCI, terminologie, « Ratio Rendement du portefeuille »)
+    interets = -classe(mv, ("71",)) - classe(mv, ("308", "318", "328"))
     dispo = sum(max(v, 0) for k, v in s1.items() if k.startswith(("56", "57")) and len(k) > 2)
     immo = classe(s1, ("2",))
     pct = lambda a, b: round(a * 10000 / b) / 100 if b else None

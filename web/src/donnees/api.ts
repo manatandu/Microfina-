@@ -5085,16 +5085,26 @@ const enCoursRapport = (p: CriteresRapport, d: string) => creditsRapport(p, d).m
 const ORDRES_RAPPORT: Record<string, string> = { produit: "Produit", agent: "Agent de crédit", degre: "Degré", sexe: "Sexe" };
 const jourRapport = () => journees.courante()?.date ?? aujourdhui();
 const pctRapport = (a: number, b: number) => (b ? Math.round(a * 10000 / b) / 100 : null);
+/** Soldes au jour au, ou mouvements de la période du-au sans les écritures de clôture de l'exercice (vidage), comme rapports_credit.soldes et mouvements */
 function soldesRapport(du: string | null, au: string) {
   const r: Record<string, number> = {};
-  for (const e of E.ecritures) { const d = E.journees.find((j) => j.id === e.journeeId)?.date ?? ""; if (d > au || (du && d < du)) continue;
+  for (const e of E.ecritures) { const d = E.journees.find((j) => j.id === e.journeeId)?.date ?? ""; if (d > au || (du && (d < du || e.type === "vidage"))) continue;
     for (const l of e.lignes) r[l.compte] = (r[l.compte] ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf); }
+  return r;
+}
+/** Classes 3 et 4 : somme des soldes débiteurs de chaque contrat au jour au (PCCI § 4.3.8 : pas de compensation), comme rapports_credit.debiteurs_contrats */
+function partsRapport(au: string) {
+  const par: Record<string, number> = {};
+  for (const e of E.ecritures) { const d = E.journees.find((j) => j.id === e.journeeId)?.date ?? ""; if (d > au) continue;
+    for (const l of e.lignes) if ("34".includes(l.compte[0]!)) { const k = `${l.compte}|${l.contrat ?? ""}`; par[k] = (par[k] ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf); } }
+  const r: Record<string, number> = {};
+  for (const [k, v] of Object.entries(par)) if (v > 0) { const c = k.split("|")[0]!; r[c] = (r[c] ?? 0) + v; }
   return r;
 }
 const classeRapport = (s: Record<string, number>, pre: string[], exclus: string[] = []) => Object.entries(s).filter(([k]) => pre.some((x) => k.startsWith(x)) && !exclus.some((x) => k.startsWith(x))).reduce((t, [, v]) => t + v, 0);
 const CONTRA = ["28", "38", "48", "58"];
-const actifRapport = (s: Record<string, number>) => Object.entries(s).filter(([k]) => "2345".includes(k[0]!) && !CONTRA.some((x) => k.startsWith(x)) && k.length > 2).reduce((t, [, v]) => t + Math.max(v, 0), 0)
-  + classeRapport(s, CONTRA);
+const actifRapport = (s: Record<string, number>, deb: Record<string, number>) => Object.entries(s).filter(([k]) => "2345".includes(k[0]!) && !CONTRA.some((x) => k.startsWith(x)) && k.length > 2)
+  .reduce((t, [k, v]) => t + ("34".includes(k[0]!) ? deb[k] ?? 0 : Math.max(v, 0)), 0) + classeRapport(s, CONTRA);
 const fondsPropresRapport = (s: Record<string, number>) => -classeRapport(s, ["10", "11", "12", "13", "14", "15"]) - classeRapport(s, ["6", "7"]);
 function portefeuilleRapport(d: string) {
   let brut = 0, risque = 0; const tiers = new Set<number>(), agents = new Set<number>();
@@ -5193,8 +5203,8 @@ const rapportsCredit: Record<string, (p: CriteresRapport) => Rapport> = {
     const pertes = E.provisionsCredit.filter((x) => x.nature === "radiation" && x.date >= du && x.date <= au)
       .reduce((t, x) => t + Math.round(x.capitalRestant * coursDe(E.credits.find((c) => c.id === x.creditId)!.devise, x.date)), 0);
     const charges = classeRapport(mv, ["6"], ["67"]), produits = -classeRapport(mv, ["7"], ["77"]), resultat = produits + classeRapport(mv, ["76"]) - charges;
-    const fpMoyen = (fondsPropresRapport(s0) + fondsPropresRapport(s1)) / 2, actif1 = actifRapport(s1), actifMoyen = (actifRapport(s0) + actif1) / 2;
-    const interets = -classeRapport(mv, ["71"]), dispo = Object.entries(s1).filter(([k]) => (k.startsWith("56") || k.startsWith("57")) && k.length > 2).reduce((t, [, v]) => t + Math.max(v, 0), 0);
+    const fpMoyen = (fondsPropresRapport(s0) + fondsPropresRapport(s1)) / 2, actif1 = actifRapport(s1, partsRapport(au)), actifMoyen = (actifRapport(s0, partsRapport(veille)) + actif1) / 2;
+    const interets = -classeRapport(mv, ["71"]) - classeRapport(mv, ["308", "318", "328"]), dispo = Object.entries(s1).filter(([k]) => (k.startsWith("56") || k.startsWith("57")) && k.length > 2).reduce((t, [, v]) => t + Math.max(v, 0), 0);
     const immo = classeRapport(s1, ["2"]);
     const R: [string, string, number, number, number | null, string, (v: number) => boolean][] = [
       ["Indicateurs de qualité", "Portefeuille à Risque", p1.risque, p1.brut, pctRapport(p1.risque, p1.brut), "< 5 %", (v) => v < 5],

@@ -4790,6 +4790,31 @@ describe("journée de guichet", () => {
     expect([x.provision, x.taux]).toEqual([Math.floor(3000000 * cand.taux / 100), cand.taux]);
     expect(await detail()).toContain(f(credit));   // seul le manque du crédit reste
   });
+  it("indicateurs de performance (V034 ; Instr. BCC 004, annexe ; PCCI § 4.3.8) : intérêts perçus, sans les écritures de clôture, actif sans compensation entre contrats, comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, jo = (await api.journees.courante())!, j = jo.date;
+    const d0 = new Date(`${j}T00:00:00Z`); d0.setUTCDate(d0.getUTCDate() - 20); c.debloqueLe = d0.toISOString().slice(0, 10);   // crédit sain, débloqué 20 jours avant
+    for (const e of c.echeancier) { const d = new Date(`${e.date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 20); e.date = d.toISOString().slice(0, 10); }
+    const ind = async () => { await connecter("bkasongo"); return Object.fromEntries((await api.rapportsCredit.rapport("indicateurs", { du: "2026-11-01", au: j })).lignes.map((y) => [String(y.v[1]), y.v])); };
+    let avant = await ind();
+    await connecter("plumbala");
+    await api.finPeriode.passerInteretsCredits({ date: j });   // intérêts courus non échus : D 3x8, C 71
+    expect(c.interetsCourus).toBeGreaterThan(0);
+    expect((await ind())["Rendement du portefeuille"]![2]).toBe(avant["Rendement du portefeuille"]![2]);   // pas encore perçus
+    avant = await ind();
+    const ligne = (compte: string, contrat: string | undefined, sens: "D" | "C", montant: number) => ({ compte, contrat, sens, devise: "CDF" as const, montant, montantCdf: montant });
+    const p71 = E.ecritures.flatMap((e) => e.lignes).find((l) => l.compte.startsWith("71"))!.compte;
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9001, numero: "ESSAI-1", journeeId: jo.id, type: "vidage", libelle: "Vidage d'essai", piece: "ESSAI-1",
+      lignes: [ligne(p71, undefined, "D", 1000000), ligne("130", undefined, "C", 1000000)] });
+    expect(await ind()).toEqual(avant);   // sans les écritures de clôture de l'exercice
+    const modele = E.comptes.find((k) => k.numero === "0412-000319-02")!;
+    E.produits.find((x) => x.libelle === modele.intitule && x.devise === modele.devise)!.categorie = "Courant";
+    const k = { ...modele, id: 9002, numero: "0412-000319-09" };   // compte courant débiteur, sur le même compte que les dépôts des autres membres
+    E.comptes.push(k);
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9002, numero: "ESSAI-2", journeeId: jo.id, type: undefined, libelle: "Découvert d'essai", piece: "ESSAI-2",
+      lignes: [ligne(k.pcci, `depot:${k.id}`, "D", 3000000), ligne("130", undefined, "C", 3000000)] });
+    expect((await ind())["Taux d'encaisse oisive"]![3]).toBe(Number(avant["Taux d'encaisse oisive"]![3]) + 3000000);   // le découvert compte au total actif
+  });
   it("fonds propres arrêtés sur la balance (Instr. BCC 008, art. 12 ; registre T272) : le montant de SN01, pas un montant saisi, comme le serveur", async () => {
     await journeeOuverte(); await connecter("plumbala");
     const sn = (await api.normes.etat({ date: "2026-11-05" })).fondsPropres.prudentiels;
