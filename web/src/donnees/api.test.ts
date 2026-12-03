@@ -1013,7 +1013,7 @@ describe("journée de guichet", () => {
     _etat().feries.push({ date: "2026-11-04", description: "Essai", exercice: 2026 });
     expect((await api.plaintes.lister("recue")).find((x) => x.id === p.id)!.echeance).toBe("2026-11-09");   // un jour férié ne compte pas
     await connecter("jpmukendi");
-    for (const d of [{ reponse: "LR-2026-41" }, { repondueLe: "2026-11-05" }])
+    for (const d of [{ reponse: "LR-2026-41" }, { repondueLe: "2026-11-05" }, { repondueLe: "2026-10-32", reponse: "LR-2026-41" }])
       await expect(api.plaintes.repondre(p.id, d)).rejects.toThrow("À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22).");
     for (const le of ["2026-10-29", "2026-11-06"])
       await expect(api.plaintes.repondre(p.id, { repondueLe: le, reponse: "LR-2026-41" })).rejects.toThrow("La date de transmission ne peut pas précéder la réception ni dépasser la journée ouverte.");
@@ -4137,6 +4137,18 @@ describe("journée de guichet", () => {
     const gl = (await api.bureauxCredit.extraction("2026-10")).lignes.filter((y) => y.tiersId === t.id && y.nature === "Mise à disposition des fonds");
     expect(gl.map((y) => [y.nom, y.pieceNumero, y.part])).toEqual([["Mbuyi", "1-0412-7777", c.montant - 1000000], ["Kabila", "1-0412-8888", 1000000]]);
     Object.assign(t, avant); c.parts = [];
+    // groupement solidaire (plan 3.12) : ses membres sont des fiches, aucun membre noté sur la fiche du groupe, crédit sans parts ; une ligne par membre,
+    // sinon une ligne à compléter, jamais rien (art. 5 et 9 : tout crédit, informations exhaustives)
+    const [p1, p2] = E.tiers.filter((y) => y.id !== t.id && y.type === "physique");
+    Object.assign(t, { type: "groupe", formeJuridique: "Groupement sans personnalité juridique", membres: [] });
+    E.groupesSolidaires.push({ id: 990, code: "GS-BIC", nom: "Grp Solidaire BIC", tiersId: t.id });
+    E.membresGroupes.push({ groupeId: 990, tiersId: p1!.id }, { groupeId: 990, tiersId: p2!.id });
+    const gs = (await api.bureauxCredit.extraction("2026-10")).lignes.filter((y) => y.tiersId === t.id && y.nature === "Mise à disposition des fonds");
+    expect(gs.map((y) => [y.personne, y.nom, y.pieceNumero, y.part])).toEqual([["Personne physique", p1!.nom, p1!.pieceNumero, null], ["Personne physique", p2!.nom, p2!.pieceNumero, null]]);
+    E.membresGroupes = E.membresGroupes.filter((y) => y.groupeId !== 990);
+    const vide = (await api.bureauxCredit.extraction("2026-10")).lignes.filter((y) => y.tiersId === t.id && y.nature === "Mise à disposition des fonds");
+    expect(vide.map((y) => [y.nom, y.aCompleter])).toEqual([["", "Nom, Post-nom, Prénom, Date de naissance, Lieu de naissance, Type de pièce, Numéro de pièce"]]);
+    E.groupesSolidaires = E.groupesSolidaires.filter((y) => y.id !== 990); Object.assign(t, avant);
     // crédit par signature en cours, d'une personne morale sans numéro d'impôt : « À compléter » le cite
     const m = E.tiers.find((y) => y.id !== t.id && y.type === "physique")!, mAvant = { ...m };
     Object.assign(m, { type: "morale", nom: "Boulangerie Kinsaku SARL", registre: "CD/KNG/RCCM/24-B-00001", idNat: "01-83-N12345A", numeroImpot: "", formeJuridique: "Société à responsabilité limitée" });
@@ -4152,6 +4164,8 @@ describe("journée de guichet", () => {
     await expect(api.bureauxCredit.transmettre({ ...base, bureau: " " })).rejects.toThrow("À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8).");
     await expect(api.bureauxCredit.transmettre({ ...base, transmisLe: "2026-11-06" })).rejects.toThrow("La date de la transmission ne peut pas dépasser la journée ouverte.");
     await expect(api.bureauxCredit.transmettre({ ...base, transmisLe: "2026-10-31" })).rejects.toThrow("La date de la transmission suit la fin du mois transmis (Instr. BCC 65, art. 8).");
+    for (const le of ["2026-11-31", "2026-02-30"])   // bien formée mais qui n'existe pas : refusée, comme le serveur
+      await expect(api.bureauxCredit.transmettre({ ...base, transmisLe: le })).rejects.toThrow("À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8).");
     await api.bureauxCredit.transmettre(base);
     const r = await api.bureauxCredit.transmettre({ ...base, reference: "BIC-2026-10-B" });
     expect(r.transmissions.map((y) => y.reference)).toEqual(["BIC-2026-10", "BIC-2026-10-B"]);

@@ -13,6 +13,7 @@ from .centrale_risques import douteux, impayes
 from .cloison import visibles
 from .decouverts import comptes_courants
 from .fuseau import jour_agence
+from .groupes import du_tiers
 from .remboursements import charger_etats, etat
 from .services import exiger, journee_courante, json_lu, personnalite_juridique, titulaire
 
@@ -56,8 +57,9 @@ def morale(r: dict) -> dict:
 COLONNES_PERSONNE = "nom, postnom, prenom, date_naissance, lieu_naissance, piece_type, piece_numero, numero_identification_national"
 
 
-def clients_de(tid: int, cache: dict) -> tuple[str, list[dict]]:
-    """Le type du client et ses bénéficiaires : la personne elle-même, ou les membres d'un groupe sans personnalité juridique (art. 3, « client »)"""
+def clients_de(tid: int, cache: dict, vus: tuple = ()) -> tuple[str, list[dict]]:
+    """Le type du client et ses bénéficiaires : la personne elle-même, ou les membres d'un groupe sans personnalité juridique (art. 3, « client ») :
+    ses membres notés sur la fiche, sinon ses membres solidaires (plan 3.12), sinon une ligne à compléter (art. 9 : informations exhaustives)"""
     if tid not in cache:
         t = une("select t.type, m.forme from tiers t left join tiers_morale m on m.tiers_id = t.id where t.id = %s", (tid,))
         if t["type"] == "physique":
@@ -65,8 +67,11 @@ def clients_de(tid: int, cache: dict) -> tuple[str, list[dict]]:
         elif t["type"] == "morale" or personnalite_juridique(t["forme"]):
             cache[tid] = ("morale", [morale(une("select raison_sociale, rccm, id_nat, numero_impot from tiers_morale where tiers_id = %s", (tid,)))])
         else:
-            cache[tid] = ("groupe", [{**personne(r), "_id": r["id"]} for r in
-                                     lignes(f"select id, {COLONNES_PERSONNE} from representant where tiers_id = %s and role = 'membre' and retire_le is null order by id", (tid,))])
+            benef = [{**personne(r), "_id": r["id"]} for r in
+                     lignes(f"select id, {COLONNES_PERSONNE} from representant where tiers_id = %s and role = 'membre' and retire_le is null order by id", (tid,))]
+            if not benef:
+                benef = [b for m in du_tiers(tid) if m != tid and m not in vus for b in clients_de(m, cache, (*vus, tid))[1]]
+            cache[tid] = ("groupe", benef or [{**VIDE, "personne": "Personne physique", "aCompleter": ", ".join(lib for _, lib in PHYSIQUE)}])
     return cache[tid]
 
 
@@ -147,11 +152,15 @@ def transmettre(u: dict, d: dict) -> dict:
     if jour <= fin:
         raise ErreurMetier("Le mois n'est pas fini : sa transmission suit la fin du mois (Instr. BCC 65, art. 8).")
     bureau, le, ref = (str(d.get(k) or "").strip() for k in ("bureau", "transmisLe", "reference"))
-    if not bureau or not ref or not re.match(r"^\d{4}-\d{2}-\d{2}$", le):
+    try:
+        le = date.fromisoformat(le) if bureau and ref and re.match(r"^\d{4}-\d{2}-\d{2}$", le) else None
+    except ValueError:                                                    # date bien formée mais qui n'existe pas (2026-11-31)
+        le = None
+    if le is None:
         raise ErreurMetier("À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8).")
-    if date.fromisoformat(le) > jour:
+    if le > jour:
         raise ErreurMetier("La date de la transmission ne peut pas dépasser la journée ouverte.")
-    if date.fromisoformat(le) <= fin:
+    if le <= fin:
         raise ErreurMetier("La date de la transmission suit la fin du mois transmis (Instr. BCC 65, art. 8).")
     executer("insert into transmission_bic (institution_id, mois, bureau, transmis_le, reference, saisi_par) values (%s, %s, %s, %s, %s, %s)",
              (u["institution_id"], debut, bureau, le, ref, u["id"]))

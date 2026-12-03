@@ -114,6 +114,10 @@ def repondre(u: dict, pid: int, d: dict) -> dict:
     if x["nature"] == "bic":
         # Instr. BCC 65, art. 22 : la suite est la transmission au bureau, sa date et la référence de sa trace écrite ; ni « fondée » ni réparation
         le = t("repondueLe")
+        try:
+            date.fromisoformat(le) if re.match(r"^\d{4}-\d{2}-\d{2}$", le) else None   # date bien formée mais qui n'existe pas (2026-11-31)
+        except ValueError:
+            le = ""
         if not le or not t("reponse"):
             raise ErreurMetier("À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22).")
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", le) or le > jour or le < x["recue_le"].isoformat():

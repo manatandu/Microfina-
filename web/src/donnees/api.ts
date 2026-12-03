@@ -7416,6 +7416,18 @@ function bornesBic(mois: string): [string, string] {
   return [`${mois}-01`, d.toISOString().slice(0, 10)];
 }
 const jourBic = () => journees.courante()?.date ?? aujourdhui();
+// date bien formée et qui existe (2026-11-31 refusée), comme date.fromisoformat côté serveur
+const dateExisteBic = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+// les bénéficiaires d'un client : la personne elle-même, ou les membres d'un groupe sans personnalité juridique notés sur la fiche, sinon ses membres
+// solidaires (plan 3.12), sinon une ligne à compléter (art. 3, « client » ; art. 9 : informations exhaustives)
+function beneficiairesBic(tid: number, vus: number[] = []): SignaletiqueBic[] {
+  const t = E.tiers.find((x) => x.id === tid)!;
+  if (t.type === "physique") return [personneBic(t)];
+  if (t.type === "morale" || personnaliteJuridique(t.formeJuridique)) return [moraleBic(t)];
+  let b = t.membres.map((r) => personneBic(r));
+  if (!b.length) b = membresSolidairesDe(tid).filter((m) => m !== tid && !vus.includes(m)).flatMap((m) => beneficiairesBic(m, [...vus, tid]));
+  return b.length ? b : [{ ...VIDE_BIC, personne: "Personne physique", aCompleter: PHYSIQUE_BIC.map(([, l]) => l).join(", ") }];
+}
 const bureauxCredit = {
   extraction(mois: string): ExtractionBic {
     lectureAdmin(["SC02"]);
@@ -7423,11 +7435,9 @@ const bureauxCredit = {
     // le client du crédit : la personne elle-même, ou les membres d'un groupe sans personnalité juridique, chacun pour sa part (art. 3, « client »)
     const ajouter = (tid: number, base: Omit<LigneBic, keyof SignaletiqueBic | "tiersId" | "membre" | "client" | "part">, parts: { membre: string; montant: number }[] = []) => {
       const t = E.tiers.find((x) => x.id === tid)!, commun = { tiersId: tid, membre: t.numero, client: titulaire(t), ...base };
-      if (t.type === "physique") out.push({ ...commun, ...personneBic(t), part: null });
-      else if (t.type === "morale" || personnaliteJuridique(t.formeJuridique)) out.push({ ...commun, ...moraleBic(t), part: null });
-      else if (parts.length) for (const p of parts) { const r = [...t.membres, ...(t.representantsRetires ?? [])].find((x) => [x.nom, x.prenom].filter(Boolean).join(" ") === p.membre.trim());
+      if (t.type === "groupe" && !personnaliteJuridique(t.formeJuridique) && parts.length) for (const p of parts) { const r = [...t.membres, ...(t.representantsRetires ?? [])].find((x) => [x.nom, x.prenom].filter(Boolean).join(" ") === p.membre.trim());
         out.push({ ...commun, ...(r ? personneBic(r) : { ...VIDE_BIC, personne: "Personne physique", nom: p.membre, aCompleter: PHYSIQUE_BIC.slice(1).map(([, l]) => l).join(", ") }), part: p.montant }); }
-      else for (const r of t.membres) out.push({ ...commun, ...personneBic(r), part: null });
+      else for (const b of beneficiairesBic(tid)) out.push({ ...commun, ...b, part: null });
     };
     // Crédits par mise à disposition des fonds : débloqués au plus tard le dernier jour du mois, ni soldés ni passés en perte avant le premier
     const cs = E.credits.filter((c) => c.debloqueLe && c.debloqueLe <= fin).filter((c) => {
@@ -7462,7 +7472,7 @@ const bureauxCredit = {
     const [debut, fin] = bornesBic(String(d.mois ?? "")), jour = jourBic();
     if (jour <= fin) throw new ErreurMetier("Le mois n'est pas fini : sa transmission suit la fin du mois (Instr. BCC 65, art. 8).");
     const bureau = (d.bureau ?? "").trim(), le = (d.transmisLe ?? "").trim(), reference = (d.reference ?? "").trim();
-    if (!bureau || !reference || !/^\d{4}-\d{2}-\d{2}$/.test(le)) throw new ErreurMetier("À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8).");
+    if (!bureau || !reference || !dateExisteBic(le)) throw new ErreurMetier("À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8).");
     if (le > jour) throw new ErreurMetier("La date de la transmission ne peut pas dépasser la journée ouverte.");
     if (le <= fin) throw new ErreurMetier("La date de la transmission suit la fin du mois transmis (Instr. BCC 65, art. 8).");
     E.transmissionsBic = [...(E.transmissionsBic ?? []), { id: prochain(E.transmissionsBic ?? []), mois: debut, bureau, transmisLe: le, reference, saisiPar: u.id }];
@@ -7524,7 +7534,7 @@ const plaintes = {
     if (!x || x.statut !== "recue") throw new ErreurMetier("Cette plainte n'attend plus de réponse.");
     if (x.nature === "bic") {   // Instr. BCC 65, art. 22 : transmission au bureau, sa date et la référence de sa trace écrite ; ni « fondée » ni réparation
       const jour = jourPlainte(), le = (d.repondueLe ?? "").trim(), ref = (d.reponse ?? "").trim();
-      if (!le || !ref) throw new ErreurMetier("À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22).");
+      if (!le || !ref || (/^\d{4}-\d{2}-\d{2}$/.test(le) && !dateExisteBic(le))) throw new ErreurMetier("À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22).");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(le) || le > jour || le < x.recueLe) throw new ErreurMetier("La date de transmission ne peut pas précéder la réception ni dépasser la journée ouverte.");
       Object.assign(x, { statut: "repondue", reponse: ref, repondueLe: le, repondueePar: u.id });
       enregistrer(); return vuePlainte(x);

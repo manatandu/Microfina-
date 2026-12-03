@@ -5502,8 +5502,9 @@ def test_plainte_bureau_credit(clients, journee):
     assert [y for y in chef.get("/api/plaintes?statut=recue", **H).json() if y["id"] == p["id"]][0]["echeance"] == "2026-11-09"
     assert ident("select bureau from plainte where id = %s", (p["id"],)) == "BIC Kinshasa"
     rep = lambda d: chef.post(f"/api/plaintes/{p['id']}/reponse", d, **H)
-    for d in ({"reponse": "LR-2026-41"}, {"repondueLe": "2026-11-05"}):
-        assert rep(d).json()["message"] == "À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22)."
+    for d in ({"reponse": "LR-2026-41"}, {"repondueLe": "2026-11-05"}, {"repondueLe": "2026-10-32", "reponse": "LR-2026-41"}):
+        r = rep(d)
+        assert r.status_code == 422 and r.json()["message"] == "À remplir : date de transmission au bureau et référence de la trace écrite (Instr. BCC 65, art. 22)."
     for le in ("2026-10-29", "2026-11-06"):
         assert rep({"repondueLe": le, "reponse": "LR-2026-41"}).json()["message"] == "La date de transmission ne peut pas précéder la réception ni dépasser la journée ouverte."
     assert caisse.post(f"/api/plaintes/{p['id']}/reponse", {"repondueLe": "2026-11-05", "reponse": "LR-2026-41"}, **H).status_code == 403
@@ -6311,6 +6312,25 @@ def test_bureaux_credit(clients, journee):
                {"compte": "57000000", "contrat": "", "sens": "C", "devise": "CDF", "montant": solde + 3_000_000}])
     cd = [y for y in ext("2026-11")["lignes"] if y["nature"] == "Compte ordinaire débiteur"]
     assert [(y["reference"], y["encours"]) for y in cd] == [("0412-000319-02", 3_000_000)]
+    # groupement solidaire (plan 3.12) : ses membres sont des fiches, sans membre noté sur la fiche du groupe ; une ligne par membre, sinon une ligne
+    # à compléter, jamais rien (art. 5 et 9 : tout crédit, informations exhaustives)
+    m1, m2 = k, T("0412-000319")
+    gs = agent.post("/api/tiers/groupes", {**FICHE, "typeClient": "Groupement solidaire", "formeJuridique": "Groupement sans personnalité juridique",
+                                           "nom": "Grp Solidaire BIC", "adresse": "Matete", "origineFonds": "", "membres": [], "membresSolidaires": [m1, m2],
+                                           "nbFemmes": 1}, **H)
+    assert gs.status_code == 200, gs.content
+    gs = gs.json()["id"]
+    executer("update compte_depot set tiers_id = %s where id = %s", (gs, kid))
+    cd = [y for y in ext("2026-11")["lignes"] if y["nature"] == "Compte ordinaire débiteur"]
+    noms = [ident("select nom from tiers_personne where tiers_id = %s", (x,)) for x in (m1, m2)]
+    assert [(y["tiersId"], y["reference"], y["personne"], y["nom"], y["part"]) for y in cd] == \
+        [(gs, "0412-000319-02", "Personne physique", noms[0], None), (gs, "0412-000319-02", "Personne physique", noms[1], None)]
+    assert all(y["pieceNumero"] for y in cd)
+    executer("delete from groupe_solidaire_membre where groupe_id = (select id from groupe_solidaire where tiers_id = %s)", (gs,))
+    cd = [y for y in ext("2026-11")["lignes"] if y["nature"] == "Compte ordinaire débiteur"]
+    assert [(y["tiersId"], y["nom"], y["aCompleter"]) for y in cd] == \
+        [(gs, "", "Nom, Post-nom, Prénom, Date de naissance, Lieu de naissance, Type de pièce, Numéro de pièce")]
+    executer("update compte_depot set tiers_id = %s where id = %s", (m2, kid))
     # transmission : mois fini, bureau, date et référence ; plusieurs par mois et par bureau (art. 10)
     refus = lambda corps: chef.post("/api/conformite/bureaux-credit/transmissions", corps, **H).json()["message"]
     base = {"mois": "2026-10", "bureau": "BIC Kinshasa", "transmisLe": "2026-11-05", "reference": "BIC-2026-10"}
@@ -6319,6 +6339,8 @@ def test_bureaux_credit(clients, journee):
     assert refus({**base, "bureau": " "}) == "À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8)."
     assert refus({**base, "transmisLe": "2026-11-06"}) == "La date de la transmission ne peut pas dépasser la journée ouverte."
     assert refus({**base, "transmisLe": "2026-10-31"}) == "La date de la transmission suit la fin du mois transmis (Instr. BCC 65, art. 8)."
+    for le in ("2026-11-31", "2026-02-30"):                            # bien formée mais qui n'existe pas : refusée, pas d'erreur du serveur
+        assert refus({**base, "transmisLe": le}) == "À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8)."
     assert chef.post("/api/conformite/bureaux-credit/transmissions", base, **H).status_code == 200
     r = chef.post("/api/conformite/bureaux-credit/transmissions", {**base, "reference": "BIC-2026-10-B"}, **H)
     assert r.status_code == 200 and [t["reference"] for t in r.json()["transmissions"]] == ["BIC-2026-10", "BIC-2026-10-B"]
