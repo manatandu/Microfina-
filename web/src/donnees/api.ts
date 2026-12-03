@@ -320,6 +320,7 @@ const journees = {
 // La comptabilisation passe les écritures en attente de la Banque (opérations validées S52, S53, S56 ; chèques encaissés S59 ; emprunts S61), puis ferme
 // la journée : ses écritures deviennent définitives (T13). Registre S111-1 à S111-5. ----------
 const VIREMENTS_INTERNES = "591";
+const VIREMENT_BANQUE_BANQUE = "592";   // PCCI, compte 59 : virements de banque à banque, compte d'attente soldé dans l'écriture (registre T193)
 type EnAttente = { source: "operation_banque" | "cheque_client" | "emprunt" | "remboursement_emprunt" | "operation_comptable" | "facture" | "reglement"; id: number; type: string; libelle: string; journal: string; date: string;
   lignes: { compte: string; sens: "D" | "C"; devise: Devise; montant: number; contrat?: string; budget?: number }[]; o?: OperationBanque };
 /** Évènement comptable de l'écriture en attente, comme le serveur (comptabilisation.py, operations_compta.py, factures_fournisseurs.py) */
@@ -337,7 +338,7 @@ function enAttenteBanque(j: Journee): EnAttente[] {
     if (t === "encaissement") l = [L(b.compte, "D", dv, m), L(o.compte, "C", dv, m)];
     else if (t === "decaissement") l = [L(o.compte, "D", dv, m), L(b.compte, "C", dv, m)];
     else if (t === "banque_caisse") l = [L(VIREMENTS_INTERNES, "D", dv, m), L(b.compte, "C", dv, m)];
-    else if (t === "banque_banque") l = [L(banque(o.compteBancaireDestId!).compte, "D", dv, m), L(b.compte, "C", dv, m)];
+    else if (t === "banque_banque") l = [L(VIREMENT_BANQUE_BANQUE, "D", dv, m), L(b.compte, "C", dv, m), L(banque(o.compteBancaireDestId!).compte, "D", dv, m), L(VIREMENT_BANQUE_BANQUE, "C", dv, m)];
     else if (t === "virement_client" || t === "prelevement_client") { const k = depot(o.compteDepotId!);
       l = t === "virement_client" ? [L(b.compte, "D", dv, m), L(k.pcci, "C", dv, m, k.contrat)] : [L(k.pcci, "D", dv, m, k.contrat), L(b.compte, "C", dv, m)]; }
     else l = [L(b.compte, "D", dv, m), L("", "C", dv, m)];             // adhésion par banque : lignes écrites à la comptabilisation

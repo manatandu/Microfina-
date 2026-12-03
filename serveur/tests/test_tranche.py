@@ -5752,6 +5752,26 @@ def test_referentiels_compta(clients, journee):
     assert caisse.post("/api/referentiels/taxes/taxes", {"code": "X", "designation": "x", "taux": "1", "compte": "43300000"}, **H).status_code == 403
 
 
+def test_virement_banque_banque_592(clients, journee):
+    """PCCI, compte 59 (592 « Virement banque à banque ») : le virement d'une banque à une autre passe par le 592, soldé dans la même écriture (registre T338)"""
+    chef, compta, agent = clients["chef"], clients["compta"], clients["agent"]
+    ids = banque_usd(chef)
+    bid = chef.get("/api/banques").json()["banques"][0]["id"]
+    j = chef.get("/api/banques").json()["journaux"][0]["id"]
+    chef.post("/api/banques/comptes", {"banqueId": bid, "compte": "56010002", "numeroBancaire": "R-USD-2", "devise": "USD", "journalId": j, "contactNom": "Mutombo"}, **H)
+    usd2 = next(c["id"] for c in chef.get("/api/banques").json()["comptes"] if c["numeroBancaire"] == "R-USD-2")
+    from noyau.bd import executer
+    executer("insert into profil_droit (profil_id, droit_code) select id, 'S57' from profil where code = 'agent_credit'")
+    vir = {"cle": cle(), "date": "2026-11-05", "type": "banque_banque", "compteBancaireId": ids["R-USD-1"], "montant": 20000}
+    assert "autre compte" in compta.post("/api/banque/operations", {**vir, "compteBancaireDestId": ids["R-USD-1"]}, **H).json()["message"]
+    o = compta.post("/api/banque/operations", {**vir, "cle": cle(), "compteBancaireDestId": usd2}, **H).json()
+    chef.post(f"/api/banque/visas/{o['id']}/visa", {}, **H)
+    agent.post(f"/api/banque/visas/{o['id']}/validation", {}, **H)
+    att = [x for x in compta.get(f"/api/comptabilite/comptabilisation/{journee[0]['id']}", **H).json()["lignes"] if not x["piece"]]
+    numero = lambda i: ident("select c.numero from compte_bancaire cb join compte c on c.id = cb.compte_id where cb.id = %s", (i,))
+    assert [(x["compte"], x["debit"], x["credit"]) for x in att] == [("592", 20000, 0), (numero(ids["R-USD-1"]), 0, 20000), (numero(usd2), 20000, 0), ("592", 0, 20000)]
+
+
 def test_comptabilisation_banque(clients, journee):
     """S111 (p. 130 et 155) : la grille montre les écritures de la journée et celles en attente ; Comptabiliser passe l'opération de banque validée,
     l'emprunt et son remboursement avec leur N° de pièce (registre S111-1 à S111-5, S52-2, S61-4), puis ferme la journée"""

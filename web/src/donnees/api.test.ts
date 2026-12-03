@@ -4026,6 +4026,28 @@ describe("journée de guichet", () => {
     expect(_etat().ecritures.flatMap((e) => e.lignes).filter((x) => x.compte.startsWith("727")).reduce((t, x) => t + (x.sens === "C" ? x.montant : -x.montant), 0)).toBe(50000);
   });
 
+  it("virement banque vers banque (PCCI, compte 59 ; registre T338) : par le compte 592, soldé dans la même écriture", async () => {
+    const { j } = await journeeOuverte();
+    await connecter("jpmukendi");
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    const c = { banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "" };
+    await api.banques.enregistrerCompte({ ...c, compte: "56010001", numeroBancaire: "R-USD-1", devise: "USD" });
+    await api.banques.enregistrerCompte({ ...c, compte: "56010002", numeroBancaire: "R-USD-2", devise: "USD" });
+    const profils = Object.fromEntries((await adm.droits.lire()).profils.map((p) => [p.nom, p.id]));
+    for (const nom of ["CHEF D'AGENCE", "AGENT DE CRÉDIT"]) { const id = profils[nom]; if (id) await adm.droits.enregistrer(id, { droits: [...(await adm.droits.lire(id)).octroyes, "S57"] }); }
+    await connecter("plumbala");
+    const [c1, c2] = (await api.banqueOperations.lire()).comptes.map((x) => x.id) as [number, number];
+    const vir = { type: "banque_banque" as const, date: "2026-11-05", compteBancaireId: c1, montant: 20000 };
+    await expect(api.banqueOperations.enregistrer({ ...vir, cle: cle(), compteBancaireDestId: c1 })).rejects.toThrow("autre compte");
+    const o = await api.banqueOperations.enregistrer({ ...vir, cle: cle(), compteBancaireDestId: c2 });
+    await connecter("jpmukendi"); await api.banqueOperations.suivre(o.id, "visa");
+    await connecter("bkasongo"); await api.banqueOperations.suivre(o.id, "validation");
+    await connecter("plumbala");
+    const g = (await api.comptabilisation.aComptabiliser(j.id)).lignes.filter((x) => !x.piece);
+    expect(g.map((x) => [x.compte, x.debit, x.credit])).toEqual([["592", 20000, 0], ["56010001", 0, 20000], ["56010002", 20000, 0], ["592", 0, 20000]]);
+    expect(g.filter((x) => x.compte === "592").reduce((t, x) => t + x.debit - x.credit, 0)).toBe(0);
+  });
+
   it("produit crédit (S23, p. 37 et 38) : méthode dégressive (Instr. BCC 38 art. 11), bornes, garanties, assurance, frais (Instr. BCC 40 art. 8)", async () => {
     await connecter("jpmukendi");
     const P = { typeProduit: "CNO", numero: "L001", nom: "Crédit commerce", devise: "CDF", modeCalcul: "Dégressif", typeInteret: "Fixe", tauxInteret: "2,5", tauxDiffere: 2,

@@ -48,6 +48,7 @@ Statut : **lu** = article lu et reporté ici ; **à lire** = texte identifié, d
 | PCCI § 10.5 | Pas d'opération en blanc ou sans support | Crédit, Épargne | Contrat et contrepartie obligatoires | lu |
 | PCCI § 11 | Contrôle interne et gouvernance | Habilitations | Voir Instr. 008 | lu |
 | PCCI, comptes 340, 6121, 6122, 6124 | Dépôts à terme au compte 340 ; intérêts en charge selon la durée (6124 six mois au plus, 6122 neuf mois au plus, 6121 plus de douze mois ; 10 à 12 mois non rangés par le texte) | Épargne (S65, S66) | Constitution débit compte émetteur, crédit compte DAT (340) ; compte d'intérêt noté sur le DAT, 10 à 12 mois en 6122 (court terme, PCCI comptes 30 à 32) ; registre S65-4 | lu |
+| PCCI, comptes 56 et 59 (592) | Virement de banque à banque par le compte de virements internes 592, débité de la sortie, crédité de la réception | Opérations de banque (S52), comptabilisation (S111) | Écriture D 592 / C banque d'origine, D banque de destination / C 592, soldée dans l'écriture (registre T338) | lu le 03/12/2026, en place |
 
 ## Crédit (Instr. 003)
 

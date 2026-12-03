@@ -4,7 +4,7 @@ Mêmes règles que web/src/donnees/api.ts (comptabilisation). Registre S111-1 à
 « Cliquer sur [Comptabiliser] pour effectuer l'opération. » Capture : case Recherche avancée, liste Journée non comptabilisée, bouton Comptabiliser,
 grille Date opération, N°Pièce, N° Compte, Débit, Crédit, Référence écriture, Intitulé ; confirmation.
 La comptabilisation passe d'abord les écritures que la Banque laisse en attente, avec leur N° de pièce (registre S111-4) :
-- opérations de banque validées (S52, S53, S56) : encaissement et décaissement divers, virement banque vers banque, virement et prélèvement d'un client,
+- opérations de banque validées (S52, S53, S56) : encaissement et décaissement divers, virement banque vers banque (par le compte 592, soldé dans l'écriture), virement et prélèvement d'un client,
   adhésion par banque (le compte épargne s'ouvre alors) ; banque vers caisse : débit du compte 591 de virements internes, le caissier du guichet reçoit
   les fonds avec son billetage depuis « Fonds à recevoir » (plan d'allègement, point 7.5), pour que son stock de coupures reste juste ;
 - chèques clients encaissés (S59) : débit de la banque, crédit du compte du client ;
@@ -17,6 +17,7 @@ from .services import (compte_du_produit, compte_parts, controles_journee, exige
                        preparer_adhesion, valeur_part)
 
 VIREMENTS_INTERNES = "591"
+VIREMENT_BANQUE_BANQUE = "592"      # PCCI, compte 59 : virements de banque à banque, compte d'attente soldé dans l'écriture (registre T193)
 
 
 def journee(u, jid: int) -> dict:
@@ -54,7 +55,8 @@ def en_attente(u, j: dict) -> list[dict]:
         elif t == "banque_caisse":
             l = [L(VIREMENTS_INTERNES, "D", dv, m), L(b["compte"], "C", dv, m)]
         elif t == "banque_banque":
-            l = [L(banque(o["compte_bancaire_dest_id"])["compte"], "D", dv, m), L(b["compte"], "C", dv, m)]
+            l = [L(VIREMENT_BANQUE_BANQUE, "D", dv, m), L(b["compte"], "C", dv, m),
+                 L(banque(o["compte_bancaire_dest_id"])["compte"], "D", dv, m), L(VIREMENT_BANQUE_BANQUE, "C", dv, m)]
         elif t in ("virement_client", "prelevement_client"):
             k = depot(o["compte_depot_id"])
             cl = L(compte_du_produit(k), "C" if t == "virement_client" else "D", dv, m, f"depot:{k['id']}")
