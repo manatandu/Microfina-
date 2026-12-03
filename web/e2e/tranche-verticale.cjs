@@ -52,6 +52,7 @@ const OUT = process.argv[2];
       await z.getByLabel('Fichier :', { exact: true }).setInputFiles({ name: 'copie.png', mimeType: 'image/png',
         buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
       await z.getByRole('button', { name: 'Charger' }).click();
+      await z.getByRole('img', { name: `Aperçu : ${quoi}` }).waitFor();   // la lecture du fichier finie, comme un agent qui voit l'aperçu
     }
   };
   // Succès : un message qui disparaît seul (registre T121) ; une confirmation n'est demandée que pour ce qui engage
