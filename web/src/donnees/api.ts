@@ -199,11 +199,19 @@ function poster(e: Omit<Ecriture, "id" | "numero"> & { evenement: string }): Ecr
   if (!j || j.statut !== "ouverte") throw new ErreurMetier("Journée fermée : aucune écriture possible.");
   if ((E.periodesCloturees ?? []).some((p) => p.annee === Number(j.date.slice(0, 4)) && p.mois === Number(j.date.slice(5, 7))))
     throw new ErreurMetier("Période clôturée : passer l'opération au premier jour de la période ouverte (PCCI § 3.4).");
-  for (const x of l) {   // écart E10 : rien ne sort des comptes d'un client gelé
+  // Écart E10 : rien ne sort des comptes d'un client gelé. Loi 22/068, art. 164 (registre T307) : à l'échéance d'un DAT et à la fin d'un plan, le débit
+  // passe quand la même écriture crédite au moins autant les comptes de dépôt du même client, dans la même devise. Comme le serveur (gel.controler_lignes).
+  const tiersDepot = (contrat?: string | null) => { const dep = /^depot:(\d+)$/.exec(contrat ?? "")?.[1]; return dep ? E.comptes.find((c) => c.id === Number(dep))?.tiersId : undefined; };
+  const net = new Map<string, number>();
+  if (e.evenement === "dat_echeance" || e.evenement === "plan_fin")
+    for (const x of l) { const t = tiersDepot(x.contrat); if (t !== undefined) net.set(`${t}|${x.devise}`, (net.get(`${t}|${x.devise}`) ?? 0) + (x.sens === "C" ? x.montant : -x.montant)); }
+  for (const x of l) {
     if (x.sens !== "D") continue;
-    const dep = /^depot:(\d+)$/.exec(x.contrat ?? "")?.[1], parts = /^parts:(\d+)$/.exec(x.contrat ?? "")?.[1];
-    const tid = dep ? E.comptes.find((c) => c.id === Number(dep))?.tiersId : parts ? Number(parts) : undefined;
-    if (tid !== undefined) { controlerGel(tid); controlerAttente(tid); }   // P9 : opération soupçonnée en attente de la déclaration
+    const parts = /^parts:(\d+)$/.exec(x.contrat ?? "")?.[1], dep = tiersDepot(x.contrat);
+    const tid = dep ?? (parts ? Number(parts) : undefined);
+    if (tid === undefined) continue;
+    if (dep === undefined || (net.get(`${dep}|${x.devise}`) ?? -1) < 0) controlerGel(tid);
+    controlerAttente(tid);   // P9 : opération soupçonnée en attente de la déclaration
   }
   // Audit du 21/11/2026, F11 (registre T210) : un compte de dépôt ne passe pas en solde négatif, sauf compte courant à « Solde négatif = Oui » (S27-4)
   const effets = new Map<string, number>();
@@ -2490,10 +2498,11 @@ export function calculRuptureDat(x: Pick<DepotTerme, "montant" | "tauxInteret" |
  *  (décision du porteur, 19/11/2026), chaque DAT validé dont l'échéance est atteinte : intérêt du contrat en charge (612 de sa durée), retenue de 20 %
  *  des personnes physiques au 433, intérêt net au compte émetteur (décision du porteur, 19/11/2026) ; sans reconduction, le compte DAT (340) est soldé
  *  vers le compte émetteur (statut echu) ; avec reconduction, le capital repart pour la même durée, au même taux, sous un nouveau certificat.
- *  Un DAT dont le titulaire a ses avoirs gelés (écart E10) attend. Mêmes règles que serveur/noyau/depots_terme.py (traiter_echeances). */
+ *  Titulaire gelé : l'échéance passe de même, les sommes vont sur ses comptes, qui restent gelés (loi 22/068, art. 164 ; registre T307).
+ *  Mêmes règles que serveur/noyau/depots_terme.py (traiter_echeances). */
 function traiterEcheancesDat(j: Journee) {
   for (;;) {
-    const echus = E.depotsTerme.filter((x) => x.statut === "valide" && x.dateEcheance <= j.date && !E.gels.some((g) => g.tiersId === x.tiersId && !g.leveLe))
+    const echus = E.depotsTerme.filter((x) => x.statut === "valide" && x.dateEcheance <= j.date)
       .sort((a, b) => a.dateEcheance.localeCompare(b.dateEcheance) || a.id - b.id);
     if (!echus.length) return;
     for (const x of echus) {
@@ -2696,9 +2705,10 @@ function clorePlan(x: PlanEpargne, j: Journee, jour: string, statut: "termine" |
   Object.assign(x, { statut, dateFinReelle: jour, interetVerse: r.interet, irc: r.irc, montantVerse: r.montantAVerser, ecritureFinId: e?.id ?? null });
   return r;
 }
-/** À l'ouverture de journée (comme les DAT, registre S65-9) : un plan dont la fin est atteinte est clos (registre S69-7). Titulaire gelé : il attend. */
+/** À l'ouverture de journée (comme les DAT, registre S65-9) : un plan dont la fin est atteinte est clos (registre S69-7). Titulaire gelé : le plan est clos
+ *  de même, les sommes vont sur son compte épargne, qui reste gelé (loi 22/068, art. 164 ; registre T307). */
 function traiterFinsPlans(j: Journee) {
-  for (const x of E.plansEpargne.filter((y) => y.statut === "en_cours" && y.dateFin <= j.date && !E.gels.some((g) => g.tiersId === y.tiersId && !g.leveLe)))
+  for (const x of E.plansEpargne.filter((y) => y.statut === "en_cours" && y.dateFin <= j.date))
     clorePlan(x, j, x.dateFin, "termine");
 }
 const FILTRES_PLAN = ["toutes", "non_cotisees", "cotisees", "arrieres_non_cotisees", "arrieres_cotisees", "echues_non_cotisees", "echues_cotisees"];
@@ -2804,6 +2814,7 @@ const plansEpargne = {
     if (x.statut !== "en_cours") throw new ErreurMetier("Ce plan n'est plus en cours.");
     const j = journees.courante();
     if (!j || j.statut !== "ouverte") throw new ErreurMetier("Aucune journée ouverte (Administration > Journée).");
+    controlerGel(x.tiersId);   // la rupture est un ordre du client : refusée pendant le gel (art. 158 bis) ; seule la fin du plan passe (art. 164)
     clorePlan(x, j, j.date, "rompu"); enregistrer(); return vuePlan(x);
   },
 };

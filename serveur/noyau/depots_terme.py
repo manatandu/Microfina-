@@ -329,18 +329,16 @@ def traiter_echeances(u: dict, journee: dict) -> int:
     - avec reconduction, le capital reste au compte DAT et repart pour la même durée, au même taux, sous un nouveau certificat :
       l'ancien passe à reconduit, le nouveau est validé d'office (aucun argent ne bouge). Un DAT dont plusieurs échéances sont passées
       est reconduit autant de fois qu'il le faut.
-    Un DAT dont le titulaire a ses avoirs gelés (écart E10) attend : il ne bloque pas l'ouverture. Rend le nombre de DAT traités."""
-    from .gel import gel_actif
+    Titulaire aux avoirs gelés : l'échéance passe comme pour un autre client, reconduction selon le contrat ; le capital et l'intérêt net vont sur
+    ses comptes, qui restent gelés (loi 22/068, art. 164 ; registre T307). Rend le nombre de DAT traités."""
     jour = date.fromisoformat(str(journee["date"]))
-    n, attente = 0, [0]          # attente : DAT gelés, laissés pour une prochaine ouverture
+    n = 0
     while True:
         echus = lignes("""select * from depot_terme where institution_id = %s and agence_id = %s and statut = 'valide' and date_echeance <= %s
-                          and not (id = any(%s)) order by date_echeance, id for update""", (u["institution_id"], u["agence_id"], jour, attente))
+                          order by date_echeance, id for update""", (u["institution_id"], u["agence_id"], jour))
         if not echus:
             return n
         for x in echus:
-            if gel_actif(x["tiers_id"]):
-                attente.append(x["id"]); continue
             dev = x["devise"].strip()
             interet_ = x["montant_interet"]
             irc = int((Decimal(interet_) * taux_irc(x["tiers_id"]) / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))

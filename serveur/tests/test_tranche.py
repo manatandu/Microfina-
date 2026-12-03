@@ -7749,3 +7749,67 @@ def test_pays_obstacle_lbc(clients, journee):
     # la marque retirée : plus de signal
     assert chef.post(f"{L}/pays/{mm['id']}", {**pays, "obstacleLbc": False}, **H).status_code == 200
     assert S not in signaux()[t["id"]]
+
+
+def test_gel_echeances_art164(clients, journee):
+    """Loi 22/068, art. 164 : à l'échéance d'un DAT et à la fin d'un plan d'épargne, contrats nés avant le gel, les sommes dues sont versées sur les
+    comptes gelés du client et deviennent elles-mêmes gelées ; tout autre débit reste refusé (art. 158 bis). Registre T307."""
+    from noyau.bd import une
+    from noyau.depots_terme import traiter_echeances
+    from noyau.plans_epargne import traiter_fins
+    from noyau.gel import controler_lignes
+    from noyau.bd import ErreurMetier
+    j, _ = journee
+    chef, agent, caisse, conf = clients["chef"], clients["agent"], clients["caisse"], clients["conf"]
+    base_p = {"famille": "EPARGNE", "devise": "CDF", "soldeMinimum": 0, "operer": True, "depotCheque": False, "caution": False, "nantissement": False,
+              "calculerInteret": True, "soldeNegatif": False, "repartitionGroupe": False, "actif": True}
+    assert chef.post("/api/produits-epargne", {**base_p, "numero": 6, "code": "DAT", "libelle": "Dépôt à terme", "nbMaxComptes": 2, "tauxNegociable": True}, **H).status_code == 200
+    for numero, code in ((7, "PE"), (8, "PE2")):
+        assert chef.post("/api/produits-epargne", {**base_p, "numero": numero, "code": code, "libelle": f"Plan épargne {code}", "nbMaxComptes": 1, "tauxInteret": "6"},
+                         **H).status_code == 200
+    pr = {x["code"]: x["id"] for x in chef.get("/api/produits-epargne").json()["produits"]}
+    assert chef.post("/api/parametrage-epargne", {"onglet": "DAT", "produitId": pr["DAT"], "compteLie": "340"}, **H).status_code == 200
+    for code in ("PE", "PE2"):
+        assert chef.post("/api/parametrage-epargne", {"onglet": "Epargne", "produitId": pr[code], "compteLie": "354"}, **H).status_code == 200
+    kalala = T("0412-000318"); em = C("0412-000318-02")
+    solde = lambda c: ident("select coalesce(sum(case sens when 'C' then montant_devise else -montant_devise end), 0) from ligne_ecriture where contrat_ref = %s", (f"depot:{c}",))
+    # avant le gel : un DAT d'un an non reconduit, échu le 05/11/2026 ; un plan d'un an cotisé, fini le 05/11/2026 ; un plan en cours
+    cdat = agent.post("/api/epargne/comptes", {"cle": cle(), "tiersId": kalala, "produitId": pr["DAT"]}, **H).json()["id"]
+    x = agent.post("/api/epargne/dat", {"cle": cle(), "produitId": pr["DAT"], "tiersId": kalala, "compteEmetteurId": em, "compteDatId": cdat, "montant": 1000000,
+                                        "duree": 12, "tauxInteret": "7,5", "tauxPenalite": "2", "aEcheance": True, "dateDepot": "2025-11-05", "observation": "",
+                                        "reconduction": False}, **H).json()
+    assert chef.post(f"/api/epargne/dat/{x['id']}/validation", **H).status_code == 200
+    cpl, cpl2 = (agent.post("/api/epargne/comptes", {"cle": cle(), "tiersId": kalala, "produitId": pr[code]}, **H).json()["id"] for code in ("PE", "PE2"))
+    plan = {"tiersId": kalala, "produitId": pr["PE"], "compteEpargneId": em, "duree": 12, "periodicite": "M", "montant": 100000, "modeReglement": "CHEQUE"}
+    y = agent.post("/api/epargne/plans", {"cle": cle(), **plan, "comptePlanId": cpl, "dateDebut": "2025-11-05"}, **H).json()
+    tous = [l["id"] for l in agent.get(f"/api/epargne/plans/{y['id']}/tableau", **H).json()["lignes"]]
+    assert agent.post(f"/api/epargne/plans/{y['id']}/cotisations", {"echeances": tous}, **H).status_code == 200
+    z = agent.post("/api/epargne/plans", {"cle": cle(), **plan, "produitId": pr["PE2"], "comptePlanId": cpl2}, **H).json()
+    assert agent.post(f"/api/epargne/plans/{z['id']}/cotisations", {"echeances": [agent.get(f"/api/epargne/plans/{z['id']}/tableau", **H).json()["lignes"][0]["id"]]},
+                      **H).status_code == 200
+    g = conf.post("/api/conformite/gels", {"membre": "0412-000318", "source": "conasafic", "decisionReference": "CONASAFIC/2026/031", "decisionLe": "2026-11-05",
+                                           "motif": "Inscription sur la liste nationale"}, **H).json()
+    avant = solde(em)
+    u = une("select * from utilisateur where login = 'jpmukendi'")
+    # Échéance du DAT : capital et intérêt net (75 000 - 15 000 de retenue) au compte émetteur, qui reste gelé
+    assert traiter_echeances(u, {"id": j["id"], "date": j["date"]}) == 1
+    d = une("select * from depot_terme where id = %s", (x["id"],))
+    assert (d["statut"], d["irc"], d["montant_verse"], solde(cdat)) == ("echu", 15000, 1060000, 0)
+    assert solde(em) - avant == 1060000
+    # Fin du plan : versé et intérêts nets au compte épargne
+    assert traiter_fins(u, {"id": j["id"], "date": j["date"]}) == 1
+    assert (une("select statut from plan_epargne where id = %s", (y["id"],))["statut"], solde(cpl)) == ("termine", 0)
+    assert solde(em) - avant == 1060000 + 1231200
+    # les sommes versées sont gelées : retrait refusé, rupture du plan en cours refusée, virement entre ses comptes refusé
+    r = caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": em, "montant": 1000000, "coupures": {"10000": 1}}, **H)
+    assert r.status_code == 422 and "Avoirs gelés" in r.json()["message"], r.content
+    r = agent.post(f"/api/epargne/plans/{z['id']}/rupture", {}, **H)
+    assert r.status_code == 422 and "Avoirs gelés" in r.json()["message"], r.content
+    entre = [{"compte": "330", "contrat": f"depot:{em}", "sens": "D", "devise": "CDF", "montant": 1000}, {"compte": "354", "contrat": f"depot:{cpl}", "sens": "C", "devise": "CDF", "montant": 1000}]
+    with pytest.raises(ErreurMetier, match="Avoirs gelés"):
+        controler_lignes(entre, u, "compte_a_compte")
+    controler_lignes(entre, u, "dat_echeance")                                  # la même écriture, à l'échéance : les sommes restent au client
+    # à l'échéance, un débit que la même écriture ne rend pas aux comptes du client reste refusé
+    with pytest.raises(ErreurMetier, match="Avoirs gelés"):
+        controler_lignes([{**entre[0]}, {"compte": "433", "sens": "C", "devise": "CDF", "montant": 1000}], u, "dat_echeance")
+    assert balance_equilibree(clients["compta"]) and g["id"]

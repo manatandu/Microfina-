@@ -294,20 +294,20 @@ def rompre(u, pid: int, d) -> dict:
     j = journee_courante(u)
     if not j or j["statut"] != "ouverte":
         raise ErreurMetier("Aucune journée ouverte (Administration > Journée).")
+    from .gel import controler_gel
+    controler_gel(x["tiers_id"], u)          # la rupture est un ordre du client : refusée pendant le gel (art. 158 bis) ; seule la fin du plan passe (art. 164)
     clore(u, x, j, date.fromisoformat(j["date"]), "rompu")
     return vue(plan_de(u, pid))
 
 
 def traiter_fins(u: dict, journee: dict) -> int:
     """À l'ouverture de journée, comme les DAT (registre S65-9) : un plan dont la date de fin est atteinte est clos ; le versé et les intérêts acquis,
-    nets de la retenue, vont au compte épargne (registre S69-7). Titulaire aux avoirs gelés : le plan attend (écart E10)."""
-    from .gel import gel_actif
+    nets de la retenue, vont au compte épargne (registre S69-7). Titulaire aux avoirs gelés : le plan est clos de même, les sommes vont sur son compte
+    épargne, qui reste gelé (loi 22/068, art. 164 ; registre T307)."""
     jour = date.fromisoformat(str(journee["date"]))
     n = 0
     for x in lignes("""select * from plan_epargne where institution_id = %s and agence_id = %s and statut = 'en_cours' and date_fin <= %s order by date_fin, id for update""",
                     (u["institution_id"], u["agence_id"], jour)):
-        if gel_actif(x["tiers_id"]):
-            continue
         clore(u, x, journee, x["date_fin"], "termine")
         n += 1
     return n

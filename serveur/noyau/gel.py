@@ -26,18 +26,35 @@ def controler_gel(tid: int, u: dict | None = None) -> None:
                            f"{g['decision_le'].strftime('%d/%m/%Y')}). Loi 22/068, art. 158 bis ; loi 22/069, art. 73.")
 
 
-def controler_lignes(lignes_ecr: list[dict], u: dict | None = None) -> None:
-    """Appelé par poster : un débit sur un compte de dépôt ou sur les parts d'un client gelé est refusé, d'où qu'il vienne"""
+# Loi 22/068, art. 164 : à l'échéance d'un DAT et à la fin d'un plan d'épargne (contrats nés avant le gel), les sommes dues sont versées sur les comptes
+# gelés et deviennent elles-mêmes gelées (registre T307)
+VERSEMENTS_ART164 = ("dat_echeance", "plan_fin")
+
+
+def controler_lignes(lignes_ecr: list[dict], u: dict | None = None, evenement: str | None = None) -> None:
+    """Appelé par poster : un débit sur un compte de dépôt ou sur les parts d'un client gelé est refusé, d'où qu'il vienne.
+    Seule exception (loi 22/068, art. 164) : l'échéance d'un DAT et la fin d'un plan d'épargne, quand la même écriture crédite au moins autant
+    les comptes de dépôt du même client, dans la même devise : les sommes restent sur ses comptes gelés. Tout autre débit reste refusé,
+    virement entre ses propres comptes compris."""
+    tiers_du = lambda c: (une("select tiers_id from compte_depot where id = %s", (int(c[6:]),)) or {}).get("tiers_id")
+    net: dict[tuple[int, str], int] = {}
+    if evenement in VERSEMENTS_ART164:
+        for l in lignes_ecr:
+            c = str(l.get("contrat") or "")
+            t = tiers_du(c) if c.startswith("depot:") else None
+            if t:
+                net[(t, l["devise"])] = net.get((t, l["devise"]), 0) + (l["montant"] if l["sens"] == "C" else -l["montant"])
     for l in lignes_ecr:
         c = str(l.get("contrat") or "")
         if l["sens"] != "D":
             continue
         from .soupcons import controler_attente     # P9 : opération soupçonnée, en attente de la déclaration (Instr. BCC 15, art. 36, 4e tiret)
         if c.startswith("depot:"):
-            t = une("select tiers_id from compte_depot where id = %s", (int(c[6:]),))
+            t = tiers_du(c)
             if t:
-                controler_gel(t["tiers_id"], u)
-                controler_attente(t["tiers_id"])
+                if net.get((t, l["devise"]), -1) < 0:
+                    controler_gel(t, u)
+                controler_attente(t)
         elif c.startswith("parts:"):
             controler_gel(int(c[6:]), u)
             controler_attente(int(c[6:]))

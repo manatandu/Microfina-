@@ -2011,7 +2011,7 @@ def poster(u: dict, *, journal: str, journee_id: int, libelle: str, piece: str, 
     if not j or j["statut"] != "ouverte":
         raise ErreurMetier("Journée fermée : aucune écriture possible.")
     from .gel import controler_lignes
-    controler_lignes(lignes_ecr, u)    # écart E10 : rien ne sort des comptes d'un client gelé
+    controler_lignes(lignes_ecr, u, evenement)    # écart E10 : rien ne sort des comptes d'un client gelé ; art. 164 : échéance DAT, fin de plan
     controler_soldes_depot(lignes_ecr)
     jid = valeur("select id from journal where institution_id = %s and code = %s and actif and not supprime", (u["institution_id"], journal))
     if jid is None:

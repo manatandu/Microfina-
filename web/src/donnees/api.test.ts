@@ -2048,6 +2048,50 @@ describe("journée de guichet", () => {
     expect(await soldeCdfGrandLivre()).toBe(0);
   });
 
+  it("gel et contrats antérieurs (loi 22/068, art. 164 ; registre T307) : échéance du DAT et fin du plan versées sur les comptes gelés ; tout autre débit refusé, comme le serveur", async () => {
+    await connecter("jpmukendi");
+    await api.journees.ouvrir("2026-11-05");
+    const base = { famille: "EPARGNE", devise: "CDF", soldeMinimum: 0, nbMaxComptes: 1, operer: true, depotCheque: false, caution: false, nantissement: false,
+      calculerInteret: true, soldeNegatif: false, repartitionGroupe: false, actif: true };
+    await api.produitsEpargne.enregistrer({ ...base, numero: 6, code: "DAT", libelle: "Dépôt à terme", tauxNegociable: true });
+    for (const [numero, code] of [[7, "PE"], [8, "PE2"]] as const) await api.produitsEpargne.enregistrer({ ...base, numero, code, libelle: `Plan épargne ${code}`, tauxInteret: "6" });
+    const pr = Object.fromEntries((await api.produitsEpargne.lire()).produits.map((x) => [x.code, x.id]));
+    await api.parametrageEpargne.enregistrer({ onglet: "DAT", produitId: pr.DAT!, compteLie: "340" });
+    for (const code of ["PE", "PE2"]) await api.parametrageEpargne.enregistrer({ onglet: "Epargne", produitId: pr[code]!, compteLie: "354" });
+    // avant le gel : un DAT non reconduit échu le 06/11/2026, un plan fini le 06/11/2026, un plan en cours
+    await connecter("bkasongo");
+    const g = (await api.depotsTerme.produits())[0]!;
+    const cdat = await api.comptesEpargne.ouvrir({ cle: cle(), tiersId: 1, produitId: g.id });
+    const em = (await api.tiers.comptes(1)).find((c) => c.devise === "CDF" && c.intitule !== "Dépôt à terme")!;
+    const d = await api.depotsTerme.mettreEnPlace({ cle: cle(), produitId: g.id, tiersId: 1, compteEmetteurId: em.id, compteDatId: cdat.id, montant: 1000000, duree: 12,
+      tauxInteret: "7,5", tauxPenalite: "2", aEcheance: true, dateDepot: "2025-11-06", observation: "", reconduction: false });
+    const cpl = await api.comptesEpargne.ouvrir({ cle: cle(), tiersId: 1, produitId: pr.PE! }), cpl2 = await api.comptesEpargne.ouvrir({ cle: cle(), tiersId: 1, produitId: pr.PE2! });
+    const plan = { tiersId: 1, compteEpargneId: em.id, duree: 12, periodicite: "M", montant: 100000, modeReglement: "CHEQUE" };
+    const y = await api.plansEpargne.creer({ cle: cle(), ...plan, produitId: pr.PE!, comptePlanId: cpl.id, dateDebut: "2025-11-06" });
+    await api.plansEpargne.cotiser(y.id, { echeances: (await api.plansEpargne.tableau(y.id)).lignes.map((l) => l.id) });
+    const z = await api.plansEpargne.creer({ cle: cle(), ...plan, produitId: pr.PE2!, comptePlanId: cpl2.id });
+    await api.plansEpargne.cotiser(z.id, { echeances: [(await api.plansEpargne.tableau(z.id)).lignes[0]!.id] });
+    await connecter("jpmukendi"); await api.depotsTerme.valider(d.id);
+    await connecter("rngoy");
+    await api.conformite.geler({ membre: "0412-000318", source: "conasafic", decisionReference: "CONASAFIC/2026/031", decisionLe: "2026-11-05", motif: "Inscription sur la liste nationale" });
+    const solde = async (id: number) => (await api.tiers.comptes(1)).find((c) => c.id === id)!.solde;
+    const avant = await solde(em.id);
+    await connecter("jpmukendi");
+    _etat().institution.journeeMax = 2;
+    await api.journees.ouvrir("2026-11-06");
+    // capital et intérêt net du DAT (1 000 000 + 75 000 - 15 000), versé et intérêts nets du plan (1 231 200), au compte épargne qui reste gelé
+    const E = _etat();
+    expect([E.depotsTerme.find((x) => x.id === d.id)!.statut, E.plansEpargne.find((x) => x.id === y.id)!.statut]).toEqual(["echu", "termine"]);
+    expect([await solde(em.id) - avant, await solde(cdat.id), await solde(cpl.id)]).toEqual([1060000 + 1231200, 0, 0]);
+    // les sommes versées sont gelées : rupture du plan en cours refusée ; une écriture entre ses propres comptes refusée
+    await connecter("bkasongo");
+    await expect(api.plansEpargne.rompre(z.id)).rejects.toThrow("Avoirs gelés");
+    const j = E.journees.at(-1)!, ligne = (compte: string, sens: "D" | "C", contrat: string) => ({ compte, sens, devise: "CDF" as const, montant: 1000, montantCdf: 1000, contrat });
+    expect(() => _poster({ journal: "OD", journeeId: j.id, libelle: "Essai", piece: "ESSAI-164", saisiPar: 1, validePar: 2,
+      lignes: [ligne("330", "D", `depot:${em.id}`), ligne("354", "C", `depot:${cpl.id}`)] })).toThrow("Avoirs gelés");
+    expect(await soldeCdfGrandLivre()).toBe(0);
+  });
+
   it("dépôt à terme (S65, S66) : mise en place, calculs, validation par une autre personne, écriture du compte émetteur au compte DAT (registre S65-1 à S65-8)", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");
