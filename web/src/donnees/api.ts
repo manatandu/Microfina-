@@ -1323,6 +1323,7 @@ const droitParametrage = () => exiger("chef_agence");   // profil habilité : à
 // Écart E14 : fondement de chaque frais (Instr. BCC 40, art. 8 et 12 ; loi 002/2002, art. 22). Mêmes règles que noyau/frais.py.
 export const FONDEMENTS_FRAIS: Record<string, string> = { part_sociale: "Part sociale (loi 002/2002, art. 22, 2°)",
   droit_adhesion: "Droit d'adhésion fixé par l'Assemblée générale (loi 002/2002, art. 22, 5°)", autorisation_bcc: "Autre frais, autorisé par la BCC (Instr. BCC 40, art. 12)" };
+const MSG_OUVERTURE_GRATUITE = "Aucun frais à l'ouverture de compte : service gratuit sans condition (Instr. BCC 37, art. 3 ; annexe, point 1). À l'adhésion, seuls la part sociale et le droit d'adhésion d'une coopérative se perçoivent (loi 002/2002, art. 22, 2° et 5°).";
 type SaisieFrais = { typeOperation: string; libelle: string; fondement?: string; autorisationBcc?: string };
 function controlerFrais(d: SaisieFrais) {
   const t = d.typeOperation.trim(), l = d.libelle.trim(), fo = (d.fondement ?? "").trim(), au = (d.autorisationBcc ?? "").trim();
@@ -1336,6 +1337,7 @@ function controlerFrais(d: SaisieFrais) {
   if ((fo === "part_sociale" || fo === "droit_adhesion") && !estCoopec())
     throw new ErreurMetier("Part sociale et droit d'adhésion : propres aux coopératives (loi 002/2002, art. 22). Sinon, autorisation de la BCC (Instr. BCC 40, art. 12).");
   if (fo === "droit_adhesion" && t !== "ADHESION") throw new ErreurMetier("Le droit d'adhésion se perçoit à l'adhésion (loi 002/2002, art. 22, 5°).");
+  if (t === "ADHESION" && fo === "autorisation_bcc") throw new ErreurMetier(MSG_OUVERTURE_GRATUITE);   // registre T350 : l'ouverture de compte est gratuite sans condition
   if (fo === "autorisation_bcc" && !au) throw new ErreurMetier("Frais hors de la liste de l'Instr. BCC 40 : la référence de l'autorisation préalable de la BCC est obligatoire (art. 12).");
   return { typeOperation: t, libelle: l, fondement: fo, autorisationBcc: fo === "autorisation_bcc" ? au : "" };
 }
@@ -1447,7 +1449,8 @@ const parametrage = {
     exiger();
     const t = E.tiers.find((x) => x.id === tiersId);
     if (!t) return [];
-    return E.paramAdhesion.filter((p) => TYPES_MEMBRE[p.typeMembre] === t.type).map((p) => ({
+    // Registre T350 : hors la part, seul le droit d'adhésion d'une coopérative se perçoit à l'adhésion (Instr. BCC 37, art. 3 ; loi 002/2002, art. 22, 5°)
+    return E.paramAdhesion.filter((p) => TYPES_MEMBRE[p.typeMembre] === t.type && (estPart(p.compte) || (estCoopec() && fraisDe(p.fraisId).fondement === "droit_adhesion"))).map((p) => ({
       fraisId: p.fraisId, libelle: fraisDe(p.fraisId).libelle, compte: estPart(p.compte) ? compteParts(t) : p.compte,   // registre S16-13
       montant: estPart(p.compte) ? p.valeur : E.fraisClient.find((x) => x.tiersId === tiersId && x.fraisId === p.fraisId)?.montant ?? p.valeur, part: estPart(p.compte),
     }));

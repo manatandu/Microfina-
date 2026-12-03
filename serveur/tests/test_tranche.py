@@ -775,6 +775,34 @@ def test_adhesion_apres_visa(clients, journee):
     assert balance_equilibree(caisse)
 
 
+def test_ouverture_compte_gratuite(clients, journee):
+    """V018-1 : l'ouverture de compte est gratuite sans condition (Instr. BCC 37, art. 3 ; annexe, point 1) ; à l'adhésion, seuls la part sociale et
+    le droit d'adhésion d'une coopérative se perçoivent (loi 002/2002, art. 22, 2° et 5°) ; registre T350"""
+    from django.db import transaction
+    from noyau.bd import executer, valeur
+    caisse, chef, agent = clients["caisse"], clients["chef"], clients["agent"]
+    r = chef.post("/api/parametrage/frais", {"typeOperation": "ADHESION", "libelle": "Frais d'ouverture", "fondement": "autorisation_bcc", "autorisationBcc": "BCC/DSIF/2026/040"}, **H)
+    assert r.status_code == 422 and "Aucun frais à l'ouverture de compte" in r.json()["message"] and "Instr. BCC 37, art. 3" in r.json()["message"], r.content
+    f = chef.post("/api/parametrage/frais", {"typeOperation": "ADHESION", "libelle": "Droit d'entrée", "fondement": "droit_adhesion"}, **H).json()
+    chef.post("/api/parametrage/frais-adhesion", {"fraisId": f["id"], "nature": "Montant", "valeur": 200000, "compte": "72890000", "typesMembre": ["Physique"]}, **H)
+    with pytest.raises(Exception, match="frais_adhesion_gratuite"), transaction.atomic():      # la base refuse aussi un frais d'ouverture nouveau
+        executer("insert into frais (institution_id, type_operation, libelle, fondement, autorisation_bcc) select institution_id, 'ADHESION', 'Carnet', 'autorisation_bcc', 'X' from frais where id = %s", (f["id"],))
+    # Un frais d'adhésion ancien, sans fondement, n'est plus encaissé
+    ancien = valeur("insert into frais (institution_id, type_operation, libelle) select institution_id, 'ADHESION', 'Carnet' from frais where id = %s returning id", (f["id"],))
+    executer("insert into parametrage_frais_adhesion (frais_id, type_membre, nature, valeur, compte) values (%s, 'physique', 'montant', 300000, '72890000')", (ancien,))
+    t = agent.post("/api/tiers", {**FICHE, "nom": "Tshala", "postnom": "Muana", "prenom": "Marie", "naissance": "1990-02-01", "pieceType": "Carte d'électeur",
+                                  "pieceNumero": "1-0412-0998", "pieceExpire": "2031-01-01", "adresse": "Matete"}, **H).json()
+    assert chef.post(f"/api/tiers/{t['id']}/visa", **H).status_code == 200
+    assert [x["libelle"] for x in chef.get(f"/api/tiers/{t['id']}/frais").json()] == ["Part sociale standard", "Droit d'entrée"]
+    assert caisse.post("/api/guichet/adhesions", {"cle": cle(), "tiersId": t["id"], "parts": 3, "depot": 0, "coupures": {"5000": 2, "1000": 4}}, **H).status_code == 200
+    assert ident("select sum(montant_devise) from ligne_ecriture l join compte c on c.id = l.compte_id where c.numero like '728%%'") == 200000
+    # Dans une institution de microfinance, aucun frais ne se perçoit à l'adhésion
+    executer("update institution set profil = 'societe_microfinance'")
+    assert [x["libelle"] for x in chef.get(f"/api/tiers/{T('0412-000318')}/frais").json()] == ["Part sociale standard"]
+    executer("update institution set profil = 'coopec'")
+    assert balance_equilibree(caisse)
+
+
 def test_fermeture(clients, journee):
     caisse, chef = clients["caisse"], clients["chef"]
     j, s = journee

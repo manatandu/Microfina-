@@ -319,6 +319,12 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Loi 22/068, art. 163 (non modifié par la loi 25/048) | Virement ordonné par un client au profit d'une personne gelée : suspendu, fonds gelés, CONASAFIC informé sans délai ; virement reçu d'une personne gelée : suspendu, requérant et CENAREF informés ; exécution sur décision de l'autorité judiciaire | E10 Gel des avoirs ; S116 ; S53 ; opérations en attente | gel.controler_virement, informer_suspension, executer_suspension ; operations_compta et banque_operations (saisie, visa, validation) ; statut « suspendue » et colonnes gel_* (migration 0246) ; GelAvoirs.tsx ; OperationsEnAttente.tsx ; miroir api.ts (registre T309) | en place |
 | Loi 22/068, art. 92 bis, al. 3 (loi 25/048) | Déclaration systématique de toute opération, une ou plusieurs liées, au seuil de l'art. 23, al. 1 | Examen renforcé, onglet Déclarations systématiques | declarations_systematiques._mouvements (virements entre comptes : au moins deux contrats de clients, sans caisse ni banque ; mode « Virement entre comptes ») ; miroir api.ts mouvementsSystematiques (registre T310) | en place |
 
+## TEG, conditions de banque, services gratuits (lu le 03/12/2026, domaine E1)
+
+| Réf. | Exigence | Module | Mise en œuvre | Statut |
+|---|---|---|---|---|
+| Instr. BCC 37, art. 2 et 3, annexe, point 1 ; loi 002/2002, art. 22, 2° et 5° | Ouverture de compte gratuite sans condition ; à l'adhésion, seuls la part sociale et le droit d'adhésion d'une coopérative | S16 Frais, S41 Frais liés, S73 et S56 Adhésion | frais.controler_frais et frais_lies ; contrainte frais_adhesion_gratuite (migration 0256) ; api.ts, controlerFrais et fraisLies (registre T350) | lu le 03/12/2026, en place |
+
 ## Sources retenues (21/11/2026)
 
 Décision du porteur : les lois internes et les Instructions de la BCC seulement. Les lignes qui citent l'Acte uniforme OHADA sur les coopératives (AUSCOOP) ne sont plus des exigences ; les règles qui n'avaient que lui pour base sont retirées (registre T63, T68, T73).

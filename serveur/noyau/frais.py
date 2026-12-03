@@ -13,6 +13,8 @@ GRATUITS = {"DEPOT": "dépôt d'espèces", "RETRAIT": "retrait d'espèces", "OUV
 # avec le produit de crédit (produits_credit.py) ; ici, hors part et droit d'adhésion, un frais exige l'autorisation préalable de la BCC.
 FONDEMENTS = {"part_sociale": "Part sociale (loi 002/2002, art. 22, 2°)", "droit_adhesion": "Droit d'adhésion fixé par l'Assemblée générale (loi 002/2002, art. 22, 5°)",
               "autorisation_bcc": "Autre frais, autorisé par la BCC (Instr. BCC 40, art. 12)"}
+MSG_OUVERTURE_GRATUITE = ("Aucun frais à l'ouverture de compte : service gratuit sans condition (Instr. BCC 37, art. 3 ; annexe, point 1). "
+                          "À l'adhésion, seuls la part sociale et le droit d'adhésion d'une coopérative se perçoivent (loi 002/2002, art. 22, 2° et 5°).")
 NATURES = {"Montant": "montant", "Taux": "taux"}   # registre S16-2 : Taux = pourcentage du montant de l'opération
 TYPES_MEMBRE = {"Physique": "physique", "Personne morale": "morale", "Groupe": "groupe"}   # les trois types de client (p. 47)
 
@@ -66,6 +68,8 @@ def controler_frais(u, d) -> tuple[str, str, str, str | None]:
         raise ErreurMetier("Part sociale et droit d'adhésion : propres aux coopératives (loi 002/2002, art. 22). Sinon, autorisation de la BCC (Instr. BCC 40, art. 12).")
     if fo == "droit_adhesion" and t != "ADHESION":
         raise ErreurMetier("Le droit d'adhésion se perçoit à l'adhésion (loi 002/2002, art. 22, 5°).")
+    if t == "ADHESION" and fo == "autorisation_bcc":                  # registre T350 : l'ouverture de compte est gratuite sans condition
+        raise ErreurMetier(MSG_OUVERTURE_GRATUITE)
     if fo == "autorisation_bcc" and not au:
         raise ErreurMetier("Frais hors de la liste de l'Instr. BCC 40 : la référence de l'autorisation préalable de la BCC est obligatoire (art. 12).")
     return t, l, fo, au if fo == "autorisation_bcc" else None
@@ -272,7 +276,9 @@ def frais_lies(u, tid: int) -> list[dict]:
                      from parametrage_frais_adhesion p join frais f on f.id = p.frais_id
                      join tiers t on t.type = p.type_membre and t.institution_id = f.institution_id
                      left join frais_client fc on fc.tiers_id = t.id and fc.frais_id = f.id
-                     where t.id = %s and p.supprime_le is null and f.supprime_le is null order by p.id""", (tid,))
+                     where t.id = %s and p.supprime_le is null and f.supprime_le is null
+                       and (p.compte like '103%%' or (f.fondement = 'droit_adhesion' and %s)) order by p.id""", (tid, est_coopec(u)))
+    # Registre T350 : hors la part, seul le droit d'adhésion d'une coopérative se perçoit à l'adhésion (Instr. BCC 37, art. 3 ; loi 002/2002, art. 22, 5°)
     # La ligne de part prend le compte 103 de la nature juridique du membre (registre S16-13)
     return [{**r, "compte": compte_parts(t)} if r["part"] else r for r in l] if t else l
 

@@ -2354,6 +2354,27 @@ describe("journée de guichet", () => {
     await expect(api.parametrage.modifierFraisClient(t.id, [{ fraisId: f.id, montant: 100000 }])).rejects.toThrow("déjà encaissée");
   });
 
+  it("V018-1 : ouverture de compte gratuite ; à l'adhésion, seuls la part sociale et le droit d'adhésion d'une coopérative (Instr. BCC 37, art. 3 ; loi 002/2002, art. 22 ; registre T350), comme le serveur", async () => {
+    await connecter("bkasongo");
+    const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Tshala", postnom: "Muana", prenom: "Marie", naissance: "1990-02-01", pieceType: "Carte d'électeur", pieceNumero: "1-0412-0998", pieceExpire: "2031-01-01", adresse: "Matete" });
+    await journeeOuverte();
+    await connecter("jpmukendi"); await viserClient(t.id);
+    await expect(api.parametrage.creerFrais({ typeOperation: "ADHESION", libelle: "Frais d'ouverture", fondement: "autorisation_bcc", autorisationBcc: "BCC/DSIF/2026/040" }))
+      .rejects.toThrow("Aucun frais à l'ouverture de compte : service gratuit sans condition (Instr. BCC 37, art. 3 ; annexe, point 1).");
+    const f = await api.parametrage.creerFrais({ typeOperation: "ADHESION", libelle: "Droit d'entrée", fondement: "droit_adhesion" });
+    await api.parametrage.parametrerAdhesion({ fraisId: f.id, nature: "Montant", valeur: 200000, compte: "72890000", typesMembre: ["Physique"] });
+    // Un frais d'adhésion ancien, sans fondement, n'est plus encaissé
+    const e = _etat(), ancien = Math.max(...e.frais.map((x) => x.id)) + 1;
+    e.frais.push({ id: ancien, typeOperation: "ADHESION", libelle: "Carnet" });
+    e.paramAdhesion.push({ id: Math.max(...e.paramAdhesion.map((x) => x.id)) + 1, fraisId: ancien, typeMembre: "Physique", nature: "Montant", valeur: 300000, compte: "72890000" });
+    expect((await api.parametrage.fraisLies(t.id)).map((x) => x.libelle)).toEqual(["Part sociale standard", "Droit d'entrée"]);
+    await connecter("engalula");
+    await api.guichet.adhesion({ cle: cle(), tiersId: t.id, parts: 3, depot: 0, coupures: { 5000: 2, 1000: 4 } });   // 12 000 de parts + 2 000 de droit d'adhésion
+    // Dans une institution de microfinance, aucun frais ne se perçoit à l'adhésion
+    _etat().institution.profil = "societe_microfinance";
+    expect((await api.parametrage.fraisLies(1)).map((x) => x.libelle)).toEqual(["Part sociale standard"]);
+  });
+
   it("profil IMF (S32) : pas de parts sociales (loi 11/020, art. 14 et 15) ; entreprise de micro-crédit sans épargne (art. 12)", async () => {
     await connecter("jpmukendi");
     const i = await api.societe.lire();
