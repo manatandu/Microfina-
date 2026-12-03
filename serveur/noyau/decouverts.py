@@ -38,16 +38,16 @@ def candidats(u, d: date, tid: int | None = None) -> list[dict]:
     return out
 
 
-def tiers_douteux(u, d: date, tid: int | None = None) -> dict[int, str]:
-    """Titulaires d'un compte courant douteux à la date, avec le numéro du compte : créance déjà virée au 39 et pas soldée à la date, ou compte débiteur
-    sans versement depuis plus de 30 jours, pas encore classé. Le compte courant débiteur sans mouvement créditeur significatif de plus de 30 jours est
-    inclus dans les crédits douteux (Instr. BCC 003, art. 7, al. 2)"""
-    out = {r["tiers_id"]: r["numero"] for r in lignes("""select k.tiers_id, k.numero from decouvert_douteux x join compte_depot k on k.id = x.compte_id
+def tiers_douteux(u, d: date, tid: int | None = None) -> dict[int, tuple[str, bool]]:
+    """Titulaires d'un compte courant douteux à la date, avec le numéro du compte et le cas : créance déjà virée au 39 et pas soldée à la date (vrai), ou
+    compte débiteur sans versement depuis plus de 30 jours, pas encore classé (faux). Le compte courant débiteur sans mouvement créditeur significatif de
+    plus de 30 jours est inclus dans les crédits douteux (Instr. BCC 003, art. 7, al. 2)"""
+    out = {r["tiers_id"]: (r["numero"], True) for r in lignes("""select k.tiers_id, k.numero from decouvert_douteux x join compte_depot k on k.id = x.compte_id
                                                           where x.institution_id = %s and x.classe_le <= %s and (x.solde_le is null or x.solde_le > %s)
                                                           and (%s::bigint is null or k.tiers_id = %s) order by x.id""",
                                                        (u["institution_id"], d, d, tid, tid))}
     for c in candidats(u, d, tid):
-        out.setdefault(valeur("select tiers_id from compte_depot where id = %s", (c["compteId"],)), c["numero"])
+        out.setdefault(valeur("select tiers_id from compte_depot where id = %s", (c["compteId"],)), (c["numero"], False))
     return out
 
 

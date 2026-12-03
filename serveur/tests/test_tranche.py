@@ -6022,8 +6022,18 @@ def test_indicateurs_performance(clients, journee):
     assert compta.post("/api/autres/calculs/interets-credits", {"date": "2026-11-05"}, **H).status_code == 200   # intérêts courus non échus : D 3x8, C 71
     assert ident("select interets_courus from credit where id = %s", (cid,)) > 0
     assert ind()["Rendement du portefeuille"][2] == avant["Rendement du portefeuille"][2]                         # pas encore perçus
-    # Écriture de clôture de l'exercice (vidage) : produits soldés par le compte 13 ; les indicateurs n'en tiennent pas compte
+    # Réévaluation des créances rattachées d'un crédit en devise (PCCI § 7.1) : l'écart va au 723, le numérateur ne bouge pas
     util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'"); util["roles"] = ["comptable"]
+    r3x8 = ident("""select c.numero from ligne_ecriture l join compte c on c.id = l.compte_id where l.contrat_ref = %s and c.numero ~ '^3[0-2]8'
+                    order by c.numero limit 1""", (f"credit:{cid}",))
+    avant = ind()
+    ecrire_cloture(util, jid, D(2026, 11, 5), "Réévaluation d'essai", "reevaluation", "reevaluation",
+                   [{"compte": r3x8, "contrat": f"credit:{cid}", "sens": "D", "devise": "USD", "montant": 0, "cdf": 10_000},
+                    {"compte": "723", "sens": "C", "devise": "CDF", "montant": 10_000, "cdf": 10_000}])
+    apres = ind()
+    assert apres["Rendement du portefeuille"][2] == avant["Rendement du portefeuille"][2]                          # toujours les intérêts perçus
+    assert apres["Autosuffisance opérationnelle"][2] == avant["Autosuffisance opérationnelle"][2] + 10_000           # le profit de change est un produit
+    # Écriture de clôture de l'exercice (vidage) : produits soldés par le compte 13 ; les indicateurs n'en tiennent pas compte
     p71 = ident("""select c.numero from ligne_ecriture l join compte c on c.id = l.compte_id join ecriture e on e.id = l.ecriture_id
                    where c.numero like '71%%' and e.date_valeur between '2026-11-01' and '2026-11-05' order by c.numero limit 1""")
     r13 = "130"                                                                                   # résultat net : bénéfice (fin_periode.cloturer)
@@ -6130,11 +6140,14 @@ def test_refinancement_compte_courant_douteux(clients, journee, monkeypatch):
     for m in (dc, ds):
         monkeypatch.setattr(m, "jour", lambda u: D(2026, 12, 20))                   # 45 jours sans versement : crédit douteux (art. 7, al. 2)
     for r in (agent.post("/api/credit/dossiers", corps, **H), approuver()):
-        assert r.status_code == 422 and "compte courant 0412-000319-02" in r.json()["message"] and "art. 5, al. 3" in r.json()["message"], r.content
+        assert r.status_code == 422 and "Le compte courant 0412-000319-02 de ce client est un crédit douteux (débiteur sans versement" in r.json()["message"] \
+            and "art. 5, al. 3" in r.json()["message"], r.content
     c = agent.post("/api/credit/provisions/decouverts/classement", **H).json()["creances"][0]        # viré au 39 : la créance reste due
     assert solde_contrat(f"depot:{kid}", "CDF", "C") == 0
-    for r in (agent.post("/api/credit/dossiers", corps, **H), approuver()):
-        assert r.status_code == 422 and "compte courant 0412-000319-02" in r.json()["message"], r.content
+    for r in (agent.post("/api/credit/dossiers", corps, **H), approuver()):                # le compte n'est plus débiteur : la créance virée au 39 bloque
+        assert r.status_code == 422 and r.json()["message"] == (
+            "La créance du compte courant 0412-000319-02 de ce client, virée en créances douteuses (Instr. BCC 003, art. 7, al. 2), n'est pas recouvrée : "
+            "aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3)."), r.content
     dc.ecrire(util, D(2026, 11, 5), "Versement d'essai", "provision_credit",
               [{"compte": "57000000", "contrat": "", "sens": "D", "devise": "CDF", "montant": 3_000_000},
                {"compte": compte_du_produit(k), "contrat": f"depot:{kid}", "sens": "C", "devise": "CDF", "montant": 3_000_000}])

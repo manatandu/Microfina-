@@ -4633,9 +4633,9 @@ describe("journée de guichet", () => {
     const ce = E.comptes.filter((x) => x.tiersId === modele.tiersId && x.devise === "CDF" && x.id !== k.id).sort((a, b) => a.numero.localeCompare(b.numero))[0]!.id;
     const demander = () => api.dossiers.demander({ produitId: c.produitId, tiersId: modele.tiersId, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1",
       objetId: E.demandes.find((x) => x.tiersId === c.tiersId)!.objetId, compteEpargneId: ce });
-    await expect(demander()).rejects.toThrow("compte courant 0412-000319-09 de ce client est un crédit douteux");   // comme le serveur
-    const x = (await api.decouverts.classer()).creances[0]!;   // viré au 39 : la créance reste due
-    await expect(demander()).rejects.toThrow("art. 5, al. 3");
+    await expect(demander()).rejects.toThrow("Le compte courant 0412-000319-09 de ce client est un crédit douteux (débiteur sans versement");   // comme le serveur
+    const x = (await api.decouverts.classer()).creances[0]!;   // viré au 39 : la créance reste due, le compte n'est plus débiteur
+    await expect(demander()).rejects.toThrow("La créance du compte courant 0412-000319-09 de ce client, virée en créances douteuses (Instr. BCC 003, art. 7, al. 2), n'est pas recouvrée : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).");
     E.ecritures.push({ ...E.ecritures[0]!, id: 9002, numero: "ESSAI-2", journeeId: 9001, libelle: "Versement d'essai", piece: "ESSAI-2",
       lignes: [ligne("570", undefined, "D", 3000000), ligne(k.pcci, `depot:${k.id}`, "C", 3000000)] });
     expect((await api.decouverts.recouvrer(x.id, { montant: 3000000 })).creances).toEqual([]);
@@ -6052,7 +6052,15 @@ describe("journée de guichet", () => {
     await api.finPeriode.passerInteretsCredits({ date: j });   // intérêts courus non échus : D 3x8, C 71
     expect(c.interetsCourus).toBeGreaterThan(0);
     expect((await ind())["Rendement du portefeuille"]![2]).toBe(avant["Rendement du portefeuille"]![2]);   // pas encore perçus
+    // Réévaluation des créances rattachées d'un crédit en devise (PCCI § 7.1) : l'écart va au 723, le numérateur ne bouge pas
     avant = await ind();
+    const r3x8 = E.ecritures.flatMap((e) => e.lignes).find((l) => l.contrat === `credit:${cid}` && /^3[0-2]8/.test(l.compte))!.compte;
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9003, numero: "ESSAI-3", journeeId: jo.id, type: "reevaluation", libelle: "Réévaluation d'essai", piece: "ESSAI-3",
+      lignes: [{ compte: r3x8, contrat: `credit:${cid}`, sens: "D", devise: "USD", montant: 0, montantCdf: 10000 }, { compte: "723", sens: "C", devise: "CDF", montant: 10000, montantCdf: 10000 }] });
+    const reev = await ind();
+    expect(reev["Rendement du portefeuille"]![2]).toBe(avant["Rendement du portefeuille"]![2]);   // toujours les intérêts perçus
+    expect(reev["Autosuffisance opérationnelle"]![2]).toBe(Number(avant["Autosuffisance opérationnelle"]![2]) + 10000);   // le profit de change est un produit
+    avant = reev;
     const ligne = (compte: string, contrat: string | undefined, sens: "D" | "C", montant: number) => ({ compte, contrat, sens, devise: "CDF" as const, montant, montantCdf: montant });
     const p71 = E.ecritures.flatMap((e) => e.lignes).find((l) => l.compte.startsWith("71"))!.compte;
     E.ecritures.push({ ...E.ecritures[0]!, id: 9001, numero: "ESSAI-1", journeeId: jo.id, type: "vidage", libelle: "Vidage d'essai", piece: "ESSAI-1",

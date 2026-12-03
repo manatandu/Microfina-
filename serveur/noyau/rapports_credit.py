@@ -230,13 +230,15 @@ def soldes(u, d: date) -> dict[str, int]:
                                                           group by co.numero""", (u["institution_id"], d))}
 
 
-def mouvements(u, du: date, au: date) -> dict[str, int]:
-    """Mouvements nets (D − C) de la période, en CDF, sans les écritures de clôture de l'exercice (vidage), comme les états financiers"""
+def mouvements(u, du: date, au: date, reevaluation: bool = True) -> dict[str, int]:
+    """Mouvements nets (D − C) de la période, en CDF, sans les écritures de clôture de l'exercice (vidage), comme les états financiers ;
+    sans les écritures de réévaluation des comptes en devises quand reevaluation est faux"""
     return {r["numero"]: int(r["s"]) for r in lignes("""select co.numero, sum(case when l.sens = 'D' then l.montant_cdf else -l.montant_cdf end) as s
                                                           from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte co on co.id = l.compte_id
                                                           join journee_comptable jc on jc.id = e.journee_id
                                                           where e.institution_id = %s and e.date_valeur between %s and %s and jc.statut = 'fermee' and e.type <> 'vidage'
-                                                          group by co.numero""", (u["institution_id"], du, au))}
+                                                            and (%s or e.type <> 'reevaluation')
+                                                          group by co.numero""", (u["institution_id"], du, au, reevaluation))}
 
 
 def debiteurs_contrats(u, d: date) -> dict[str, int]:
@@ -304,8 +306,9 @@ def indicateurs(u, p) -> dict:
     actif0, actif1 = actif(s0, debiteurs_contrats(u, veille)), actif(s1, debiteurs_contrats(u, au))
     actif_moyen = (actif0 + actif1) / 2
     # Intérêts et commissions perçus sur opérations avec la clientèle : le 71, moins les intérêts courus non échus passés aux créances rattachées
-    # (308, 318, 328), pas encore perçus (annexe de l'Instr. BCC 004 ; PCCI, terminologie, « Ratio Rendement du portefeuille »)
-    interets = -classe(mv, ("71",)) - classe(mv, ("308", "318", "328"))
+    # (308, 318, 328), pas encore perçus (annexe de l'Instr. BCC 004 ; PCCI, terminologie, « Ratio Rendement du portefeuille »). La réévaluation
+    # des créances rattachées d'un crédit en devise (PCCI § 7.1) va au 723 ou au 623, pas au 71 : elle reste hors du calcul
+    interets = -classe(mv, ("71",)) - classe(mouvements(u, du, au, False), ("308", "318", "328"))
     dispo = sum(max(v, 0) for k, v in s1.items() if k.startswith(("56", "57")) and len(k) > 2)
     immo = classe(s1, ("2",))
     pct = lambda a, b: round(a * 10000 / b) / 100 if b else None

@@ -384,7 +384,10 @@ def controler_retard(u, tid: int):
             raise ErreurMetier(f"Le crédit {c['numero']} de ce client est en retard de {n} jour{'s' if n > 1 else ''} : aucun nouveau crédit ne peut servir "
                                "à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).")
     from .decouverts import tiers_douteux                             # le compte courant douteux est un crédit douteux (art. 7, al. 2)
-    numero = tiers_douteux(u, j, tid).get(tid)
+    numero, vire = tiers_douteux(u, j, tid).get(tid, ("", False))
+    if numero and vire:
+        raise ErreurMetier(f"La créance du compte courant {numero} de ce client, virée en créances douteuses (Instr. BCC 003, art. 7, al. 2), n'est pas "
+                           "recouvrée : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).")
     if numero:
         raise ErreurMetier(f"Le compte courant {numero} de ce client est un crédit douteux (débiteur sans versement depuis plus de 30 jours, Instr. BCC 003, "
                            "art. 7, al. 2) : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).")

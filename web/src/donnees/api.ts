@@ -4524,7 +4524,8 @@ function controlerRetard(tid: number) {
     const n = etatCredit(c, j).joursRetard;
     if (n > 0) throw new ErreurMetier(`Le crédit ${c.numero} de ce client est en retard de ${n} jour${n > 1 ? "s" : ""} : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).`);
   }
-  const numero = tiersDouteux(j, tid).get(tid);   // le compte courant douteux est un crédit douteux (art. 7, al. 2)
+  const [numero, vire] = tiersDouteux(j, tid).get(tid) ?? ["", false];   // le compte courant douteux est un crédit douteux (art. 7, al. 2)
+  if (numero && vire) throw new ErreurMetier(`La créance du compte courant ${numero} de ce client, virée en créances douteuses (Instr. BCC 003, art. 7, al. 2), n'est pas recouvrée : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).`);
   if (numero) throw new ErreurMetier(`Le compte courant ${numero} de ce client est un crédit douteux (débiteur sans versement depuis plus de 30 jours, Instr. BCC 003, art. 7, al. 2) : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).`);
 }
 function controlerListeRouge(tid: number) {
@@ -5137,14 +5138,14 @@ function candidatsDecouvert(d: string, tid?: number) {
   }).sort((a, b) => a.numero.localeCompare(b.numero));
 }
 /** Titulaires d'un compte courant douteux à la date, avec le numéro du compte : créance déjà virée au 39 et pas soldée à la date, ou compte débiteur sans
- * versement depuis plus de 30 jours, pas encore classé (Instr. BCC 003, art. 7, al. 2). Comme decouverts.tiers_douteux */
+ * versement depuis plus de 30 jours, pas encore classé (Instr. BCC 003, art. 7, al. 2). Le second élément dit si la créance est virée au 39. Comme decouverts.tiers_douteux */
 function tiersDouteux(d: string, tid?: number) {
-  const out = new Map<number, string>();
+  const out = new Map<number, [string, boolean]>();
   for (const x of [...(E.decouvertsDouteux ?? [])].reverse()) {
     const k = E.comptes.find((c) => c.id === x.compteId);
-    if (k && (tid === undefined || k.tiersId === tid) && x.classeLe <= d && (!x.soldeLe || x.soldeLe > d) && !out.has(k.tiersId)) out.set(k.tiersId, k.numero);
+    if (k && (tid === undefined || k.tiersId === tid) && x.classeLe <= d && (!x.soldeLe || x.soldeLe > d) && !out.has(k.tiersId)) out.set(k.tiersId, [k.numero, true]);
   }
-  for (const c of candidatsDecouvert(d, tid)) { const t = E.comptes.find((k) => k.id === c.compteId)!.tiersId; if (!out.has(t)) out.set(t, c.numero); }
+  for (const c of candidatsDecouvert(d, tid)) { const t = E.comptes.find((k) => k.id === c.compteId)!.tiersId; if (!out.has(t)) out.set(t, [c.numero, false]); }
   return out;
 }
 function vueDecouvert(x: DecouvertDouteux, d: string) {
@@ -5392,6 +5393,14 @@ function partsRapport(au: string) {
   for (const [k, v] of Object.entries(par)) if (v > 0) { const c = k.split("|")[0]!; r[c] = (r[c] ?? 0) + v; }
   return r;
 }
+/** Mouvement de la période des créances rattachées (308, 318, 328) sans les écritures de réévaluation des comptes en devises (PCCI § 7.1 : l'écart va au 723
+ *  ou au 623, pas au 71), comme rapports_credit.mouvements(..., False) */
+function rattacheesRapport(du: string, au: string) {
+  let t = 0;
+  for (const { e } of ecrituresDefinitives(du, au, false)) if (e.type !== "reevaluation")
+    for (const l of e.lignes) if (["308", "318", "328"].some((x) => l.compte.startsWith(x))) t += l.sens === "D" ? l.montantCdf : -l.montantCdf;
+  return t;
+}
 const classeRapport = (s: Record<string, number>, pre: string[], exclus: string[] = []) => Object.entries(s).filter(([k]) => pre.some((x) => k.startsWith(x)) && !exclus.some((x) => k.startsWith(x))).reduce((t, [, v]) => t + v, 0);
 const CONTRA = ["28", "38", "48", "58"];
 const actifRapport = (s: Record<string, number>, deb: Record<string, number>) => Object.entries(s).filter(([k]) => "2345".includes(k[0]!) && !CONTRA.some((x) => k.startsWith(x)) && k.length > 2)
@@ -5495,7 +5504,7 @@ const rapportsCredit: Record<string, (p: CriteresRapport) => Rapport> = {
       .reduce((t, x) => t + Math.round(x.capitalRestant * coursDe(E.credits.find((c) => c.id === x.creditId)!.devise, x.date)), 0);
     const charges = classeRapport(mv, ["6"], ["67"]), produits = -classeRapport(mv, ["7"], ["77"]), resultat = produits + classeRapport(mv, ["76"]) - charges;
     const fpMoyen = (fondsPropresRapport(s0) + fondsPropresRapport(s1)) / 2, actif1 = actifRapport(s1, partsRapport(au)), actifMoyen = (actifRapport(s0, partsRapport(veille)) + actif1) / 2;
-    const interets = -classeRapport(mv, ["71"]) - classeRapport(mv, ["308", "318", "328"]), dispo = Object.entries(s1).filter(([k]) => (k.startsWith("56") || k.startsWith("57")) && k.length > 2).reduce((t, [, v]) => t + Math.max(v, 0), 0);
+    const interets = -classeRapport(mv, ["71"]) - rattacheesRapport(du, au), dispo = Object.entries(s1).filter(([k]) => (k.startsWith("56") || k.startsWith("57")) && k.length > 2).reduce((t, [, v]) => t + Math.max(v, 0), 0);
     const immo = classeRapport(s1, ["2"]);
     const R: [string, string, number, number, number | null, string, (v: number) => boolean][] = [
       ["Indicateurs de qualité", "Portefeuille à Risque", p1.risque, p1.brut, pctRapport(p1.risque, p1.brut), "< 5 %", (v) => v < 5],
