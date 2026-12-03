@@ -5068,6 +5068,34 @@ def test_retrait_mineur_representant(clients, journee):
     assert retrait().json()["remisPar"] == titulaire                     # émancipé : le titulaire
 
 
+def test_retrait_deplace_mineur_representant(clients, journee):
+    """V054-8 : le retrait déplacé (S116, payé en caisse S82) d'un titulaire mineur non émancipé se paie à son représentant légal, comme au guichet ;
+    sans représentant enregistré, il est refusé (Code civil, livre III, art. 139 ; Code de la famille, art. 221, al. 2 ; registre T382)"""
+    from noyau.bd import executer, valeur
+    chef, compta, caisse = clients["chef"], clients["compta"], clients["caisse"]
+    ag2 = valeur("insert into agence (institution_id, code, nom) select institution_id, '0413', 'Limete' from agence limit 1 returning id")
+    tid = T("0412-000319")
+    executer("update tiers set agence_id = %s where id = %s", (ag2, tid))
+    num = ident("select numero from compte_depot where tiers_id = %s and trim(devise) = 'CDF' order by numero limit 1", (tid,))
+    def retrait():
+        o = compta.post(f"{OC}/deplacee", {"cle": cle(), "agenceId": ag2, "sens": "RETRAIT", "reference": "AV-9", "numeroClient": "0412-000319",
+                                           "nom": "Mbuyi Paul", "numeroCompte": num, "montant": 1000000}, **H).json()
+        assert chef.post(f"{OC}/{o['id']}/visa", **H).json()["statut"] == "visee"
+        return o["id"]
+    payer = lambda oid: caisse.post(f"/api/caisse/operations-compta/{oid}/validation", {"cle": cle(), "coupures": {"10000": 1}}, **H)
+    remis = lambda oid: ident("select o.remis_par from operation o join operation_comptable c on c.operation_id = o.id where c.id = %s", (oid,))
+    o1 = retrait()
+    assert payer(o1).json()["statut"] == "payee" and remis(o1) == "Mbuyi Paul"              # majeur : la personne saisie, comme avant
+    executer("update tiers_personne set date_naissance = '2012-06-01' where tiers_id = %s", (tid,))
+    o2 = retrait()
+    r = payer(o2)                                                                             # mineur sans représentant enregistré : refusé
+    assert r.status_code == 422 and "représentant légal" in r.json()["message"], r.content
+    assert ident("select statut from operation_comptable where id = %s", (o2,)) == "visee"
+    executer("update tiers set representant_legal = 'Mbuyi Jean, Père' where id = %s", (tid,))
+    assert payer(o2).json()["statut"] == "payee" and remis(o2) == "Mbuyi Jean, Père (représentant légal)"
+    assert balance_equilibree(caisse)
+
+
 def test_parts_a_rembourser_et_auxiliaires(clients, journee):
     """Écarts E19 (loi 002/2002, art. 27) et E20 (loi 002/2002, art. 23)"""
     from noyau.bd import executer
@@ -6709,6 +6737,28 @@ def test_compensation_a_l_echeance(clients, journee):
     assert caisse.get(f"/api/credit/remboursement/{sans}", **H).json()["du"]["penalite"] == sans_avant
     assert ident("select count(*) from remboursement where credit_id = %s", (sans,)) == 0
     assert compenser_echus(u, {"id": j["id"], "date": j["date"]}) == 0   # rien deux fois
+    assert balance_equilibree(caisse)
+
+
+def test_compensation_a_l_ouverture_de_journee(clients, journee):
+    """V054-10 : la compensation se fait à l'ouverture de la journée suivante, par l'ouverture elle-même (S12) : un remboursement en mode compensation,
+    daté de l'échéance impayée, et le blocage baisse d'autant (Code civil, livre III, art. 182 ; loi 11/020, art. 48 ; registre T383)"""
+    from django.db import connection
+    chef, caisse = clients["chef"], clients["caisse"]
+    cid = credit_debloque(clients, journee)
+    with connection.cursor() as cur:                                     # première échéance impayée au 05/10, avant l'ouverture du 06/11
+        cur.execute("update echeance set date_due = (date_due - interval '2 months')::date where credit_id = %s", (cid,))
+    e1 = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()["echeancier"][0]
+    bloque = lambda: ident("select coalesce(sum(montant), 0) from blocage where garantie_de = %s and fin is null", (cid,))
+    avant = bloque()
+    assert e1["date"] == "2026-10-05" and avant > 0
+    comptabiliser_journee(clients, journee)
+    assert ident("select count(*) from remboursement where credit_id = %s", (cid,)) == 0              # rien avant l'ouverture
+    r = chef.post("/api/journees", {"date": "2026-11-06"}, **H)
+    assert r.status_code == 200, r.content
+    rb = lignes_bd("select mode, date_reglement::text, montant from remboursement where credit_id = %s order by id", (cid,))
+    assert rb and rb[0][:2] == ("compensation", "2026-10-05") and all(x[0] == "compensation" for x in rb), rb
+    assert avant - bloque() == sum(x[2] for x in rb)
     assert balance_equilibree(caisse)
 
 

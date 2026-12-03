@@ -708,7 +708,7 @@ def payer(u, oid: int, d) -> dict:
             raise ErreurMetier(f"Pas assez de coupures en caisse ({dv}).")
     j = une("select date_comptable from journee_comptable where id = %s", (s["journeeId"],))
     caisse = L("570", "D" if entree else "C", dv, m, f"guichet:{s['guichetId']}")
-    examen = None
+    examen, remis = None, o["nom_client"]
     if o["type"] == "diverse":
         from .services import controler_especes_art24, controler_especes_hors_clientele
         if not entree:
@@ -718,6 +718,9 @@ def payer(u, oid: int, d) -> dict:
         tiers_id, contrat = None, None
     else:
         c = compte_client(u, o["compte_depot_id"], "N° Compte", True)
+        if not entree:                                   # retrait déplacé d'un titulaire mineur : payé à son représentant légal (Code civil, livre III, art. 139 ; T382)
+            from .services import representant_du_mineur
+            remis = representant_du_mineur(c["tiers_id"], j["date_comptable"]) or remis
         from . import conformite
         # dépôt ou retrait d'un client d'une autre agence : même examen renforcé qu'au guichet (Instr. BCC 15 bis, art. 5 à 7)
         examen = conformite.autorisation(u, c["tiers_id"], s["journeeId"], "depot" if entree else "retrait", m, dv)
@@ -729,7 +732,7 @@ def payer(u, oid: int, d) -> dict:
     eid = poster(u, journal="CA", journee_id=s["journeeId"], libelle=o["libelle"], piece=piece, evenement="ed_encaissement" if entree else "ed_decaissement",
                  cle=cle, valide_par=u["id"], lignes_ecr=[caisse, *autres] if entree else [*autres, caisse])
     op = creer_operation(u, s, cle=cle, type_="ed_encaissement" if entree else "ed_decaissement", statut="validee", tiers_id=tiers_id, contrat=contrat,
-                         montant=m, devise=dv, coupures=coupures, remis_par=o["nom_client"], ecriture_id=eid, motif=o["libelle"])
+                         montant=m, devise=dv, coupures=coupures, remis_par=remis, ecriture_id=eid, motif=o["libelle"])
     if examen:
         from . import conformite
         conformite.lier(examen, op)

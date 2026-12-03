@@ -8841,13 +8841,15 @@ const operationsCompta = {
     if (!entree) { const th = caisses.theorique(s.id, dv); if (Object.entries(cp).some(([v, n]) => (n ?? 0) > (th[Number(v)] ?? 0))) throw new ErreurMetier(`Pas assez de coupures en caisse (${dv}).`); }
     const L = (compte: string, sens: "D" | "C", montant: number, contrat?: string): Ligne => ({ compte, sens, devise: dv, montant, montantCdf: cdf(montant, dv), ...(contrat ? { contrat } : {}) });
     const caisse = L("570", entree ? "D" : "C", m, guichetDe(s));
-    let autres: Ligne[], tiersId: number | null = null, examen: ReturnType<typeof autorisationExamen> = null;
+    let autres: Ligne[], tiersId: number | null = null, examen: ReturnType<typeof autorisationExamen> = null, remis = o.nomClient;
     if (o.type === "diverse") {
       if (!entree) controlerEspecesArt24(o.lignes.map((x) => x.compte));   // loi 22/068, art. 24 : quel qu'en soit le montant
       controlerEspecesHorsClientele([[m, dv]]);   // hors clientèle : loi 22/068, art. 23 (E4)
       autres = o.lignes.map((x) => ({ ...L(x.compte!, entree ? "C" : "D", x.montant), ...(o.ligneBudgetId ? { budget: o.ligneBudgetId } : {}) }));
     } else {
       const c = compteClientOc(o.compteDepotId, "N° Compte");
+      // retrait déplacé d'un titulaire mineur : payé à son représentant légal (Code civil, livre III, art. 139 ; T382), comme le serveur
+      if (!entree) remis = representantDuMineur(c.tiersId, E.journees.find((x) => x.id === s.journeeId)!.date) ?? remis;
       // dépôt ou retrait d'un client d'une autre agence : même examen renforcé qu'au guichet (Instr. BCC 15 bis, art. 5 à 7)
       examen = autorisationExamen(c.tiersId, s.journeeId, entree ? "depot" : "retrait", m, dv);
       if (!entree && m > disponibleOc(c, o.id)) throw new ErreurMetier("Solde disponible insuffisant sur le compte du client.");
@@ -8857,7 +8859,7 @@ const operationsCompta = {
     const pc = piece("CA");
     const e = poster({ evenement: entree ? "ed_encaissement" : "ed_decaissement", journal: "CA", journeeId: s.journeeId, libelle: o.libelle, piece: pc, saisiPar: u.id, validePar: u.id, lignes: entree ? [caisse, ...autres] : [...autres, caisse] });
     const op: Operation = { id: prochain(E.operations), cle, type: entree ? "ed_encaissement" : "ed_decaissement", statut: "validee", sessionId: s.id, tiersId, montant: m, devise: dv, coupures: cp,
-      remisPar: o.nomClient, motif: o.libelle, saisiPar: u.id, ecritureId: e.id, heure: heure() };
+      remisPar: remis, motif: o.libelle, saisiPar: u.id, ecritureId: e.id, heure: heure() };
     E.operations.push(op); lierExamen(examen, op.id);
     Object.assign(o, { statut: "payee", validePar: u.id, dateValidation: E.journees.find((x) => x.id === s.journeeId)!.date, piece: pc, ecritureId: e.id, operationId: op.id });
     if (o.type === "deplacee") {   // le reflet passe tout de suite : la démonstration locale tient une seule journée ouverte

@@ -1167,6 +1167,31 @@ describe("journée de guichet", () => {
     expect((await retrait()).remisPar).toBe(titulaire);                 // émancipé : le titulaire
   });
 
+  it("V054-8 : le retrait déplacé (S116, payé en caisse S82) d'un titulaire mineur se paie à son représentant légal ; sans représentant, refusé (registre T382), comme le serveur", async () => {
+    await journeeOuverte();
+    const E0 = _etat(), j = E0.journees.at(-1)!, k = E0.tiers.find((t) => t.id === 1)!, cpt = E0.comptes.find((x) => x.id === 1)!;
+    E0.agences.push({ ...E0.agences[0]!, id: 2, code: "0413", nom: "Limete" });
+    const retrait = () => {
+      E0.operationsCompta.push({ id: Math.max(0, ...E0.operationsCompta.map((x) => x.id)) + 1, cle: cle(), type: "deplacee", statut: "visee", date: j.date, journalId: null, periode: "",
+        reference: "AV-9", libelle: "Retrait déplacé", montant: 100000, devise: cpt.devise, sens: "RETRAIT", lignes: [], compteDepotId: cpt.id, compteDepotDestId: null, agenceClientId: 2,
+        numeroClient: k.numero, nomClient: "Mbuyi Paul", typeBudgetId: null, ligneBudgetId: null, saisiPar: 3, visePar: 2, piece: "" });
+      return E0.operationsCompta.at(-1)!;
+    };
+    await connecter("engalula");
+    const payer = (o: { id: number }) => api.operationsCompta.payer(o.id, { cle: cle(), coupures: { 100: 10 } });
+    const remis = (o: { operationId?: number | null }) => E0.operations.find((x) => x.id === o.operationId)!.remisPar;
+    const o1 = retrait();
+    expect((await payer(o1)).statut).toBe("payee");
+    expect(remis(o1)).toBe("Mbuyi Paul");                               // majeur : la personne saisie, comme avant
+    k.naissance = "2012-06-01";
+    const o2 = retrait();
+    await expect(payer(o2)).rejects.toThrow("représentant légal");     // mineur sans représentant enregistré : refusé
+    expect(o2.statut).toBe("visee");
+    k.representantLegal = "Mbuyi Jean, Père";
+    expect((await payer(o2)).statut).toBe("payee");
+    expect(remis(o2)).toBe("Mbuyi Jean, Père (représentant légal)");
+  });
+
   it("enrôlement (S37) : champs obligatoires de la p. 49, personnes liées, photo et specimen", async () => {
     await connecter("bkasongo");
     const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, nom: "Tshala", pieceType: "Passeport", pieceNumero: "OP1" };
