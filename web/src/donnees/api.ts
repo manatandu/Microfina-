@@ -6191,7 +6191,8 @@ function calculerLcb(annee: number, mois: number): Record<string, number> {
   const jourDe = (o: Operation) => E.journees.find((j) => j.id === E.sessions.find((s) => s.id === o.sessionId)?.journeeId)?.date ?? "";
   const ops = E.operations.filter((o) => o.statut === "validee" && o.tiersId !== null && jourDe(o) >= debut && jourDe(o) <= fin);
   const cdfOp = (o: Operation) => o.montant / 100 * coursDe(o.devise, jourDe(o)), usd = (o: Operation) => enUsd(o.montant, o.devise);
-  const clients = E.tiers.filter((t) => t.statut !== "prospect" && t.statut !== "resilie" && t.creeLe.slice(0, 10) <= fin);
+  // Clients : les membres admis (visés) au plus tard le dernier jour du mois ; ni demande à viser, ni demande refusée, ni prospect (registre T312)
+  const clients = E.tiers.filter((t) => (t.statut === "actif" || t.statut === "modifie_a_revalider") && !!t.dateVisa && t.dateVisa <= fin);
   const niv = new Map<number, string>();
   for (const p of [...E.profilsRisque].filter((x) => x.evalueLe <= fin).sort((a, b) => a.evalueLe.localeCompare(b.evalueLe) || a.id - b.id)) niv.set(p.tiersId, p.niveau);
   const ppe = new Set(clients.filter((t) => ppeActive(t.id)).map((t) => t.id));

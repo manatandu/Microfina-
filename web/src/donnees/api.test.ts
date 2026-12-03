@@ -5216,4 +5216,27 @@ describe("reporting LCB-FT mensuel à la BCC (Instr. BCC 15, art. 95, b ; annexe
     await connecter("engalula");
     await expect(api.conformite.reportingMensuel(2026, 11)).rejects.toThrow("Droit manquant");
   });
+
+  it("clients : les membres admis au plus tard le dernier jour du mois ; ni demande à viser, ni demande refusée (registre T312)", async () => {
+    await journeeOuverte();
+    const lire = async (mois: number) => { await connecter("rngoy"); const r = await api.conformite.reportingMensuel(2026, mois);
+      const v = (t: string, c: string) => Number(r.tableaux.find((x) => x.cle === t)!.lignes.find((l) => l.code === c)!.valeur);
+      return [v("portefeuille", "LAB6"), v("dispositif", "LAB7") + v("dispositif", "LAB8") + v("dispositif", "LAB9")]; };
+    const avant = await lire(11), octobre = await lire(10);
+    expect(avant[0]).toBeGreaterThanOrEqual(2);   // les personnes physiques admises de la graine
+    await connecter("bkasongo");
+    const nouveau = async (nom: string, numero: string) => (await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom,
+      pieceType: "Passeport", pieceNumero: numero })).id;
+    const a = await nouveau("Demande", "LCB-1");
+    await connecter("rngoy"); await api.conformite.evaluerProfil(a, { niveau: "faible", motif: "Essai", donneesRevues: true });
+    expect(await lire(11)).toEqual(avant);           // demande à viser : pas encore un client
+    await connecter("jpmukendi");
+    expect((await api.tiers.refuser(a, { motif: "Dossier incomplet" })).statut).toBe("refuse");
+    expect(await lire(11)).toEqual(avant);           // demande refusée : comptée à part (Portefeuille LAB1, saisi)
+    await connecter("bkasongo");
+    const b = await nouveau("Admis", "LCB-2");
+    await connecter("jpmukendi"); expect((await viserClient(b)).statut).toBe("actif");
+    expect(await lire(11)).toEqual([avant[0]! + 1, avant[1]! + 1]);
+    expect(await lire(10)).toEqual(octobre);         // admis le 05/11/2026 : pas un client d'octobre
+  });
 });

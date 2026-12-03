@@ -7983,3 +7983,25 @@ def test_reporting_lcb_entete(clients, journee):
     assert (r["du"], r["au"]) == ("2028-02-01", "2028-02-29")
     r = conf.get("/api/conformite/reporting-mensuel?annee=2026&mois=13", **H)
     assert r.status_code == 422 and "Mois invalide" in r.json()["message"]
+
+
+def test_reporting_lcb_clients_admis(clients, journee):
+    """Annexe DSIF de l'Instr. BCC 15, Reporting LCB-FT mensuel (Dispositif LAB7 à LAB9 et LAB15 ; Portefeuille LAB1 à LAB14) : les clients sont les
+    membres admis au plus tard le dernier jour du mois ; une demande à viser ou refusée n'en est pas (registre T312)"""
+    agent, chef, conf = clients["agent"], clients["chef"], clients["conf"]
+    def lire(mois=11):
+        r = conf.get(f"/api/conformite/reporting-mensuel?annee=2026&mois={mois}", **H).json()
+        t = {x["cle"]: {l["code"]: l["valeur"] for l in x["lignes"]} for x in r["tableaux"]}
+        return int(t["portefeuille"]["LAB6"]), sum(int(t["dispositif"][c]) for c in ("LAB7", "LAB8", "LAB9"))
+    avant, octobre = lire(), lire(10)
+    assert avant[0] >= 2                                            # les personnes physiques admises de la graine
+    a = agent.post("/api/tiers", {**FICHE, "nom": "Demande", "pieceType": "Passeport", "pieceNumero": "LCB-1"}, **H).json()
+    profiler(a["id"])
+    assert lire() == avant                                          # demande à viser : pas encore un client
+    assert chef.post(f"/api/tiers/{a['id']}/refus", {"motif": "Dossier incomplet"}, **H).json()["statut"] == "refuse"
+    assert lire() == avant                                          # demande refusée : comptée à part (Portefeuille LAB1, saisi)
+    b = agent.post("/api/tiers", {**FICHE, "nom": "Admis", "pieceType": "Passeport", "pieceNumero": "LCB-2"}, **H).json()
+    r = chef.post(f"/api/tiers/{b['id']}/visa", {}, **H)
+    assert r.status_code == 200, r.content
+    assert lire() == (avant[0] + 1, avant[1] + 1)
+    assert lire(10) == octobre                                      # admis le 05/11/2026 : pas un client d'octobre
