@@ -90,17 +90,23 @@ def portefeuille(u, p: dict) -> list[dict]:
         raise ErreurMetier("État inconnu.")
     etats = [e] if e else (list(ETATS) if p.get("archives") else EN_COURS)
     credits = situation(u, {**p, "archives": True}, brut=True)
+    d2 = date_iso(p.get("date") if p.get("mode") == "date" else p.get("au"), "Date fin")
     ids = [x["id"] for x in credits]
     contentieux = {r["credit_id"] for r in lignes("select credit_id from credit_contentieux where clos_le is null and credit_id = any(%s)", (ids,))} if ids else set()
-    proroges = {r["credit_id"] for r in lignes("select credit_id from credit_prorogation where credit_id = any(%s)", (ids,))} if ids else set()
+    proroges = {r["credit_id"] for r in lignes("select credit_id from credit_prorogation where credit_id = any(%s) and date_prorogation <= %s", (ids, d2))} if ids else set()
     out = []
     for x in credits:
-        k = etat_de(x["_c"], contentieux, proroges)
+        c = x["_c"]
+        if e == "proroge":
+            # Instr. BCC 44, art. 6 : la liste des créances restructurées à la date, avec leur encours, même si un dossier contentieux est ouvert ou si le
+            # crédit est soldé depuis ; pas après son passage en perte (registre S93-5)
+            k = "proroge" if c["id"] in proroges and (x["capitalRestant"] or 0) > 0 and not (c["radie_le"] and c["radie_le"] <= d2) else None
+        else:
+            k = etat_de(c, contentieux, proroges)
         if k in etats:
             out.append({**{a: v for a, v in x.items() if a != "_c"}, "type": "credit", "etat": k, "statut": ETATS[k], "refusNiveau": "", "appel": ""})
     if p.get("niveau"):
         return out
-    d2 = date_iso(p.get("date") if p.get("mode") == "date" else p.get("au"), "Date fin")
     d1 = None if p.get("mode") == "date" else date_iso(p.get("du"), "Date début")
     op, m = p.get("operateur") or None, p.get("montant")
     statuts = [s for s, k in (("saisie", "demande"), ("controlee", "verifie"), ("rejetee", "refuse")) if k in etats]

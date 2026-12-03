@@ -4404,6 +4404,27 @@ describe("journée de guichet", () => {
     expect([l.classe, l.joursRetard, initiale < j]).toEqual(["proroge", 40, true]);   // retard compté sur l'échéancier d'avant la première prorogation
   });
 
+  it("créances restructurées (Instr. BCC 44, art. 6 ; registre S93-5) : Etat « Prorogé » à une date fixe, avec l'encours, même avec un contentieux ouvert ; ni prorogation postérieure ni crédit soldé, comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const j = (await api.journees.courante())!.date;
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!;
+    E.demandes.find((x) => x.id === c.demandeId)!.approuveLe = "2026-10-01"; c.debloqueLe = "2026-10-01";   // crédit accordé le 01/10, première échéance en retard de 40 jours
+    const ecart = Math.round((Date.parse(`${c.echeancier[0]!.date}T00:00:00Z`) - Date.parse(`${j}T00:00:00Z`)) / 86400000) + 40;
+    for (const e of c.echeancier) e.date = new Date(Date.parse(`${e.date}T00:00:00Z`) - ecart * 86400000).toISOString().slice(0, 10);
+    await connecter("bkasongo");
+    await api.litigieux.proroger(cid, { mois: 1, motif: "Marché incendié", demandeLe: j });
+    await api.litigieux.ouvrirContentieux(cid, { type: "amiable", reference: "REC-9" });
+    await connecter("jpmukendi");
+    const pf = async (d: string, etat: string | null = "proroge") => (await api.etatCredits.portefeuille({ mode: "date", date: d, etat })).filter((x) => x.type === "credit")
+      .map((x) => [x.id, x.etat, x.statut, x.capitalRestant]);
+    expect(await pf(j)).toEqual([[cid, "proroge", "Prorogé", c.montant]]);
+    expect(await pf(j, null)).toEqual([[cid, "contentieux", "Contentieux", c.montant]]);   // les autres choix d'Etat ne changent pas
+    expect(await pf("2026-11-04")).toEqual([]);                                             // prorogé le jour ouvert
+    E.remboursementsCredit.push({ id: 904, creditId: cid, ecritureId: 0, operationId: null, date: j, montant: c.montant,
+      repartition: { capital: c.montant }, modifie: false, mandataire: "Moi-même", mode: "caisse", compteBancaireId: null, saisiPar: 3 });
+    expect(await pf(j)).toEqual([]);                                                        // soldé à la date
+  });
+
   it("liste rouge : plan de remboursement, exécution de la mise à l'index gelée trois mois (Instr. BCC 13, art. 11, al. 3 ; registre T285), comme le serveur", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");

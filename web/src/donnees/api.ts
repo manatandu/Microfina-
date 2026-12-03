@@ -4578,11 +4578,16 @@ const etatCredits = {
   portefeuille(p: FiltresSituation & { etat?: string | null }) {
     if (p.etat && !ETATS_PORTEFEUILLE[p.etat]) throw new ErreurMetier("État inconnu.");
     const etats = p.etat ? [p.etat] : p.archives ? Object.keys(ETATS_PORTEFEUILLE) : EN_COURS_PORTEFEUILLE;
-    const credits = etatCredits.situation({ ...p, archives: true }).map((x) => { const e = etatPortefeuille(E.credits.find((c) => c.id === x.id)!);
-      return { ...x, type: "credit" as "credit" | "demande", dateDemande: x.dateDemande, dateApprobation: x.dateApprobation as string | null, duree: x.duree, etat: e, statut: ETATS_PORTEFEUILLE[e]!, refusNiveau: "", appel: "" }; })
-      .filter((x) => etats.includes(x.etat));
-    if (p.niveau) return credits;
     const d2 = p.mode === "date" ? p.date! : p.au!, d1 = p.mode === "date" ? null : p.du!;
+    const credits = etatCredits.situation({ ...p, archives: true }).flatMap((x) => {
+      const c = E.credits.find((y) => y.id === x.id)!;
+      // Instr. BCC 44, art. 6 : la liste des créances restructurées à la date, avec leur encours, même avec un dossier contentieux ouvert ou soldées depuis ;
+      // pas après le passage en perte (registre S93-5). Comme etat_credit.portefeuille
+      const e = p.etat === "proroge" ? (E.prorogations.some((y) => y.creditId === c.id && y.date <= d2) && (x.capitalRestant ?? 0) > 0 && !(c.radieLe && c.radieLe <= d2) ? "proroge" : null)
+        : etatPortefeuille(c, d2);
+      return e ? [{ ...x, type: "credit" as "credit" | "demande", dateDemande: x.dateDemande, dateApprobation: x.dateApprobation as string | null, duree: x.duree, etat: e, statut: ETATS_PORTEFEUILLE[e]!, refusNiveau: "", appel: "" }] : [];
+    }).filter((x) => etats.includes(x.etat));
+    if (p.niveau) return credits;
     const k = { saisie: "demande", controlee: "verifie", rejetee: "refuse" } as Record<string, string>;
     const demandes = E.demandes.filter((x) => k[x.statut] && etats.includes(k[x.statut]!) && jourDe(x.creeLe) <= d2 && (!d1 || jourDe(x.creeLe) >= d1)
       && (!p.produitId || x.produitId === p.produitId) && (!p.agentId || ((x as { agentId?: number }).agentId ?? x.saisiPar) === p.agentId)
@@ -4615,7 +4620,7 @@ const etatCredits = {
 const ETATS_PORTEFEUILLE: Record<string, string> = { demande: "Demandé", verifie: "Vérifié", decide: "Décidé", vise: "Visé", debloque: "Débloqué", solde: "Soldé", refuse: "Refusé",
   proroge: "Prorogé", contentieux: "Contentieux", perte: "Passé en perte" };
 const EN_COURS_PORTEFEUILLE = ["demande", "verifie", "decide", "vise", "debloque", "proroge", "contentieux"];
-const etatPortefeuille = (c: CreditPret) => c.statut === "debloque" ? (E.contentieux.some((x) => x.creditId === c.id && !x.closLe) ? "contentieux" : E.prorogations.some((x) => x.creditId === c.id) ? "proroge" : "debloque")
+const etatPortefeuille = (c: CreditPret, d: string) => c.statut === "debloque" ? (E.contentieux.some((x) => x.creditId === c.id && !x.closLe) ? "contentieux" : E.prorogations.some((x) => x.creditId === c.id && x.date <= d) ? "proroge" : "debloque")
   : ({ mis_en_place: "decide", vise: "vise", solde: "solde", refuse: "refuse", passe_en_perte: "perte" } as Record<string, string>)[c.statut]!;
 
 // ---------- S75 et S54 : déblocage du crédit, au guichet (manuel p. 86 et 87) et par banque (p. 62). Mêmes règles que serveur/noyau/deblocage.py.

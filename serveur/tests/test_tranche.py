@@ -6271,6 +6271,30 @@ def test_crise_est(clients, journee):
     agent.post("/api/credit/balance-agee", {"date": "2026-11-05"}, **H)
     assert lignes_bd("select classe, jours_retard from balance_agee_ligne where credit_id = %s", (cid,)) == [("proroge", 40)]   # échéancier initial
 
+
+def test_creances_restructurees(clients, journee):
+    """Instr. BCC 44 (modification n°2), art. 6 (registre S93-5) : le portefeuille, Etat « Prorogé » à une date fixe, donne la liste des créances
+    restructurées avec leur encours, même avec un dossier contentieux ouvert ; ni une prorogation postérieure à la date, ni un crédit passé en perte"""
+    from django.db import connection
+    agent, chef = clients["agent"], clients["chef"]
+    cid = credit_debloque(clients, journee)
+    montant = ident("select montant from credit where id = %s", (cid,))
+    with connection.cursor() as cur:                                     # crédit accordé le 01/10, première échéance en retard de 40 jours
+        cur.execute("update demande_credit set approuve_le = '2026-10-01' where id = (select demande_id from credit where id = %s)", (cid,))
+        cur.execute("update credit set debloque_le = '2026-10-01' where id = %s", (cid,))
+        cur.execute("update echeance set date_due = (date_due - %s * interval '1 day')::date where credit_id = %s",
+                    (ident("select (min(date_due) - date '2026-11-05') + 40 from echeance where credit_id = %s", (cid,)), cid))
+    assert agent.post(f"/api/credit/litigieux/{cid}/prorogation", {"mois": 1, "motif": "Marché incendié", "demandeLe": "2026-11-04"}, **H).status_code == 200
+    assert agent.post(f"/api/credit/litigieux/{cid}/contentieux", {"type": "amiable", "reference": "REC-9"}, **H).status_code == 200
+    pf = lambda d, **k: [(x["id"], x["etat"], x["statut"], x["capitalRestant"]) for x in chef.get("/api/credit/portefeuille", {"mode": "date", "date": d, **k}, **H).json()
+                         if x["type"] == "credit"]
+    assert pf("2026-11-05", etat="proroge") == [(cid, "proroge", "Prorogé", montant)]
+    assert pf("2026-11-05") == [(cid, "contentieux", "Contentieux", montant)]       # les autres choix d'Etat ne changent pas
+    assert pf("2026-11-04", etat="proroge") == []                                   # prorogé le 05/11
+    with connection.cursor() as cur:
+        cur.execute("update credit set radie_le = '2026-11-05' where id = %s", (cid,))
+    assert pf("2026-11-05", etat="proroge") == []                                   # passé en perte
+
 def test_referentiels_compta(clients, journee):
     """S104 Taxes (p. 123 et 124) et S103 Plan des tiers (p. 123) : référentiels partagés (replica/referentiels.json) ; Type de suivi du plan (S102-7)"""
     sans_donnees_demo()

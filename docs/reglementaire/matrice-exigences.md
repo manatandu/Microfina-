@@ -362,6 +362,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Réf. | Exigence | Module | Mise en œuvre | Statut |
 |---|---|---|---|---|
 | Instr. BCC 44 (modification n°2, 08/04/2025), art. 2 à 5 et 14 ; Instr. BCC 003, art. 5, al. 2, et art. 12 | Client dont les activités sont touchées par la crise sécuritaire à l'Est : pénalités de retard annulées sur les créances en souffrance ; nombre de restructurations non limité ; jusqu'à nouvel ordre | Crédit > Prorogation et contentieux (SL01), Remboursement (S76), Balance âgée (S98) | litigieux.noter_crise_est (crédit en souffrance, au jour ouvert) ; remboursements.etat (pénalité nulle dès la note) ; litigieux.proroger (une seule fois sans la note) ; migration 0266 (credit.crise_est_le, déclencheur à la place de l'unicité) ; balance_agee et centrale_risques lisent la première prorogation ; registre T373 | en place |
+| Instr. BCC 44 (modification n°2, 08/04/2025), art. 6 | Liste mensuelle des créances restructurées, avec l'encours de chaque client, à la BCC (DSIF) | Crédit > Portefeuille de crédits (S93), date fixe, Etat « Prorogé », Exporter | etat_credit.portefeuille : prorogation datée au plus tard du jour, capital restant, pas passé en perte, même avec un contentieux ouvert ou soldé depuis ; registre T374 | en place |
 
 ## Sources retenues (21/11/2026)
 
