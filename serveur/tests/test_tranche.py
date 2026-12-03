@@ -5376,6 +5376,10 @@ def test_annulation_reglement_credit(clients, journee):
     l = compta.get(A, **H).json()
     assert [(x["credit"] != "", x["montant"], x["compteClient"]) for x in l] == [(True, 1000000, k["numero"])]
     rid = l[0]["id"]
+    CR = "/api/conformite/centrale-risques"
+    ann = lambda: [(x["typeLibelle"], x["date"], x["montant"]) for x in chef.get(f"{CR}?du=2026-11-01&au=2026-11-05", **H).json() if x["type"] == "annulation_remboursement"]
+    rb = next(x for x in chef.get(f"{CR}?du=2026-11-01&au=2026-11-05", **H).json() if x["type"] == "remboursement")
+    assert chef.post(f"{CR}/declarations", {"evenements": [{"type": "remboursement", "objetId": rb["objetId"]}], "date": "2026-11-05", "reference": "CR-RB-1"}, **H).status_code == 200
     assert "Quatre yeux" in compta.post(f"{A}/{rid}", **H).json()["message"]
     assert caisse.post(f"{A}/{rid}", **H).status_code == 403
     r = chef.post(f"{A}/{rid}", **H)
@@ -5387,10 +5391,21 @@ def test_annulation_reglement_credit(clients, journee):
     assert ident("select coalesce(sum(case sens when 'D' then montant_devise else -montant_devise end), 0) from ligne_ecriture where contrat_ref = %s", (f"credit:{cid}",)) > avant_cap
     assert ident("select type || ' ' || (contre_passe_id is not null) from ecriture order by id desc limit 1") == "contre_passation true"
     assert chef.get(A, **H).json() == [] and "N° de pièce" in chef.post(f"{A}/{rid}", **H).json()["message"]
+    # Remboursement déjà déclaré puis annulé : déclaration de modification (Instr. BCC 05, annexe I, art. 7, al. 1 ; registre T278)
+    assert ann() == [("Remboursement annulé", "2026-11-05", 1000000)]
+    assert chef.post(f"{CR}/declarations", {"evenements": [{"type": "annulation_remboursement", "objetId": rb["objetId"]}], "date": "2026-11-05", "reference": "CR-RB-2"},
+                     **H).status_code == 200
     an = compta.get("/api/comptabilite/controle/annulations", {"du": "2026-11-01", "au": "2026-11-30"}, **H).json()
     assert [(x["type"], x["montant"], x["ancienne"] != x["nouvelle"], x["nom"] != "") for x in an] == [("Remboursement de crédit", 1000000, True, True)]
     assert compta.get("/api/comptabilite/controle/annulations", {"du": "2026-11-01", "au": "2026-11-30", "type": "depot"}, **H).json() == []
     assert balance_equilibree(compta)
+    # Remboursement annulé avant toute déclaration : rien à déclarer
+    par_la_file(clients, compta.post(f"/api/comptabilite/remboursement/{cid}", {"mandataire": "Moi-même", "compteId": k["id"], "montant": 1000000, "ordreClient": "Ordre écrit"}, **H))
+    r2 = compta.get(A, **H).json()[0]["id"]
+    assert chef.post(f"{A}/{r2}", **H).status_code == 200
+    assert len(ann()) == 1
+    assert "Événement inconnu" in chef.post(f"{CR}/declarations", {"evenements": [{"type": "annulation_remboursement", "objetId": r2}], "date": "2026-11-05",
+                                                                   "reference": "CR-RB-3"}, **H).json()["message"]
 
 
 # ---------- Comptabilité : états financiers (S122) et indicateurs financiers (S123) ----------

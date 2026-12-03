@@ -3,7 +3,8 @@ Instr. BCC 05, annexe I (règlement de la Centrale des risques) : art. 1 et 5, t
 remboursement enregistrés sans délai ; art. 6, un client à encours nul reste déclaré trois ans, puis peut être radié ; art. 7, toute modification et tout
 événement significatif (dirigeants, adresse…) pendant le remboursement ; art. 10, déclaration en temps réel. Art. 1er, 3e et 4e tirets : les sûretés et
 les informations négatives, dont les échéances impayées (art. 3, 8° ; Instr. BCC 003, art. 6). Art. 4, 2° et art. 3, 6° : le crédit autorisé, dès
-l'accord ferme et définitif (visa du service financier). Registre CR-10, E26-1 à E26-3, T274, T276.
+l'accord ferme et définitif (visa du service financier). Art. 7, al. 1 : l'annulation d'un remboursement déjà déclaré se déclare comme modification.
+Registre CR-10, E26-1 à E26-3, T274, T276 à T278.
 Mêmes règles que web/src/donnees/api.ts (centraleRisques)."""
 import re
 from datetime import date, timedelta
@@ -17,7 +18,8 @@ TYPES = {"octroi": "Octroi de crédit", "remboursement": "Remboursement", "engag
          "passage_en_perte": "Passage en perte", "radiation": "Radiation (encours nul depuis trois ans)", "prorogation": "Crédit prorogé",
          "contentieux": "Crédit contentieux", "fin_engagement": "Fin d'engagement par signature", "impaye": "Échéance impayée",
          "garantie": "Garantie constituée", "liberation_garantie": "Garantie libérée", "nantissement": "Nantissement de matériel",
-         "liberation_nantissement": "Nantissement libéré", "blocage_garantie": "Épargne bloquée en garantie", "autorisation": "Crédit autorisé"}
+         "liberation_nantissement": "Nantissement libéré", "blocage_garantie": "Épargne bloquée en garantie", "autorisation": "Crédit autorisé",
+         "annulation_remboursement": "Remboursement annulé"}
 
 
 def plus_trois_ans(d: date) -> date:
@@ -73,6 +75,8 @@ def impayes(i: int, du: date, au: date, credit_id: int | None = None) -> list[di
     return out
 
 
+DECLARE = """exists (select 1 from declaration_risque d where d.institution_id = c.institution_id and d.type_evenement = 'remboursement'
+                                    and d.objet_id = ra.id)"""   # seul un remboursement déjà déclaré laisse une erreur à la Centrale (art. 7, al. 1 ; T278)
 VISE = "join visa_credit v on v.credit_id = c.id and v.niveau = 'service_financier' and v.avis = 'accepte'"   # sûreté d'un crédit autorisé (T274)
 EPARGNE = """b.motif in ('Épargne obligatoire du crédit ' || c.numero, 'Fonds de solidarité du crédit ' || c.numero)
              and b.id = (select min(x.id) from blocage x where x.garantie_de = c.id and x.motif = b.motif)"""
@@ -103,6 +107,9 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       union all
       select 'engagement', e.id, e.date_debut, e.tiers_id, e.reference, e.montant, trim(e.devise)
         from engagement_signature e where e.institution_id = %(i)s and e.date_debut between %(du)s and %(au)s
+      union all
+      select 'annulation_remboursement', ra.id, ra.annule_le, c.tiers_id, c.numero, ra.montant, trim(c.devise)
+        from remboursement_annule ra join credit c on c.id = ra.credit_id where c.institution_id = %(i)s and ra.annule_le between %(du)s and %(au)s and {DECLARE}
       union all
       select 'modification', m.id, jour_agence(m.valide_le), t.id, '', null, null from tiers_modification m join tiers t on t.id = m.tiers_id
         where t.institution_id = %(i)s and jour_agence(m.valide_le) between %(du)s and %(au)s
@@ -163,6 +170,8 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
 
 DATES = {"octroi": "select c.debloque_le from credit c where c.id = %(o)s and c.institution_id = %(i)s",
          "autorisation": f"select jour_agence(v.le) from credit c {VISE} where c.id = %(o)s and c.institution_id = %(i)s",
+         "annulation_remboursement": f"""select ra.annule_le from remboursement_annule ra join credit c on c.id = ra.credit_id
+                                        where ra.id = %(o)s and c.institution_id = %(i)s and {DECLARE}""",
          "remboursement": "select r.date_reglement from remboursement r join credit c on c.id = r.credit_id where r.id = %(o)s and c.institution_id = %(i)s",
          "engagement": "select date_debut from engagement_signature where id = %(o)s and institution_id = %(i)s",
          "modification": "select jour_agence(m.valide_le) from tiers_modification m join tiers t on t.id = m.tiers_id where m.id = %(o)s and t.institution_id = %(i)s",

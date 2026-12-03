@@ -3709,6 +3709,11 @@ describe("journée de guichet", () => {
     expect(JSON.stringify(_etat().credits.find((x) => x.id === cid)!.echeancier.map((e) => [e.rang, e.capital, e.interet])) === ech0).toBe(false);
     const l = await api.controlesCompta.reglementsAnnulables();
     expect(l.map((x) => [x.montant, x.compteClient])).toEqual([[1000000, k.numero]]);
+    const ann = async () => { await connecter("jpmukendi"); return (await api.centraleRisques.evenements("2026-11-01", "2026-11-05")).filter((x) => x.type === "annulation_remboursement").map((x) => [x.typeLibelle, x.date, x.montant]); };
+    await connecter("jpmukendi");
+    const rb = (await api.centraleRisques.evenements("2026-11-01", "2026-11-05")).find((x) => x.type === "remboursement")!;
+    await api.centraleRisques.declarer({ evenements: [{ type: "remboursement", objetId: rb.objetId }], date: "2026-11-05", reference: "CR-RB-1" });
+    await connecter("plumbala");
     await expect(api.controlesCompta.annulerReglement(l[0]!.id)).rejects.toThrow("Quatre yeux");
     await connecter("engalula"); await expect(api.controlesCompta.annulerReglement(l[0]!.id)).rejects.toThrow("Droit manquant");
     await connecter("jpmukendi");
@@ -3723,6 +3728,17 @@ describe("journée de guichet", () => {
     expect(an.map((x) => [x.type, x.montant, x.ancienne !== x.nouvelle, x.nom !== ""])).toEqual([["Remboursement de crédit", 1000000, true, true]]);
     expect(await api.controlesCompta.annulations({ du: "2026-11-01", au: "2026-11-30", type: "depot" })).toEqual([]);
     expect(await soldeCdfGrandLivre()).toBe(0);
+    // Remboursement déjà déclaré puis annulé : déclaration de modification (Instr. BCC 05, annexe I, art. 7, al. 1 ; registre T278), comme le serveur
+    expect(await ann()).toEqual([["Remboursement annulé", "2026-11-05", 1000000]]);
+    await api.centraleRisques.declarer({ evenements: [{ type: "annulation_remboursement", objetId: rb.objetId }], date: "2026-11-05", reference: "CR-RB-2" });
+    // Remboursement annulé avant toute déclaration : rien à déclarer
+    await connecter("plumbala");
+    await parLaFile(await api.remboursementsCredit.rembourserEpargne(cid, { mandataire: "Moi-même", compteId: k.id, montant: 1000000, ordreClient: "Ordre écrit" }));
+    const r2 = (await api.controlesCompta.reglementsAnnulables())[0]!.id;
+    await connecter("jpmukendi");
+    await api.controlesCompta.annulerReglement(r2);
+    expect(await ann()).toHaveLength(1);
+    await expect(api.centraleRisques.declarer({ evenements: [{ type: "annulation_remboursement", objetId: r2 }], date: "2026-11-05", reference: "CR-RB-3" })).rejects.toThrow("Événement inconnu");
   });
   it("intérêts courus sur crédits sains (B8 ; PCCI § 4.1.3, § 6.4, classe 3) : passés aux créances rattachées, repris quand le crédit est en retard", async () => {
     const cid = await creditDebloque();
