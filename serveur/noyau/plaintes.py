@@ -23,7 +23,7 @@ NATURES = {"depot": "Dépôt", "retrait": "Retrait", "credit": "Crédit", "gesti
 DELAI_JOURS = 45                     # art. 5 : jours calendaires
 DELAI_PAIEMENT = 30                  # loi 18/019, art. 45, al. 2 et art. 46 : trente jours calendaires à compter de la réception de la réclamation
 DELAI_BIC = 5                        # Instr. BCC 65, art. 22 : jours ouvrables, de la réception à la transmission au bureau
-DELAI_REPARATION = 45                # art. 15, al. 2 : jours ouvrables, opérations avec l'extérieur, comptés de la réponse qui juge la plainte fondée
+DELAI_REPARATION = 45                # art. 15, al. 2 : jours ouvrables, opérations avec l'extérieur, comptés de la réponse qui juge la plainte fondée (point de départ déduit, registre T365)
 
 
 def vue(x: dict, jour: str, feries: frozenset = frozenset()) -> dict:

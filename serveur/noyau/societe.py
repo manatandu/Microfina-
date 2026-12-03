@@ -73,6 +73,11 @@ def enregistrer(u, d) -> dict:
     # Instr. BCC 28, annexe, § 1 et 5 : code attribué par la Banque Centrale, cinq chiffres au plus (le RIB le complète de 0 à gauche)
     if v["codeEtablissement"] and not re.fullmatch(r"[0-9]{1,5}", v["codeEtablissement"]):
         raise ErreurMetier("Code établissement (BCC) : cinq chiffres au plus (Instr. BCC 28, annexe).")
+    # Instr. BCC 52, art. 14 et 16 : le RIB déclaré au SRCC porte ce code ; déclaré, il ne change plus sans autorisation de la BCC (registre T292)
+    avant = valeur("select coalesce(code_etablissement, '') from institution where id = %s", (i,))
+    if avant and v["codeEtablissement"] != avant and valeur(
+            "select 1 from declaration_cip where institution_id = %s and type_evenement = 'ouverture_compte' limit 1", (i,)):
+        raise ErreurMetier("Des comptes sont déclarés au SRCC : leur RIB porte ce code établissement, il ne change plus (Instr. BCC 52, art. 16).")
     if v["assurancePolice"] or v["assuranceEcheance"] or v["assuranceAssureur"]:
         if not (v["assurancePolice"] and v["assuranceAssureur"] and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v["assuranceEcheance"])):
             raise ErreurMetier("Assurance de la trésorerie : assureur, numéro de police et date d'échéance.")
@@ -170,6 +175,11 @@ def enregistrer_agence(u, d, aid: int | None = None) -> dict:
         raise ErreurMetier("Code agence (RIB) : cinq chiffres (Instr. BCC 28, annexe).")
     if code_rib and une("select 1 from agence where institution_id = %s and code_rib = %s and not supprime and id is distinct from %s", (i, code_rib, aid)):
         raise ErreurMetier("Ce Code agence (RIB) existe déjà.")
+    # Instr. BCC 52, art. 14 et 16 : le RIB des comptes déclarés au SRCC porte ce code ; il ne change plus sans autorisation de la BCC (registre T362)
+    if actuel and actuel["code_rib"] and code_rib != actuel["code_rib"] and valeur(
+            """select 1 from declaration_cip x join compte_depot c on c.id = x.objet_id
+               where x.institution_id = %s and x.type_evenement = 'ouverture_compte' and c.agence_id = %s limit 1""", (i, aid)):
+        raise ErreurMetier("Des comptes de cette agence sont déclarés au SRCC : leur RIB porte ce code agence, il ne change plus (Instr. BCC 52, art. 16).")
     # Adresse de l'agence, la même que partout (décision du porteur du 21/11/2026, registre T41)
     from .adresse import controler
     adr = {k: (d.get(k).strip() if isinstance(d.get(k), str) else "") for k in ADRESSE}

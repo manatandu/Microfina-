@@ -5193,10 +5193,13 @@ def test_centrale_incidents(clients, journee):
     ev = [{"type": "incident_paiement", "objetId": i["id"]}]
     r = chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-05", "reference": "CIP-I1"}, **H)
     assert r.status_code == 422 and r.json()["message"] == "Compte 0412-000318-01 : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20)."
-    ouv = next(x for x in chef.get("/api/conformite/cip?du=2000-01-01&au=2026-11-30", **H).json() if x["type"] == "ouverture_compte" and x["objetId"] == usd)
-    assert chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "ouverture_compte", "objetId": usd}], "date": "2026-11-05", "reference": "SRCC-1"}, **H).status_code == 200, ouv
-    assert chef.post("/api/conformite/cip/declarations", {"evenements": ev + [{"type": "regularisation_incident", "objetId": i["id"]}], "date": "2026-11-05",
-                                                         "reference": "CIP-I1"}, **H).status_code == 200
+    # Art. 14 : la déclaration d'ouverture contient le RIB du compte ; refusée tant qu'il est incomplet (registre T363)
+    declarer_ouv = lambda: chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "ouverture_compte", "objetId": usd}], "date": "2026-11-05",
+                                                                          "reference": "SRCC-1"}, **H)
+    RIB_INCOMPLET = ("Compte 0412-000318-01 : RIB incomplet, remplir le Code établissement (BCC) dans Info société et le Code agence (RIB) de l'agence "
+                     "(Instr. BCC 52, art. 14 ; Instr. BCC 28, annexe).")
+    r = declarer_ouv()
+    assert r.status_code == 422 and r.json()["message"] == RIB_INCOMPLET
     # Art. 14 : la ligne d'un compte porte l'identité du titulaire, le type, la nature, le RIB (Instr. BCC 28, annexe), la devise et le statut du compte
     soc = chef.get("/api/societe", **H).json()["institution"]
     lu = lambda: next(x for x in chef.get("/api/conformite/cip?du=2000-01-01&au=2026-11-30", **H).json() if x["type"] == "ouverture_compte" and x["objetId"] == usd)
@@ -5209,6 +5212,13 @@ def test_centrale_incidents(clients, journee):
     assert x["rib"] == ""                                                           # code agence du RIB pas encore attribué (registre T362)
     nk = next(e for e in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if e["type"] == "nouveau_client" and e["tiersId"] == t["id"])
     assert [nk[k] for k in ("dateNaissance", "lieuNaissance", "typeCompte", "natureCompte", "rib", "statutCompte")] == ["1993-07-01", "Kinshasa", "", "", "", ""]
+    r = declarer_ouv()
+    assert r.status_code == 422 and r.json()["message"] == RIB_INCOMPLET            # le code agence manque encore
+    a = chef.get("/api/societe", **H).json()["agences"][0]
+    assert chef.post(f"/api/societe/agences/{a['id']}", {**a, "codeRib": "00412"}, **H).status_code == 200
+    assert declarer_ouv().status_code == 200 and len(lu()["rib"]) == 23
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": ev + [{"type": "regularisation_incident", "objetId": i["id"]}], "date": "2026-11-05",
+                                                         "reference": "CIP-I1"}, **H).status_code == 200
 
 
 def test_coordonnees_bancaires(clients, journee):
@@ -5244,6 +5254,24 @@ def test_coordonnees_bancaires(clients, journee):
     x = next(e for e in lu("ouverture_compte") if e["objetId"] == usd)["rib"]
     assert x == rib("123", "00412", str(usd).zfill(11)) and len(x) == 23 and x.startswith("0012300412") and int(x) % 97 == 0
     assert {e["rib"] for e in lu("nouveau_client")} == {""}
+    # Instr. BCC 52, art. 16 : avant toute déclaration d'ouverture au SRCC, les deux codes se changent ; ensuite ils ne changent plus (registres T292 et T362)
+    a = next(x for x in chef.get("/api/societe", **H).json()["agences"] if x["id"] == a["id"])
+    agence = lambda code: chef.post(f"/api/societe/agences/{a['id']}", {**a, "codeRib": code}, **H)
+    etablissement = lambda code: chef.post("/api/societe", {**chef.get("/api/societe", **H).json()["institution"], "codeEtablissement": code}, **H)
+    assert agence("00414").status_code == 200 and agence("00412").status_code == 200
+    assert etablissement("124").status_code == 200 and etablissement("123").status_code == 200
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "ouverture_compte", "objetId": usd}], "date": "2026-11-05", "reference": "SRCC-1"},
+                     **H).status_code == 200
+    r = agence("00414")
+    assert r.status_code == 422 and r.json()["message"] == \
+        "Des comptes de cette agence sont déclarés au SRCC : leur RIB porte ce code agence, il ne change plus (Instr. BCC 52, art. 16)."
+    r = etablissement("124")
+    assert r.status_code == 422 and r.json()["message"] == \
+        "Des comptes sont déclarés au SRCC : leur RIB porte ce code établissement, il ne change plus (Instr. BCC 52, art. 16)."
+    assert agence("00412").status_code == 200 and etablissement("123").status_code == 200        # inchangés : permis
+    l = next(x for x in chef.get("/api/societe", **H).json()["agences"] if x["code"] == "0413")     # Lemba : aucun compte déclaré
+    assert chef.post(f"/api/societe/agences/{l['id']}", {**l, "codeRib": "00415"}, **H).status_code == 200
+    assert chef.post(f"/api/societe/agences/{l['id']}", {**l, "codeRib": "00416"}, **H).status_code == 200
 
 
 def test_interdiction_judiciaire(clients, journee):

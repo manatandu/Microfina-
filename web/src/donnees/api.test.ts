@@ -903,8 +903,10 @@ describe("journée de guichet", () => {
       ["regularisation_incident", "Régularisation d'un incident de paiement", "2026-11-05", "2026-11-10", "0412-000318-01"]]);
     const ev = [{ type: "incident_paiement", objetId: i.id }];
     await expect(api.conformite.declarerCip({ evenements: ev, date: "2026-11-05", reference: "CIP-I1" })).rejects.toThrow("Compte 0412-000318-01 : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20).");
-    await api.conformite.declarerCip({ evenements: [{ type: "ouverture_compte", objetId: usd.id }], date: "2026-11-05", reference: "SRCC-1" });
-    await api.conformite.declarerCip({ evenements: [...ev, { type: "regularisation_incident", objetId: i.id }], date: "2026-11-05", reference: "CIP-I1" });
+    // Art. 14 : la déclaration d'ouverture contient le RIB du compte ; refusée tant qu'il est incomplet (registre T363), comme le serveur
+    const declarerOuv = () => api.conformite.declarerCip({ evenements: [{ type: "ouverture_compte", objetId: usd.id }], date: "2026-11-05", reference: "SRCC-1" });
+    const RIB_INCOMPLET = "Compte 0412-000318-01 : RIB incomplet, remplir le Code établissement (BCC) dans Info société et le Code agence (RIB) de l'agence (Instr. BCC 52, art. 14 ; Instr. BCC 28, annexe).";
+    await expect(declarerOuv()).rejects.toThrow(RIB_INCOMPLET);
     // Art. 14 : identité du titulaire, type, nature, RIB (Instr. BCC 28, annexe), devise et statut du compte, comme le serveur
     const lu = async () => (await api.conformite.cip("2000-01-01", "2026-11-30")).find((x) => x.type === "ouverture_compte" && x.objetId === usd.id)!;
     const soc = (await api.societe.lire()).institution;
@@ -917,6 +919,12 @@ describe("journée de guichet", () => {
     expect(x.rib).toBe("");   // code agence du RIB pas encore attribué (registre T362)
     const nk = (await api.conformite.cip("2026-11-01", "2026-11-30")).find((e) => e.type === "nouveau_client" && e.tiersId === t.id)!;
     expect([nk.dateNaissance, nk.lieuNaissance, nk.typeCompte, nk.natureCompte, nk.rib, nk.statutCompte]).toEqual(["1993-07-01", "Kinshasa", "", "", "", ""]);
+    await expect(declarerOuv()).rejects.toThrow(RIB_INCOMPLET);   // le code agence manque encore
+    const a = (await api.societe.lire()).agences[0]!;
+    await api.societe.enregistrerAgence({ ...a, codeRib: "00412" }, a.id);
+    await declarerOuv();
+    expect((await lu()).rib).toHaveLength(23);
+    await api.conformite.declarerCip({ evenements: [...ev, { type: "regularisation_incident", objetId: i.id }], date: "2026-11-05", reference: "CIP-I1" });
   });
 
   it("RIB (Instr. BCC 28, annexe) : 00123 00412 00000000318, clé 97 - (100 x N modulo 97) = 58, comme le serveur", () => {
@@ -943,6 +951,20 @@ describe("journée de guichet", () => {
     const x = (await lu("ouverture_compte")).find((e) => e.objetId === usd.id)!.rib;
     expect([x, x.length, x.slice(0, 10), Number(BigInt(x) % 97n)]).toEqual([rib("123", "00412", String(usd.id).padStart(11, "0")), 23, "0012300412", 0]);
     expect([...new Set((await lu("nouveau_client")).map((e) => e.rib))]).toEqual([""]);
+    // Instr. BCC 52, art. 16 : avant toute déclaration d'ouverture au SRCC, les deux codes se changent ; ensuite ils ne changent plus (registres T292 et T362)
+    const a2 = (await api.societe.lire()).agences.find((y) => y.id === a.id)!;
+    const agence = (codeRib: string) => api.societe.enregistrerAgence({ ...a2, codeRib }, a.id);
+    const etablissement = async (codeEtablissement: string) => api.societe.enregistrer({ ...(await api.societe.lire()).institution, codeEtablissement });
+    await agence("00414"); await agence("00412");
+    await etablissement("124"); await etablissement("123");
+    const ouv = (await lu("ouverture_compte")).find((e) => e.objetId === usd.id)!;
+    await api.conformite.declarerCip({ evenements: [{ type: "ouverture_compte", objetId: usd.id }], date: ouv.date, reference: "SRCC-1" });
+    await expect(agence("00414")).rejects.toThrow("Des comptes de cette agence sont déclarés au SRCC : leur RIB porte ce code agence, il ne change plus (Instr. BCC 52, art. 16).");
+    await expect(etablissement("124")).rejects.toThrow("Des comptes sont déclarés au SRCC : leur RIB porte ce code établissement, il ne change plus (Instr. BCC 52, art. 16).");
+    await agence("00412"); await etablissement("123");   // inchangés : permis
+    const l = (await api.societe.lire()).agences.find((y) => y.code === "0413")!;   // Lemba : aucun compte déclaré
+    await api.societe.enregistrerAgence({ ...l, codeRib: "00415" }, l.id);
+    await api.societe.enregistrerAgence({ ...l, codeRib: "00416" }, l.id);
   });
 
   it("visa refusé sans copie de la pièce d'identité (écart E03, décision du porteur ; Instr. BCC 15, art. 12 et 29)", async () => {
@@ -1004,9 +1026,9 @@ describe("journée de guichet", () => {
     await journeeOuverte();
     await connecter("jpmukendi");
     const corps = { recueLe: "2026-11-05", plaignant: "Mbala Jean", canal: "lettre", provenance: "siege", nature: "credit", objet: "Retard de déblocage" };
-    expect((await api.plaintes.enregistrer({ cle: cle(), ...corps })).id).toBeGreaterThan(0);   // utilisateur d'une agence : son agence
-    const e = _etat();
-    e.agence = { ...e.agence, id: undefined as unknown as number };   // utilisateur de « Toutes les agences »
+    const e = _etat(), p0 = await api.plaintes.enregistrer({ cle: cle(), ...corps });
+    expect(e.plaintes.find((x) => x.id === p0.id)!.agenceId).toBe(e.utilisateurs.find((x) => x.login === "jpmukendi")!.agenceId);   // utilisateur d'une agence : son agence
+    delete e.utilisateurs.find((x) => x.login === "jpmukendi")!.agenceId;   // utilisateur de « Toutes les agences », comme le serveur (agence de l'utilisateur)
     for (const a of e.agences) a.siege = false;
     await expect(api.plaintes.enregistrer({ cle: cle(), ...corps })).rejects.toThrow("Cocher l'agence Siège");
     e.agences[0]!.siege = true;

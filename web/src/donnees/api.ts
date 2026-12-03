@@ -7114,6 +7114,10 @@ const cip = {
       // Instr. BCC 52, art. 20 : le compte de l'incident est d'abord enregistré au sous-registre clients-comptes (SRCC)
       if (["incident_paiement", "regularisation_incident"].includes(x.type)) { const cid = (E.incidents ?? []).find((y) => y.id === x.objetId)!.compteId;
         if (!E.declarationsCip.some((y) => y.type === "ouverture_compte" && y.objetId === cid)) throw new ErreurMetier(`Compte ${e.compte} : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20).`); }
+      // Instr. BCC 52, art. 14 : la déclaration d'ouverture contient le RIB du compte (Instr. BCC 28, annexe ; registre T363). Comme le serveur.
+      if (x.type === "ouverture_compte") { const k = E.comptes.find((c) => c.id === x.objetId)!;
+        if (!rib(E.institution.codeEtablissement, E.agences.find((a) => a.id === E.agence.id)?.codeRib, numeroRib(k)))
+          throw new ErreurMetier(`Compte ${e.compte} : RIB incomplet, remplir le Code établissement (BCC) dans Info société et le Code agence (RIB) de l'agence (Instr. BCC 52, art. 14 ; Instr. BCC 28, annexe).`); }
       if (d.date < e.date) throw new ErreurMetier("La déclaration précède l'événement.");
       if (E.declarationsCip.some((y) => y.type === x.type && y.objetId === x.objetId)) throw new ErreurMetier("Événement déjà déclaré.");
       E.declarationsCip.push({ type: x.type, objetId: x.objetId, dateEvenement: e.date, declareLe: d.date, reference: d.reference.trim(), declarePar: u.id });
@@ -7495,7 +7499,7 @@ const plaintes = {
       throw new ErreurMetier("Choisir le canal, la provenance et la nature de l'opération (Instr. BCC 39, art. 10 et 19).");
     if (d.nature === "bic" && !(d.bureau ?? "").trim()) throw new ErreurMetier("À remplir : bureau d'information sur le crédit concerné (Instr. BCC 65, art. 22).");
     // Art. 4 : reçue par l'Unité Centrale (utilisateur de « Toutes les agences »), la plainte se rattache à l'agence cochée Siège (registre T364). Comme le serveur.
-    const agenceId = E.agence.id ?? E.agences.find((a) => a.siege && !a.supprime)?.id;
+    const agenceId = u.agenceId ?? E.agences.find((a) => a.siege && !a.supprime)?.id;
     if (agenceId == null) throw new ErreurMetier("Cocher l'agence Siège (Paramétrage > Info société > Agence) : la plainte reçue par l'Unité Centrale s'y rattache (Instr. BCC 39, art. 4).");
     const n = E.plaintes.filter((x) => x.recueLe.slice(0, 4) === recue.slice(0, 4)).length + 1;
     const x: Plainte = { id: prochain(E.plaintes), agenceId, reference: `PL-${recue.slice(0, 4)}-${String(n).padStart(6, "0")}`, cle: d.cle, recueLe: recue,
@@ -12647,6 +12651,9 @@ const societe = {
     if (!Number.isInteger(d.journeeMax) || d.journeeMax! < 1) throw new ErreurMetier("Journée Maxi ouvert : nombre entier, 1 au moins.");
     // Instr. BCC 28, annexe, § 1 et 5 : code attribué par la Banque Centrale, cinq chiffres au plus (le RIB le complète de 0 à gauche)
     if (t(d.codeEtablissement) && !/^[0-9]{1,5}$/.test(t(d.codeEtablissement))) throw new ErreurMetier("Code établissement (BCC) : cinq chiffres au plus (Instr. BCC 28, annexe).");
+    // Instr. BCC 52, art. 14 et 16 : le RIB déclaré au SRCC porte ce code ; déclaré, il ne change plus sans autorisation de la BCC (registre T292). Comme le serveur.
+    if (E.institution.codeEtablissement && t(d.codeEtablissement) !== E.institution.codeEtablissement && E.declarationsCip.some((y) => y.type === "ouverture_compte"))
+      throw new ErreurMetier("Des comptes sont déclarés au SRCC : leur RIB porte ce code établissement, il ne change plus (Instr. BCC 52, art. 16).");
     controlerLieu(v);   // registre S32-7 ; adresse unique (registre T41)
     for (const [k, nom] of [["compteHorsBilan1", "Compte Hors Bilan 1"], ["compteHorsBilan2", "Hors Bilan 2"]] as const)
       if (v[k]) { if (!v[k].startsWith("0")) throw new ErreurMetier(`${nom} : ${v[k]} n'est pas un compte de hors bilan du plan (classe 0).`); compteInstitution(v[k], nom); }   // lot 10 (T172)
@@ -12708,6 +12715,10 @@ const societe = {
     const codeRib = d.codeRib?.trim() ?? "";
     if (codeRib && !/^[0-9]{5}$/.test(codeRib)) throw new ErreurMetier("Code agence (RIB) : cinq chiffres (Instr. BCC 28, annexe).");
     if (codeRib && E.agences.some((a) => a.codeRib === codeRib && !a.supprime && a.id !== id)) throw new ErreurMetier("Ce Code agence (RIB) existe déjà.");
+    // Instr. BCC 52, art. 14 et 16 : le RIB des comptes déclarés au SRCC porte ce code ; il ne change plus sans autorisation de la BCC (registre T362).
+    // Les comptes de la démonstration sont ceux de son agence (T213). Comme le serveur.
+    if (actuel?.codeRib && codeRib !== actuel.codeRib && actuel.id === E.agence.id && E.declarationsCip.some((y) => y.type === "ouverture_compte"))
+      throw new ErreurMetier("Des comptes de cette agence sont déclarés au SRCC : leur RIB porte ce code agence, il ne change plus (Instr. BCC 52, art. 16).");
     // Adresse de l'agence, la même que partout (décision du porteur du 21/11/2026, registre T41)
     const adr = Object.fromEntries(CHAMPS_ADRESSE.map((k) => [k, (d[k] ?? "").trim()])) as Required<Adresse>;
     controlerAdresse(adr, estCoopec(), "Adresse de l'agence");   // COOPEC : province jusqu'au quartier (Instr. BCC 41, art. 66 ; registre T375)

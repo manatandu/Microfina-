@@ -210,6 +210,11 @@ def declarer(u: dict, d: dict) -> list[dict]:
                        from incident i join compte_depot c on c.id = i.compte_id where i.id = %s""", (u["institution_id"], oid))
             if not c["srcc"]:
                 raise ErreurMetier(f"Compte {c['numero']} : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20).")
+        if type_ == "ouverture_compte":
+            # Instr. BCC 52, art. 14 : la déclaration d'ouverture contient le RIB du compte (Instr. BCC 28, annexe ; registre T363)
+            c = une("select c.numero, c.numero_rib, a.code_rib from compte_depot c join agence a on a.id = c.agence_id where c.id = %s", (oid,))
+            if not rib(valeur("select code_etablissement from institution where id = %s", (u["institution_id"],)), c["code_rib"], c["numero_rib"]):
+                raise ErreurMetier(f"Compte {c['numero']} : RIB incomplet, remplir le Code établissement (BCC) dans Info société et le Code agence (RIB) de l'agence (Instr. BCC 52, art. 14 ; Instr. BCC 28, annexe).")
         if date_ < de.isoformat():
             raise ErreurMetier("La déclaration précède l'événement.")
         if valeur("select 1 from declaration_cip where institution_id = %s and type_evenement = %s and objet_id = %s", (u["institution_id"], type_, oid)):
