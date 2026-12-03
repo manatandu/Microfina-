@@ -93,7 +93,7 @@ export default function EngagementSignature() {
           {!ctx.coopec && <Champ libelle="Accord du Conseil d'administration (personne apparentée)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.accordConseilRef} onChange={(e) => maj({ accordConseilRef: e.target.value })} />}</Champ>}
           {ctx.faitiere && <Champ libelle={`Autorisation de la faîtière, ${ctx.faitiere} (apparenté ou au-delà du plafond)`}>{(p) => <input {...p} className="saisie" autoComplete="off" value={f.accordFaitiereRef} onChange={(e) => maj({ accordFaitiereRef: e.target.value })} />}</Champ>}
         </fieldset>
-        <fieldset className="cadre-champs formulaire"><legend>Consentement à la Centrale des risques</legend>
+        <fieldset className="cadre-champs formulaire"><legend>Consentement à la Centrale des risques et aux bureaux d'information sur le crédit</legend>
           <ChampDate libelle="Signé le *" valeur={f.consentementLe} onChange={(x) => maj({ consentementLe: x })} requis />
           <Champ libelle="Référence de la pièce signée *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.consentementRef} onChange={(e) => maj({ consentementRef: e.target.value })} />}</Champ>
         </fieldset>

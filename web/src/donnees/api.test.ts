@@ -3038,6 +3038,24 @@ describe("journée de guichet", () => {
     expect((await api.analyses.historique(1)).analyses[0]!.numero).toBe("AF000001");
   });
 
+  it("consentement aux bureaux d'information sur le crédit : lié à la demande, vérifié à la décision, reçu à la décision d'une demande ancienne (Instr. BCC 65, art. 16 à 18)", async () => {
+    const did = await demandeVerifiee();
+    expect(_etat().consentements.filter((c) => c.demandeId === did).map((c) => [c.bic, c.commentaire])).toEqual([[true, "Demande de crédit DC000001"]]);
+    expect((await api.dossiers.lister("controlee"))[0]).toMatchObject({ consentementLe: "2026-11-01", consentementRef: "CR-1", consentementBic: true });
+    await connecter("jpmukendi");
+    const a = { montantApprouve: 100000000, ...DECISION };
+    // le consentement d'une autre demande, ou celui de l'ancienne route (posé par demandeVerifiee), ne vaut pas pour celle-ci
+    const c = _etat().consentements.find((y) => y.demandeId === did)!;
+    delete c.demandeId;
+    await expect(api.dossiers.approuver(did, a)).rejects.toThrow("Pas de consentement écrit à la Centrale des risques et aux bureaux d'information sur le crédit pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 18).");
+    // demande saisie avant : sa clause ancienne ne vise que la Centrale des risques ; la décision reçoit la nouvelle
+    Object.assign(c, { demandeId: did, bic: false });
+    expect((await api.dossiers.lister("controlee"))[0]!.consentementBic).toBe(false);
+    await expect(api.dossiers.approuver(did, { ...a, consentementLe: "2026-11-04" })).rejects.toThrow("pièce signée");
+    expect((await api.dossiers.approuver(did, { ...a, consentementLe: "2026-11-04", consentementRef: "CB-7" })).creditId).toBeTruthy();
+    expect(_etat().consentements.filter((y) => y.demandeId === did).map((y) => [y.bic, y.code])).toEqual([[false, "CR-1"], [true, "CB-7"]]);
+  });
+
   it("dossier de crédit (S86 à S88) : double saisie, contrôle par un autre, approbation avec Centrale des risques, fonds propres, plafond, apparenté", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");
@@ -4175,7 +4193,7 @@ describe("journée de guichet", () => {
     await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "2026-11-06" })).rejects.toThrow("date (pas après la journée)");
     await expect(api.engagements.enregistrer({ ...base, consultationCrRef: " " })).rejects.toThrow("référence du rapport");
     // Consentement écrit de l'emprunteur (Instr. BCC 05, annexe I, art. 13, al. 2 ; registre T280), comme le serveur
-    await expect(api.engagements.enregistrer({ ...base, consentementLe: "" })).rejects.toThrow("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).");
+    await expect(api.engagements.enregistrer({ ...base, consentementLe: "" })).rejects.toThrow("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, signé le (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).");
     await expect(api.engagements.enregistrer({ ...base, consentementRef: "" })).rejects.toThrow("référence de la pièce signée");
     await expect(api.engagements.enregistrer({ ...base, consentementLe: "2026-11-06" })).rejects.toThrow("ne peut pas être après la journée");
     await connecter("jpmukendi");
@@ -4190,6 +4208,8 @@ describe("journée de guichet", () => {
     expect([e.frais, e.typeLibelle, e.consultationCrLe, e.consultationCrRef]).toEqual([50000000 * 15 / 1000 + 100000, "Caution", "2026-11-04", "CR-2026-0101"]);   // comme le serveur
     expect(_etat().consentements.filter((c) => c.tiersId === 1 && c.commentaire.startsWith("Engagement")).map((c) => [c.code, c.dateDebut, c.dateFin, c.commentaire]))
       .toEqual([["CS-2026-0101", "2026-11-03", "", "Engagement par signature ES-001"]]);
+    // Instr. BCC 65, art. 16 et 18 : la clause vise aussi les bureaux d'information sur le crédit et reste au dossier de l'engagement (registre T385)
+    expect(_etat().consentements.filter((c) => c.commentaire === "Engagement par signature ES-001").map((c) => [c.bic, c.engagementId, c.demandeId])).toEqual([[true, e.id, undefined]]);
     const solde = (n: string) => _etat().ecritures.flatMap((x) => x.lignes).filter((x) => x.compte.startsWith(n)).reduce((t, x) => t + (x.sens === "D" ? x.montant : -x.montant), 0);
     expect([solde("0012"), solde("090"), solde("7152"), solde("727")]).toEqual([50000000, -50000000, -e.frais, 0]);   // PCCI, compte 715 : 6 mois, court terme
     expect((await api.engagements.beneficiaire(1)).comptes.find((x) => x.id === ce.id)!.disponible).toBe(ce.disponible - e.frais - 200000);

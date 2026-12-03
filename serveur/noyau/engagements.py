@@ -125,15 +125,8 @@ def enregistrer(u, p) -> dict:
     cr_ref = p["consultationCrRef"].strip() if isinstance(p.get("consultationCrRef"), str) else ""
     if cr > j or not cr_ref:
         raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).")
-    try:                                                                  # consentement écrit de l'emprunteur, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280)
-        cons_le = date.fromisoformat(p.get("consentementLe") or "")
-    except (TypeError, ValueError):
-        raise ErreurMetier("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).")
-    cons_ref = p["consentementRef"].strip() if isinstance(p.get("consentementRef"), str) else ""
-    if not cons_ref:
-        raise ErreurMetier("À remplir : Consentement à la Centrale des risques, référence de la pièce signée (Instr. BCC 05, art. 13).")
-    if cons_le > j:
-        raise ErreurMetier("Consentement à la Centrale des risques : la date de signature ne peut pas être après la journée.")
+    from .dossiers import consentement_lu                                 # consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280),
+    cons_le, cons_ref = consentement_lu(p, j)                             # aussi aux bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 17)
     try:
         pct = Decimal(str(p.get("pourcentage") or "0").replace(",", "."))
     except InvalidOperation:
@@ -177,8 +170,6 @@ def enregistrer(u, p) -> dict:
     if apparente and not conseil and not est_coopec(u):              # société de microfinance, entreprise de microcrédit (Instr. BCC 51, art. 2)
         raise ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51, art. 8).")
     controler_plafonds(u, tid, round(m * cours(dv, j)), apparente, bcc or None, fref)
-    executer("insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par) values (%s, %s, %s, null, %s, %s)",
-             (tid, cons_ref, cons_le.isoformat(), f"Engagement par signature {ref}", u["id"]))
     libelle, compte = TYPES[p["type"]]
     k = f"engagement:{ref}"
     lg = [{"compte": compte, "contrat": k, "sens": "D", "devise": dv, "montant": m}, {"compte": "090", "contrat": k, "sens": "C", "devise": dv, "montant": m}]
@@ -195,6 +186,8 @@ def enregistrer(u, p) -> dict:
                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], ref, tid, p["type"], p["description"].strip(), debut, plus_mois(debut, duree), duree, m, dv, pct, forfait, frais, garantie,
                   ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"], cr, cr_ref, bcc or None, conseil or None, fref or None))
+    executer("""insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par, bic, engagement_id)
+                values (%s, %s, %s, null, %s, %s, true, %s)""", (tid, cons_ref, cons_le.isoformat(), f"Engagement par signature {ref}", u["id"], eng))   # Instr. BCC 65, art. 18
     return vue(une("select * from engagement_signature where id = %s", (eng,)))
 
 

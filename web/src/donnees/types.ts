@@ -522,7 +522,7 @@ export interface Etat {
   comptesInstitution: CompteInstitution[];
   comptesUtilisation?: { pcci: string; objet: string; categorie: string; numero: string }[];   // lot 10 : comptes d'utilisation ouverts par le logiciel (T167 à T170)   // S102 : comptes divisionnaires ouverts par l'institution (PCCI § 9)
   comptesBancaires: { id: number; banqueId: number; compte: string; libelle: string; numeroBancaire: string; devise: Devise; journalId: number; contactNom: string; contactNomComplet: string; contactTelephone: string; comptePenalite?: string; contactAdresse?: string }[];
-  consentements: { id: number; tiersId: number; code: string; dateDebut: string; dateFin: string; commentaire: string }[];   // S50
+  consentements: { id: number; tiersId: number; code: string; dateDebut: string; dateFin: string; commentaire: string; bic?: boolean; demandeId?: number; engagementId?: number }[];   // S50 ; Instr. BCC 65, art. 16 à 18
   operationsBanque: OperationBanque[];   // S52
   operationsCompta: OperationCompta[];   // S109, S116, S117
   rapprochements: Rapprochement[]; lettrages: Lettrage[]; remboursementsAnnules: RemboursementAnnule[];   // S110, S119, S142

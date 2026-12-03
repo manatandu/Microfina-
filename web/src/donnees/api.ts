@@ -3761,7 +3761,19 @@ const vueDemande = (x: DemandeCredit) => { const t = E.tiers.find((y) => y.id ==
     differe: x.differe ?? 0, objetId: x.objetId ?? null, objet: String(stockCredit("objets").find((o) => o.id === x.objetId)?.libelle ?? ""), usagePrecis: x.usagePrecis ?? "",
     compteEpargneId: x.compteEpargneId ?? null, compteSolidariteId: x.compteSolidariteId ?? null, assureurId: x.assureurId ?? null, ligneBudgetId: x.ligneBudgetId ?? null,
     refusNiveau: x.refusNiveau ?? "", motif: x.decisionMotif || x.verificationMotif || "", appel: x.appelDecision ?? "",
-    creditId: E.credits.find((c) => c.demandeId === x.id)?.id ?? null }; };
+    creditId: E.credits.find((c) => c.demandeId === x.id)?.id ?? null, ...consentementDe(x.id) }; };
+/** Consentement lié à la demande (Instr. BCC 65, art. 18) : date, référence, et s'il vise aussi les bureaux d'information sur le crédit. Comme dossiers.consentement_de. */
+const consentementDe = (id: number) => { const c = E.consentements.filter((y) => y.demandeId === id).sort((a, b) => Number(!!b.bic) - Number(!!a.bic) || b.id - a.id)[0];
+  return { consentementLe: c?.dateDebut ?? "", consentementRef: c?.code ?? "", consentementBic: !!c?.bic }; };
+/** Clause signée par le client : Centrale des risques (Instr. BCC 05, annexe I, art. 13) et bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 17).
+ *  Comme dossiers.consentement_lu. */
+function consentementLu(d: { consentementLe?: unknown; consentementRef?: unknown }, j: string): [string, string] {
+  const le = String(d.consentementLe ?? "").trim(), ref = typeof d.consentementRef === "string" ? d.consentementRef.trim() : "";
+  if (!DATE_ISO.test(le)) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, signé le (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).");
+  if (!ref) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, référence de la pièce signée (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).");
+  if (le > j) throw new ErreurMetier("Consentement à la Centrale des risques et aux bureaux d'information sur le crédit : la date de signature ne peut pas être après la journée.");
+  return [le, ref];
+}
 const effectifsDossier = (d: Record<string, unknown> | undefined) => ({ nbHommes: entierDossier(d, "nbHommes", "Effectif hommes"), nbFemmes: entierDossier(d, "nbFemmes", "Effectif femmes"),
   montantHommes: entierDossier(d, "montantHommes", "Montant hommes"), montantFemmes: entierDossier(d, "montantFemmes", "Montant femmes"),
   nbGroupes: entierDossier(d, "nbGroupes", "Nombre de groupes solidaires") });
@@ -3893,17 +3905,16 @@ const dossiers = {
       parts = membres.map((m, i) => ({ membre: m, montant: entierDossier(brut[i] as Record<string, unknown>, "montant", `Part de ${m}`) }));
       if (parts.reduce((s, x) => s + x.montant, 0) !== montant) throw new ErreurMetier("Groupe : la somme des parts des membres doit égaler le montant demandé.");
     }
-    // Consentement écrit de l'emprunteur, recueilli par une clause de la demande de crédit (Instr. BCC 05, art. 13 ; plan 3.14). Comme le serveur.
-    const consLe = String(d.consentementLe ?? "").trim(), consRef = String(d.consentementRef ?? "").trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(consLe)) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).");
-    if (!consRef) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, référence de la pièce signée (Instr. BCC 05, art. 13).");
-    if (consLe > jourDossier()) throw new ErreurMetier("Consentement à la Centrale des risques : la date de signature ne peut pas être après la journée.");
+    // Consentement écrit de l'emprunteur, recueilli par une clause de la demande de crédit (Instr. BCC 05, art. 13 ; plan 3.14), aussi aux bureaux
+    // d'information sur le crédit, pour chaque demande (Instr. BCC 65, art. 16 à 18). Comme le serveur.
+    const [consLe, consRef] = consentementLu(d, jourDossier());
     const ic = infosCreditDemande(d, t, p, montant, duree);   // plan d'allègement, point 6.1
-    E.consentements.push({ id: prochain(E.consentements), tiersId: t.id, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Demande de crédit DC${String(E.demandes.length + 1).padStart(6, "0")}` });
     const x: DemandeCredit = { id: prochain(E.demandes), numero: `DC${String(E.demandes.length + 1).padStart(6, "0")}`, tiersId: t.id, produitId: p.id, devise: String(p.devise) as Devise,
       analyseId: aid, cycleId: cid, provinceId: pr.id, villeId: vi.id, communeId: co?.id ?? null, ...e, montant, duree, parts, statut: "saisie", creeLe: jourDossier(), saisiPar: u.id, controlePar: null,
       approuvePar: null, montantApprouve: null, consultationCrLe: "", consultationCrRef: "", accordConseilRef: "", accordBccRef: "", ...ic };
-    E.demandes.push(x); enregistrer(); return vueDemande(x);
+    E.demandes.push(x);
+    E.consentements.push({ id: prochain(E.consentements), tiersId: t.id, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Demande de crédit ${x.numero}`, bic: true, demandeId: x.id });
+    enregistrer(); return vueDemande(x);
   },
   /** Vérification (plan d'allègement, point 6.1) : contrôle et visa du responsable crédit réunis ; montant ressaisi sans le voir, Centrale des risques
    * (Instr. BCC 05, art. 4 et 13), avis. Comme dossiers.controler. */
@@ -3945,8 +3956,13 @@ const dossiers = {
     if (E.gels.some((g) => g.tiersId === x.tiersId && !g.leveLe)) throw new ErreurMetier("Avoirs gelés : aucun crédit à ce client (loi 22/068, art. 158 bis ; E10).");
     controlerListeRouge(x.tiersId);   // registre CR-9
     controlerRetard(x.tiersId);   // registre CR-15
-    if (!E.consentements.some((c) => c.tiersId === x.tiersId && c.dateDebut <= j && (!c.dateFin || c.dateFin >= j)))
-      throw new ErreurMetier("Pas de consentement écrit à la Centrale des risques en cours de validité (demande de crédit ; Instr. BCC 05, art. 13).");
+    // Le consentement de cette demande, aussi aux bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 18) ; une demande saisie avant le reçoit ici
+    if (!E.consentements.some((c) => c.demandeId === x.id && c.bic)) {
+      if (!String(d.consentementLe ?? "").trim() && !String(d.consentementRef ?? "").trim())
+        throw new ErreurMetier("Pas de consentement écrit à la Centrale des risques et aux bureaux d'information sur le crédit pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 18).");
+      const [le, ref] = consentementLu(d, j);
+      E.consentements.push({ id: prochain(E.consentements), tiersId: x.tiersId, code: ref, dateDebut: le, dateFin: "", commentaire: `Demande de crédit ${x.numero}`, bic: true, demandeId: x.id });
+    }
     const txt = (k: string) => (typeof d[k] === "string" ? (d[k] as string).trim() : "");
     const t = E.tiers.find((y) => y.id === x.tiersId)!;
     const conseil = txt("accordConseilRef"), bcc = txt("accordBccRef"), fref = txt("accordFaitiereRef");
@@ -5197,10 +5213,7 @@ const engagements = {
     if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).");
     const crRef = typeof p.consultationCrRef === "string" ? p.consultationCrRef.trim() : "";
     if (cr > j || !crRef) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).");
-    const consLe = String(p.consentementLe ?? "").trim(), consRef = String(p.consentementRef ?? "").trim();   // consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280)
-    if (!DATE_ISO.test(consLe)) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).");
-    if (!consRef) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, référence de la pièce signée (Instr. BCC 05, art. 13).");
-    if (consLe > j) throw new ErreurMetier("Consentement à la Centrale des risques : la date de signature ne peut pas être après la journée.");
+    const [consLe, consRef] = consentementLu(p, j);   // consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280 ; Instr. BCC 65, art. 16 et 17)
     const pct = Number(String(p.pourcentage || "0").replace(",", "."));
     if (Number.isNaN(pct)) throw new ErreurMetier("Pourcentage : un nombre.");
     if (pct < 0 || pct > 100) throw new ErreurMetier("Pourcentage : entre 0 et 100.");
@@ -5223,7 +5236,6 @@ const engagements = {
       throw new ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51, art. 8).");
     const fref = typeof p.accordFaitiereRef === "string" ? p.accordFaitiereRef.trim() : "";   // Instr. BCC 0011, art. 8 ; loi 22/069, définitions, 17° (T273)
     controlerPlafonds(tid, Math.round(m * coursDe(dv, j)), apparente, bcc, fref);
-    E.consentements.push({ id: prochain(E.consentements), tiersId: tid, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Engagement par signature ${ref}` });
     const [libelle, compte] = TYPES_ENGAGEMENT[type!]!, k = `engagement:${ref}`;
     const ln = (c: string, sens: "D" | "C", v: number, contrat = k): Ligne => ({ compte: c, contrat, sens, devise: dv, montant: v, montantCdf: cdf(v, dv) });
     const lg = [ln(compte, "D", m), ln("090", "C", m)];
@@ -5235,7 +5247,9 @@ const engagements = {
       duree, montant: m, devise: dv, pourcentage: String(p.pourcentage || "0"), forfait, frais, garantie, compteEpargneId: ce.id, compteGarantiId: cg.id,
       compteBancaireId: p.compteBancaireId ?? null, observation: (p.observation ?? "").trim(), blocageId: bid, ecritureId: e.id, saisiPar: u.id,
       consultationCrLe: cr, consultationCrRef: crRef, accordBccRef: bcc, accordConseilRef: conseil, accordFaitiereRef: fref };
-    E.engagementsSignature.push(x); enregistrer();
+    E.engagementsSignature.push(x);
+    E.consentements.push({ id: prochain(E.consentements), tiersId: tid, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Engagement par signature ${ref}`, bic: true, engagementId: x.id });   // Instr. BCC 65, art. 18
+    enregistrer();
     return vueEngagement(x);
   },
   /** S100-7 : fin de l'engagement (PCCI, compte 00 : crédité de l'engagement devenu sans objet). Mise en jeu : la part que ni la garantie ni le compte
