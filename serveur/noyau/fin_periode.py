@@ -527,17 +527,53 @@ def lignes_reevaluation(u, pos: list[dict], d: date) -> list[dict]:
     return out
 
 
+def positions_hors_bilan(u, d: date) -> list[dict]:
+    """Engagements du hors bilan (classe 0) tenus en devise, par compte et contrat : solde en devise, contre-valeur au livre, valeur au cours de la date,
+    écart (PCCI § 7.1, al. 2 ; § 7.3.1.2, al. 4)"""
+    out = []
+    for r in lignes("""select c.numero, coalesce(l.contrat_ref, '') as contrat, trim(l.devise) as devise,
+                              sum(case l.sens when 'D' then l.montant_devise else -l.montant_devise end)::bigint as sd,
+                              sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end)::bigint as sc
+                       from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte c on c.id = l.compte_id
+                       where e.institution_id = %s and e.date_valeur <= %s and l.devise <> 'CDF' and left(c.numero, 1) = '0'
+                       group by 1, 2, 3 order by 1, 2, 3""", (u["institution_id"], d)):
+        if r["sd"] or r["sc"]:
+            cible = arrondi(Decimal(r["sd"]) * Decimal(str(cours(r["devise"], d))))
+            out.append({"compte": r["numero"], "contrat": r["contrat"], "devise": r["devise"], "soldeDevise": r["sd"], "valeurLivre": r["sc"], "valeurCours": cible,
+                        "ecart": cible - r["sc"]})
+    return out
+
+
+def lignes_actualisation(pos: list[dict]) -> list[dict]:
+    """Le hors bilan en devise est porté au cours de clôture sans toucher au montant en devise : une ligne par compte et contrat, sans position de
+    change ni résultat (PCCI § 7.3.1.2, al. 4). Les deux faces d'un engagement se compensent ; un reste d'arrondi d'une devise va à sa plus grosse ligne."""
+    out = []
+    for dv in sorted({x["devise"] for x in pos}):
+        lg = [{"compte": x["compte"], "contrat": x["contrat"] or None, "devise": dv, "montant": 0, "ecart": x["ecart"]} for x in pos if x["devise"] == dv and x["ecart"]]
+        reste = sum(x["ecart"] for x in lg)
+        if reste and lg:
+            max(lg, key=lambda x: abs(x["ecart"]))["ecart"] -= reste
+        out += [{"compte": x["compte"], "contrat": x["contrat"], "sens": "D" if x["ecart"] > 0 else "C", "devise": dv, "montant": 0, "cdf": abs(x["ecart"])}
+                for x in lg if x["ecart"]]
+    return out
+
+
 def reevaluer(u, annee: int, mois: int | None) -> int:
-    """Réévaluation au cours du dernier jour de la période, datée de sa dernière journée. Rend 1 si une écriture est passée."""
+    """Réévaluation au cours du dernier jour de la période, datée de sa dernière journée, puis actualisation du hors bilan en devise au même cours
+    (PCCI § 7.1, al. 2 ; § 7.3.1.2, al. 4). Rend le nombre d'écritures passées."""
     j = derniere_journee(u, annee, mois)
     if not j:
         return 0
-    d = fin_de(annee, mois)
+    d, n = fin_de(annee, mois), 0
     lg = lignes_reevaluation(u, positions(u, d), d)
-    if not lg:
-        return 0
-    ecrire(u, j["id"], j["date_comptable"], f"Réévaluation des comptes en devises au {d.strftime('%d/%m/%Y')}", "reevaluation", "reevaluation", lg)
-    return 1
+    if lg:
+        ecrire(u, j["id"], j["date_comptable"], f"Réévaluation des comptes en devises au {d.strftime('%d/%m/%Y')}", "reevaluation", "reevaluation", lg)
+        n += 1
+    hb = lignes_actualisation(positions_hors_bilan(u, d))
+    if hb:
+        ecrire(u, j["id"], j["date_comptable"], f"Actualisation du hors bilan au {d.strftime('%d/%m/%Y')}", "reevaluation", "reevaluation", hb)
+        n += 1
+    return n
 
 
 def exercice_de(u, p: dict) -> dict:
@@ -555,8 +591,8 @@ def periodes(u, annee: int) -> list[dict]:
 
 
 def controles(u, annee: int, mois: int | None) -> list[dict]:
-    """Contrôles avant la clôture du mois ou de l'exercice. Bloquants : période finie, journées comptabilisées, caisses arrêtées (PCCI § 3.4).
-    Les autres sont des travaux de fin de période à régulariser : ils sont signalés."""
+    """Contrôles avant la clôture du mois ou de l'exercice. Bloquants : période finie, journées comptabilisées, caisses arrêtées (PCCI § 3.4), cautions
+    reçues au plus égales au restant dû (§ 7.3.1.2). Les autres sont des travaux de fin de période à régulariser : ils sont signalés."""
     i, debut, fin = u["institution_id"], date(annee, 1, 1), fin_de(annee, mois)
     quoi = "du mois" if mois else "au 31 décembre"
     out = []
@@ -659,8 +695,8 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
             deb.append(f"{k['numero']} (dernier versement : {dc.strftime('%d/%m/%Y') if dc else 'aucun'})")
     ajouter("Comptes courants débiteurs sans versement depuis plus de 30 jours", not deb,
             "À classer en crédits douteux (Instr. BCC 003, art. 7, al. 2) : " + ", ".join(deb))
-    # B25 : les engagements de garantie reçus s'évaluent sur les sommes dues par le débiteur à la clôture (PCCI § 7.3.1.2) : une caution qui reste
-    # engagée au-delà du capital restant dû du crédit est signalée ; elle se ramène par Libérer caution (S94)
+    # B25 : les engagements de garantie reçus « sont corrigés lors des clôtures successives » en fonction des sommes restant dues (PCCI § 7.3.1.2, al. 4) :
+    # une caution qui reste engagée au-delà du capital restant dû du crédit bloque la clôture ; elle se ramène par Libérer caution (S94)
     from .remboursements import etat as etat_credit
     trop = []
     for g in lignes("""select g.credit_id, sum(g.montant - g.libere) as reste from garantie g join credit c on c.id = g.credit_id
@@ -668,7 +704,8 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
         c = une("select * from credit where id = %s", (g["credit_id"],))
         if c["statut"] != "debloque" or int(g["reste"]) > etat_credit(c, fin)["capitalRestant"]:
             trop.append(c["numero"])
-    ajouter("Cautions reçues au plus égales au restant dû", not trop, "À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : " + ", ".join(sorted(trop)))
+    ajouter("Cautions reçues au plus égales au restant dû", not trop, "À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : " + ", ".join(sorted(trop)),
+            True)
     from .incidents import ouverts                                     # B17 : traitement des incidents et dépassements (Instr. BCC 008, art. 49)
     no = ouverts(i)
     ajouter("Incidents et dépassements régularisés", no == 0, f"{no} incident(s) ou dépassement(s) à traiter (Administration > Sécurité > Incidents et dépassements)")
@@ -756,6 +793,7 @@ def apercu_cloture(u, p: dict) -> dict:
     if m:
         try:
             reev = vue_reevaluation(positions(u, fin_de(ex, m)), fin_de(ex, m), ajustement_devises(u, fin_de(ex, m)))
+            reev["lignes"] += vue_reevaluation(positions_hors_bilan(u, fin_de(ex, m)), fin_de(ex, m))["lignes"]
         except ErreurMetier as err:
             reev = {"date": fin_de(ex, m).isoformat(), "lignes": [], "profit": 0, "perte": 0, "erreur": str(err)}
         out["mois"] = {"mois": m, "libelle": MOIS[m - 1], "controles": controles(u, ex, m), "reevaluation": reev, "echeances": echeances(u, ex, m)}

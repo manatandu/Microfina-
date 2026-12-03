@@ -4457,6 +4457,37 @@ describe("journée de guichet", () => {
     expect([oc(veille), oc(duJour), ob(b1.id), ob(b2.id)]).toEqual(["Régularisation, valeur 04/11/2026", "Honoraires", "Commission de la veille, valeur 04/11/2026", "Commission du jour"]);
   });
 
+  it("hors bilan à la clôture (PCCI § 7.1, al. 2 ; § 7.3.1.2, al. 4 ; registre T345) : engagements en devise au cours de clôture, caution au-delà du restant dû bloquante", async () => {
+    const cid = await creditMisEnPlace();
+    const E = _etat(), j = E.journees.at(-1)!, ss = E.sessions.find((x) => x.journeeId === j.id && x.statut !== "fermee")!;
+    await connecter("bkasongo");
+    const k2 = E.comptes.find((k) => k.numero === "0412-000319-02")!;
+    const g = await api.garanties.ajouter(cid, { type: "caution", cautionId: k2.tiersId, compteId: k2.id, montant: 1000000 });   // crédit pas encore débloqué : restant dû nul
+    const c0 = E.coursListe.filter((x) => x.devise === "USD" && x.jour <= j.date).sort((a, b) => b.jour.localeCompare(a.jour))[0]!.cours;
+    const ln = (compte: string, sens: "D" | "C", contrat: string) => ({ compte, sens, devise: "USD" as const, montant: 100000, montantCdf: Math.round(100000 * c0), contrat });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Aval et caution reçue en devise", piece: "ESSAI-HB", saisiPar: 1, validePar: 2,
+      lignes: [ln("0012", "D", "engagement:ES-HB"), ln("090", "C", "engagement:ES-HB"), ln("091", "D", "credit:999"), ln("0112", "C", "credit:999")] });
+    await comptabiliserJournee(j.id, ss.id);
+    await connecter("jpmukendi"); await api.journees.ouvrir("2026-12-01");
+    E.coursListe.push({ id: 999, devise: "USD", jour: "2026-11-30", cours: 2900 } as (typeof E.coursListe)[number]);
+    await connecter("plumbala");
+    const q = { exercice: 2026, mois: 11 }, ctl = "Cautions reçues au plus égales au restant dû";
+    const v = await api.finPeriode.apercuCloture(q);
+    expect(v.mois!.controles.find((x) => x.libelle === ctl)).toMatchObject({ ok: false, bloquant: true });
+    const ecart = 100000 * 2900 - Math.round(100000 * c0);
+    expect(v.mois!.reevaluation.lignes.filter((x) => x.compte.startsWith("0")).map((x) => [x.compte.slice(0, 3), x.ecart]).sort())
+      .toEqual([["001", ecart], ["011", -ecart], ["090", -ecart], ["091", ecart]].sort());
+    await expect(api.finPeriode.cloturerMois(q)).rejects.toThrow(ctl);
+    await connecter("bkasongo"); await api.garanties.liberer(g.garanties[0]!.id, { montant: 1000000 });
+    await connecter("plumbala");
+    expect((await api.finPeriode.cloturerMois(q)).periodes[10]!.cloture).toBe(true);
+    const act = E.ecritures.filter((e) => e.libelle === "Actualisation du hors bilan au 30/11/2026");
+    expect([act.length, act[0]!.type, act[0]!.lignes.every((l) => l.compte.startsWith("0") && l.montant === 0)]).toEqual([1, "reevaluation", true]);
+    const solde = (p: string) => E.ecritures.flatMap((e) => e.lignes).filter((l) => l.compte.startsWith(p) && l.devise === "USD").reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
+    expect([solde("0012"), solde("090"), solde("091"), solde("0112")]).toEqual([290000000, -290000000, 290000000, -290000000]);
+    expect(E.ecritures.filter((e) => e.type === "reevaluation").flatMap((e) => e.lignes).some((l) => /^(623|723|472|473)/.test(l.compte) && l.devise === "USD")).toBe(false);
+  });
+
   it("autres opérations (S116, p. 133 à 135) : virement, prélèvement, compte à compte ; le disponible tient compte des sorties saisies (T21) ; sans frais (Instr. BCC 37)", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("plumbala");

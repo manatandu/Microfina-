@@ -5793,6 +5793,49 @@ def test_date_valeur_libelle(clients, journee):
     assert [libelle(o["id"]) for o in ops] == ["Commission de la veille, valeur 04/11/2026", "Commission du jour"]
 
 
+def test_hors_bilan_cloture(clients, journee):
+    """PCCI § 7.1, al. 2 et § 7.3.1.2, al. 4 : à la clôture, le hors bilan en devise est porté au cours du dernier jour, sans résultat de change ; une
+    caution reçue au-delà du capital restant dû bloque la clôture jusqu'à Libérer caution (registre T345)"""
+    from datetime import date as D
+    from noyau import decouverts as dc
+    from noyau.bd import executer, une
+    compta, chef, agent = clients["compta"], clients["chef"], clients["agent"]
+    A, q, ctl = "/api/autres", {"exercice": 2026, "mois": 11}, "Cautions reçues au plus égales au restant dû"
+    cid = credit_mis_en_place(clients)                                                   # pas encore débloqué : restant dû nul
+    r = agent.post(f"/api/credit/garanties/{cid}/ajout", {"type": "caution", "cautionId": T("0412-000319"), "compteId": C("0412-000319-02"), "montant": 1000000}, **H)
+    assert r.status_code == 200, r.content
+    gid = r.json()["garanties"][0]["id"]
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'")
+    util["roles"] = ["comptable"]
+    ln = lambda compte, sens, contrat: {"compte": compte, "contrat": contrat, "sens": sens, "devise": "USD", "montant": 100000}
+    dc.ecrire(util, D(2026, 11, 5), "Aval et caution reçue en devise", "ecriture_manuelle",
+              [ln("0012", "D", "engagement:ES-HB"), ln("090", "C", "engagement:ES-HB"), ln("091", "D", "credit:999"), ln("0112", "C", "credit:999")])
+    cdf = lambda n: ident("""select coalesce(sum(case when l.sens = 'D' then l.montant_cdf else -l.montant_cdf end), 0) from ligne_ecriture l
+                             join compte c on c.id = l.compte_id where c.numero like %s and l.devise = 'USD'""", (n + '%',))
+    livre = cdf("0012")
+    comptabiliser_journee(clients, journee)
+    assert chef.post("/api/journees", {"date": "2026-12-01"}, **H).status_code == 200
+    executer("insert into cours_change (institution_id, devise, jour, cours) select id, 'USD', '2026-11-30', 2900 from institution")
+    v = compta.get(f"{A}/cloture/comptabilite", q, **H).json()["mois"]
+    c = next(x for x in v["controles"] if x["libelle"] == ctl)
+    assert (c["ok"], c["bloquant"]) == (False, True), c
+    ecart = 100000 * 2900 - livre
+    assert ecart and sorted((x["compte"][:3], x["ecart"]) for x in v["reevaluation"]["lignes"] if x["compte"].startswith("0")) == sorted(
+        [("001", ecart), ("011", -ecart), ("090", -ecart), ("091", ecart)])
+    r = compta.post(f"{A}/cloture/mois", q, **H)
+    assert r.status_code == 422 and ctl in r.json()["message"], r.content
+    assert agent.post(f"/api/credit/garanties/liberation/{gid}", {"montant": 1000000}, **H).status_code == 200
+    r = compta.post(f"{A}/cloture/mois", q, **H)
+    assert r.status_code == 200 and r.json()["periodes"][10]["cloture"], r.content
+    assert [cdf("0012"), cdf("090"), cdf("091"), cdf("0112")] == [290000000, -290000000, 290000000, -290000000]
+    lg = lignes_bd("""select c.numero, l.montant_devise, e.type from ligne_ecriture l join ecriture e on e.id = l.ecriture_id
+                      join compte c on c.id = l.compte_id where e.libelle = 'Actualisation du hors bilan au 30/11/2026'""")
+    assert len(lg) == 4 and all(n.startswith("0") and m == 0 and t == "reevaluation" for n, m, t in lg), lg
+    assert ident("""select count(*) from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte c on c.id = l.compte_id
+                    where e.type = 'reevaluation' and l.devise = 'USD' and left(c.numero, 3) in ('623', '723', '472', '473')
+                      and exists (select 1 from ligne_ecriture x join compte y on y.id = x.compte_id where x.ecriture_id = e.id and left(y.numero, 1) = '0')""") == 0
+
+
 def test_comptabilisation_banque(clients, journee):
     """S111 (p. 130 et 155) : la grille montre les écritures de la journée et celles en attente ; Comptabiliser passe l'opération de banque validée,
     l'emprunt et son remboursement avec leur N° de pièce (registre S111-1 à S111-5, S52-2, S61-4), puis ferme la journée"""

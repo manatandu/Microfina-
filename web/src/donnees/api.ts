@@ -9407,12 +9407,37 @@ function lignesReevaluation(pos: ReturnType<typeof positionsFin>, d: string): Li
   if (aj) out.push(...resultat([{ compte: "474", sens: aj > 0 ? "C" : "D", devise: "CDF", montant: Math.abs(aj), montantCdf: Math.abs(aj) }]));
   return out;
 }
+/** Comme fin_periode.positions_hors_bilan : engagements du hors bilan (classe 0) tenus en devise, par compte et contrat (PCCI § 7.1, al. 2 ; § 7.3.1.2, al. 4) */
+function positionsHorsBilanFin(d: string) {
+  const g = new Map<string, { compte: string; contrat: string; devise: Devise; sd: number; sc: number }>();
+  for (const e of E.ecritures) { if (dateEcr(e) > d) continue; for (const l of e.lignes) {
+    if (l.devise === "CDF" || !l.compte.startsWith("0")) continue;
+    const k = `${l.compte}|${l.contrat ?? ""}|${l.devise}`, x = g.get(k) ?? { compte: l.compte, contrat: l.contrat ?? "", devise: l.devise, sd: 0, sc: 0 };
+    x.sd += l.sens === "D" ? l.montant : -l.montant; x.sc += l.sens === "D" ? l.montantCdf : -l.montantCdf; g.set(k, x);
+  } }
+  return [...g.values()].filter((x) => x.sd || x.sc).sort((a, b) => a.compte.localeCompare(b.compte) || a.contrat.localeCompare(b.contrat))
+    .map((x) => { const v = x.sd * coursDe(x.devise, d), cible = Math.sign(v) * Math.round(Math.abs(v));
+      return { compte: x.compte, contrat: x.contrat, devise: x.devise, soldeDevise: x.sd, valeurLivre: x.sc, valeurCours: cible, ecart: cible - x.sc }; });
+}
+/** Comme fin_periode.lignes_actualisation : une ligne par compte et contrat, sans position de change ni résultat ; un reste d'arrondi va à la plus grosse ligne */
+function lignesActualisationFin(pos: ReturnType<typeof positionsHorsBilanFin>): Ligne[] {
+  const out: Ligne[] = [];
+  for (const dv of [...new Set(pos.map((x) => x.devise as string))].sort() as Devise[]) {
+    const lg = pos.filter((x) => x.devise === dv && x.ecart).map((x) => ({ compte: x.compte, contrat: x.contrat, ecart: x.ecart }));
+    const reste = lg.reduce((s, x) => s + x.ecart, 0);
+    if (reste && lg.length) lg.reduce((a, b) => (Math.abs(b.ecart) > Math.abs(a.ecart) ? b : a)).ecart -= reste;
+    for (const x of lg) if (x.ecart) out.push({ compte: x.compte, ...(x.contrat ? { contrat: x.contrat } : {}), sens: x.ecart > 0 ? "D" : "C", devise: dv, montant: 0, montantCdf: Math.abs(x.ecart) });
+  }
+  return out;
+}
 function reevaluerFin(a: number, m: number | null) {
   const j = derniereJournee(a, m); if (!j) return 0;
   const d = finMois(a, m ?? 12), lg = lignesReevaluation(positionsFin(d), d);
-  if (!lg.length) return 0;
-  ecrireCloture(j.id, `Réévaluation des comptes en devises au ${frDate(d)}`, "reevaluation", lg);
-  return 1;
+  let n = 0;
+  if (lg.length) { ecrireCloture(j.id, `Réévaluation des comptes en devises au ${frDate(d)}`, "reevaluation", lg); n++; }
+  const hb = lignesActualisationFin(positionsHorsBilanFin(d));
+  if (hb.length) { ecrireCloture(j.id, `Actualisation du hors bilan au ${frDate(d)}`, "reevaluation", hb); n++; }
+  return n;
 }
 function soldesGestionFin(ex: number) {
   const g = new Map<string, { numero: string; devise: Devise; sd: number; sc: number }>();
@@ -9518,11 +9543,11 @@ function controlesFin(a: number, m: number | null) {
     if (solde > 0 && (!dernier || (Date.parse(fin) - Date.parse(dernier)) / 86400000 > 30)) deb.push(`${k.numero} (dernier versement : ${dernier ? frDate(dernier) : "aucun"})`);
   }
   ajouter("Comptes courants débiteurs sans versement depuis plus de 30 jours", deb.length === 0, `À classer en crédits douteux (Instr. BCC 003, art. 7, al. 2) : ${deb.join(", ")}`);
-  // B25 : une caution reçue reste engagée au plus pour le capital restant dû du crédit à la clôture (PCCI § 7.3.1.2)
+  // B25 : une caution reçue reste engagée au plus pour le capital restant dû du crédit à la clôture, sinon la clôture est refusée (PCCI § 7.3.1.2, al. 4)
   const parCredit = new Map<number, number>();
   for (const g of E.garanties) if (g.type === "caution" && g.montant > g.libere) parCredit.set(g.creditId, (parCredit.get(g.creditId) ?? 0) + g.montant - g.libere);
   const trop = [...parCredit].map(([cid, reste]) => ({ c: E.credits.find((x) => x.id === cid)!, reste })).filter(({ c, reste }) => c.statut !== "debloque" || reste > etatCredit(c, fin).capitalRestant).map(({ c }) => c.numero).sort();
-  ajouter("Cautions reçues au plus égales au restant dû", trop.length === 0, `À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : ${trop.join(", ")}`);
+  ajouter("Cautions reçues au plus égales au restant dû", trop.length === 0, `À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : ${trop.join(", ")}`, true);
   const incidentsOuverts = (E.incidents ?? []).filter((x) => !x.regulariseLe).length;   // B17 : Instr. BCC 008, art. 49
   ajouter("Incidents et dépassements régularisés", incidentsOuverts === 0, `${incidentsOuverts} incident(s) ou dépassement(s) à traiter (Administration > Sécurité > Incidents et dépassements)`);
   ajouter("Intérêts courus des dépôts à terme", reste === 0, "À passer : Épargne > Dépôts à terme");
@@ -9720,7 +9745,8 @@ const finPeriode = {
     let mois = null;
     if (m) {
       let reevaluation: ReturnType<typeof vueReevaluation> & { erreur?: string };
-      try { reevaluation = vueReevaluation(positionsFin(finMois(ex, m)), finMois(ex, m), ajustementDevises(finMois(ex, m))); }
+      try { reevaluation = vueReevaluation(positionsFin(finMois(ex, m)), finMois(ex, m), ajustementDevises(finMois(ex, m)));
+        reevaluation.lignes.push(...vueReevaluation(positionsHorsBilanFin(finMois(ex, m)), finMois(ex, m)).lignes); }
       catch (err) { reevaluation = { date: finMois(ex, m), lignes: [], profit: 0, perte: 0, erreur: (err as Error).message }; }
       mois = { mois: m, libelle: MOIS_FR[m - 1]!, controles: controlesFin(ex, m), reevaluation, echeances: echeancesFin(ex, m) };
     }
