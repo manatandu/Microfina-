@@ -6284,7 +6284,8 @@ const litigieux = {
 // Écart E26 : Centrale des risques (Instr. BCC 05, annexe I, art. 1, 4 à 7 et 10 ; registre CR-10). Mêmes règles que noyau/centrale_risques.py.
 const TYPES_CR: Record<string, string> = { octroi: "Octroi de crédit", remboursement: "Remboursement", engagement: "Engagement par signature", modification: "Client modifié",
   passage_en_perte: "Passage en perte", radiation: "Radiation (encours nul depuis trois ans)", prorogation: "Crédit prorogé", contentieux: "Crédit contentieux",
-  fin_engagement: "Fin d'engagement par signature" };
+  fin_engagement: "Fin d'engagement par signature", impaye: "Échéance impayée", garantie: "Garantie constituée", liberation_garantie: "Garantie libérée",
+  nantissement: "Nantissement de matériel", liberation_nantissement: "Nantissement libéré", blocage_garantie: "Épargne bloquée en garantie" };
 const plusTroisAns = (d: string) => { const a = Number(d.slice(0, 4)) + 3, r = `${a}${d.slice(4)}`; return Number.isNaN(Date.parse(r)) || r.slice(5) === "02-29" && new Date(`${r}T00:00:00Z`).getUTCMonth() !== 1 ? `${a}-02-28` : r; };
 function radiationsCr(au: string) {
   const parTiers = new Map<number, CreditPret[]>();
@@ -6300,7 +6301,25 @@ function radiationsCr(au: string) {
   }
   return out;
 }
-function evenementsCr(au: string) {
+/** Registre T274 : échéance que les paiements réguliers faits au plus tard à sa date ne couvrent pas, impayée le lendemain (Instr. BCC 05, annexe I, art. 3, 8° ;
+ *  Instr. BCC 003, art. 6) ; crédit prorogé : date de l'échéancier initial quand elle précède la prorogation ; rien après le passage en perte */
+function impayesCr(au: string) {
+  const out: { type: string; objetId: number; date: string; tiersId: number; reference: string; montant: number | null; devise: string }[] = [];
+  for (const c of E.credits) {
+    if (!c.debloqueLe || c.debloqueLe > au) continue;
+    const rb = E.remboursementsCredit.filter((r) => r.creditId === c.id), pr = E.prorogations.find((x) => x.creditId === c.id);
+    let cumul = 0;
+    for (const e of [...c.echeancier].sort((a, b) => a.rang - b.rang)) {
+      cumul += e.capital + e.interet;
+      const ini = pr?.echeancierInitial.find((x) => x.rang === e.rang), due = ini && pr && ini.date < pr.date ? ini.date : e.date, d = plusJours(due, 1);
+      if (d > au || (c.radieLe && c.radieLe < d)) continue;
+      const reg = rb.filter((r) => r.date <= due).reduce((t, r) => t + (r.repartition.capital ?? 0) - (r.repartition.capitalAnticipe ?? 0) + (r.repartition.interet ?? 0), 0);
+      if (reg < cumul) out.push({ type: "impaye", objetId: c.id * 10000 + e.rang, date: d, tiersId: c.tiersId, reference: c.numero, montant: Math.min(e.capital + e.interet, cumul - reg), devise: c.devise });
+    }
+  }
+  return out;
+}
+function evenementsCr(au: string, jour = au) {
   const ev: { type: string; objetId: number; date: string; tiersId: number; reference: string; montant: number | null; devise: string }[] = [];
   for (const c of E.credits) if (c.debloqueLe) ev.push({ type: "octroi", objetId: c.id, date: c.debloqueLe, tiersId: c.tiersId, reference: c.numero, montant: c.montant, devise: c.devise });
   for (const r of E.remboursementsCredit) { const c = E.credits.find((x) => x.id === r.creditId)!; ev.push({ type: "remboursement", objetId: r.id, date: r.date, tiersId: c.tiersId, reference: c.numero, montant: r.montant, devise: c.devise }); }
@@ -6312,6 +6331,22 @@ function evenementsCr(au: string) {
   for (const x of E.prorogations) { const c = E.credits.find((y) => y.id === x.creditId)!; ev.push({ type: "prorogation", objetId: x.id, date: x.date, tiersId: c.tiersId, reference: c.numero, montant: null, devise: c.devise }); }
   for (const x of E.contentieux) { const c = E.credits.find((y) => y.id === x.creditId)!; ev.push({ type: "contentieux", objetId: x.id, date: x.ouvertLe, tiersId: c.tiersId, reference: c.numero, montant: null, devise: c.devise }); }
   for (const e of E.engagementsSignature) if (e.clotureLe) ev.push({ type: "fin_engagement", objetId: e.id, date: e.clotureLe, tiersId: e.tiersId, reference: e.reference, montant: e.montant, devise: e.devise });
+  // Sûretés (Instr. BCC 05, art. 1er, 3e tiret ; registre T274) : celles d'un crédit dès son autorisation (visa du service financier), libérations, épargne bloquée en garantie
+  const vise = (cid: number) => E.visasCredit.find((v) => v.creditId === cid && v.niveau === "service_financier" && v.avis === "accepte");
+  const credit = (cid: number) => E.credits.find((y) => y.id === cid)!;
+  for (const g of E.garanties) { const c = credit(g.creditId), v = vise(c.id);
+    if (v) { const d = [g.ajouteLe, jourDe(v.le)].sort().at(-1)!; ev.push({ type: "garantie", objetId: g.id, date: d, tiersId: c.tiersId, reference: c.numero, montant: g.montant, devise: c.devise }); } }
+  for (const l of E.liberationsGarantie) { const c = credit(E.garanties.find((g) => g.id === l.garantieId)!.creditId);
+    ev.push({ type: "liberation_garantie", objetId: l.id, date: l.date, tiersId: c.tiersId, reference: c.numero, montant: l.montant, devise: c.devise }); }
+  for (const n of E.nantissementsMateriel ?? []) { const c = credit(n.creditId), v = vise(c.id);
+    if (v) ev.push({ type: "nantissement", objetId: n.id, date: [n.ajouteLe, jourDe(v.le)].sort().at(-1)!, tiersId: c.tiersId, reference: c.numero, montant: n.montant, devise: c.devise });
+    if (n.libereLe) ev.push({ type: "liberation_nantissement", objetId: n.id, date: n.libereLe, tiersId: c.tiersId, reference: c.numero, montant: n.montant, devise: c.devise }); }
+  const premier = (b: Blocage) => !E.blocages.some((x) => x.id < b.id && x.compteId === b.compteId && x.motif === b.motif);
+  for (const c of E.credits) if (c.debloqueLe) for (const b of E.blocages.filter((x) => x.garantieDe === c.id && ["Épargne obligatoire", "Fonds de solidarité"].map((q) => `${q} du crédit ${c.numero}`).includes(x.motif) && premier(x)))
+    ev.push({ type: "blocage_garantie", objetId: b.id, date: c.debloqueLe, tiersId: c.tiersId, reference: c.numero, montant: b.montant, devise: c.devise });
+  for (const e of E.engagementsSignature) for (const b of E.blocages.filter((x) => x.compteId === e.compteGarantiId && x.motif === `Garantie de l'engagement par signature ${e.reference}` && premier(x)))
+    ev.push({ type: "blocage_garantie", objetId: b.id, date: e.dateDebut, tiersId: e.tiersId, reference: e.reference, montant: b.montant, devise: e.devise });
+  ev.push(...impayesCr(jour < au ? jour : au));
   ev.push(...radiationsCr(au));
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
 }
@@ -6321,7 +6356,7 @@ const centraleRisques = {
     for (const [v, nom] of [[du, "Du"], [au, "Au"]] as const) if (!/^\d{4}-\d{2}-\d{2}$/.test(v ?? "")) throw new ErreurMetier(`À remplir : ${nom}.`);
     if (!["", "a_declarer", "declare"].includes(statut)) throw new ErreurMetier("Statut inconnu.");
     const jour = journees.courante()?.date ?? aujourdhui();
-    return evenementsCr(au).filter((e) => e.date >= du && e.date <= au).flatMap((e) => {
+    return evenementsCr(au, jour).filter((e) => e.date >= du && e.date <= au).flatMap((e) => {
       const dc = E.declarationsRisque.find((x) => x.type === e.type && x.objetId === e.objetId);
       if ((statut === "declare" && !dc) || (statut === "a_declarer" && dc)) return [];
       const t = E.tiers.find((x) => x.id === e.tiersId)!;

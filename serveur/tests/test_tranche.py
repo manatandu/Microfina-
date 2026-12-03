@@ -2088,7 +2088,7 @@ def test_deblocage_caisse(clients, journee):
     assert "pas prêt au déblocage" in refus(caisse, f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp})
     assert ident("select statut from credit where id = %s", (cid,)) == "debloque"
     assert ident("select count(*) from blocage where garantie_de = %s", (cid,)) == 1
-    assert [x["type"] for x in clients["chef"].get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).json()] == ["octroi"]   # CR-10
+    assert [x["type"] for x in clients["chef"].get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).json()] == ["blocage_garantie", "octroi"]   # CR-10, T274
     assert ident("""select sum(case when l.sens = 'D' then l.montant_devise else -l.montant_devise end) from ligne_ecriture l join compte c on c.id = l.compte_id
                     where l.contrat_ref = %s""", (f"credit:{cid}",)) == 100000000
     assert balance_equilibree(caisse)
@@ -4369,6 +4369,8 @@ def test_engagement_signature(clients, journee):
     c2 = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["id"] == ce["id"])
     assert c2["disponible"] == ce["disponible"] - e["frais"] - 200000
     assert "déjà utilisée" in refus(base)
+    assert [(x["typeLibelle"], x["reference"], x["montant"]) for x in chef.get("/api/conformite/centrale-risques?du=2026-11-05&au=2026-11-05", **H).json()
+            if x["type"] == "blocage_garantie"] == [("Épargne bloquée en garantie", "ES-001", 200000)]        # sûreté de l'engagement (registre T274)
     assert [x["reference"] for x in agent.get("/api/credit/engagements", **H).json()] == ["ES-001"]
     from noyau.dossiers import encours
     assert encours({"institution_id": ident("select institution_id from tiers where id = %s", (k,)), "agence_id": ident("select id from agence limit 1")}, [k]) >= 50000000
@@ -4484,7 +4486,7 @@ def test_centrale_risques(clients, journee):
         for t in (k, T("0412-000320")):
             cur.execute("insert into tiers_modification (tiers_id, avant, apres, modifie_par, valide_par, valide_le) values (%s, '{}', '{}', %s, %s, '2026-11-05 10:00')", (t, uid, uid))
     l = chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05&statut=a_declarer", **H).json()
-    assert sorted(x["type"] for x in l) == ["modification", "octroi", "remboursement"]       # le client sans crédit n'y est pas
+    assert sorted(x["type"] for x in l) == ["blocage_garantie", "modification", "octroi", "remboursement"]       # le client sans crédit n'y est pas
     rb = next(x for x in l if x["type"] == "remboursement")
     assert (rb["typeLibelle"], rb["montant"], rb["reference"]) == ("Remboursement", 5000000, "0412/L001/00001")
     refus = lambda corps: chef.post("/api/conformite/centrale-risques/declarations", corps, **H).json()["message"]
@@ -4495,6 +4497,63 @@ def test_centrale_risques(clients, journee):
     assert "déjà déclaré" in refus({"evenements": ev[:1], "date": "2026-11-05", "reference": "CR-2"})
     assert chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05&statut=a_declarer", **H).json() == []
     assert caisse.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).status_code == 403
+
+
+def test_centrale_impayes_suretes(clients, journee):
+    """Registre T274 : sûretés et échéances impayées à déclarer (Instr. BCC 05, art. 1er, 3e et 4e tirets ; annexe I, art. 3, 8° ; Instr. BCC 003, art. 6).
+    La sûreté d'un crédit se déclare dès qu'il est autorisé (visa du service financier) ; l'échéance que les paiements faits à sa date ne couvrent pas,
+    le lendemain ; crédit prorogé : la date de l'échéancier initial"""
+    from django.db import connection
+    chef, agent, caisse = clients["chef"], clients["agent"], clients["caisse"]
+    cid = credit_mis_en_place(clients)
+    cr = lambda t: [(x["typeLibelle"], x["date"], x["montant"], x["reference"]) for x in chef.get("/api/conformite/centrale-risques?du=2026-01-01&au=2026-11-05", **H).json()
+                    if x["type"] == t]
+    r = agent.post(f"/api/credit/garanties/{cid}/ajout", {"type": "caution", "cautionId": T("0412-000319"), "compteId": C("0412-000319-02"), "montant": 1000000,
+                                                          "dateOperation": "2026-11-03"}, **H)
+    assert r.status_code == 200, r.content
+    assert cr("garantie") == []                                          # crédit pas encore autorisé
+    assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+    with connection.cursor() as cur:
+        cur.execute("update visa_credit set le = '2026-11-04 10:00+01' where credit_id = %s and niveau = 'service_financier'", (cid,))
+    assert cr("garantie") == [("Garantie constituée", "2026-11-04", 1000000, "0412/L001/00001")]     # datée du visa, après son ajout
+    caisse.post(f"/api/credit/deblocage/{cid}/frais", **H)
+    net = caisse.get(f"/api/credit/deblocage/{cid}", **H).json()["retenues"]["net"]
+    cp, _ = billets(caisse.get(f"/api/caisses/{journee[1]['id']}/theorique?devise=CDF", **H).json(), net)
+    assert caisse.post(f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp}, **H).status_code == 200
+    assert cr("blocage_garantie") == [("Épargne bloquée en garantie", "2026-11-05", 10000000, "0412/L001/00001")]
+    gid = ident("select id from garantie where credit_id = %s", (cid,))
+    assert agent.post(f"/api/credit/garanties/liberation/{gid}", {"montant": 400000}, **H).status_code == 200
+    assert cr("liberation_garantie") == [("Garantie libérée", "2026-11-05", 400000, "0412/L001/00001")]
+    b = {"acte": "sous_seing_prive", "nonGreve": True, "description": "Raboteuse", "emplacement": "Atelier", "deplacable": False, "montant": 50000000,
+         "exigibilite": "Échéances du contrat", "registre": "Registre du commerce", "inscriptionNumero": "NM-1", "inscriptionLe": "2026-11-01"}
+    with connection.cursor() as cur:
+        cur.execute("update tiers_personne set adresse = 'N° 12, avenue Kasa-Vubu, Matete', profession = 'Menuisier' where tiers_id = %s", (T("0412-000318"),))
+    n = agent.post(f"/api/credit/garanties-materiel/{cid}/ajout", b, **H).json()["nantissements"][0]
+    assert agent.post(f"/api/credit/garanties-materiel/liberation/{n['id']}", {}, **H).status_code == 200
+    assert (cr("nantissement"), cr("liberation_nantissement")) == ([("Nantissement de matériel", "2026-11-05", 50000000, "0412/L001/00001")],
+                                                                   [("Nantissement libéré", "2026-11-05", 50000000, "0412/L001/00001")])
+    # Première échéance due ce jour et payée ce jour ; puis tout reculé de 40 jours : la première est payée à sa date, la deuxième ne l'est pas
+    with connection.cursor() as cur:
+        cur.execute("update echeance set date_due = (date_due - ((select min(date_due) from echeance where credit_id = %s) - date '2026-11-05') * interval '1 day')::date where credit_id = %s", (cid, cid))
+    du = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()["du"]
+    echu = sum(du.values())
+    assert caisse.post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), "mandataire": "Moi-même", "montant": echu, "coupures": {"50": -(-echu // 5000)}}, **H).status_code == 200
+    assert cr("impaye") == []
+    with connection.cursor() as cur:
+        cur.execute("update echeance set date_due = (date_due - interval '40 days')::date where credit_id = %s", (cid,))
+        cur.execute("update remboursement set date_reglement = (date_reglement - interval '40 days')::date where credit_id = %s", (cid,))
+    e2 = lignes_bd("select date_due, capital + interet from echeance where credit_id = %s and rang = 2", (cid,))[0]
+    lendemain = (e2[0] + __import__("datetime").timedelta(days=1)).isoformat()
+    assert cr("impaye") == [("Échéance impayée", lendemain, e2[1], "0412/L001/00001")]
+    l = [x for x in chef.get("/api/conformite/centrale-risques?du=2026-01-01&au=2026-11-05&statut=a_declarer", **H).json() if x["type"] == "impaye"]
+    assert (l[0]["objetId"], l[0]["enRetard"]) == (cid * 10000 + 2, True)
+    # prorogation après l'impayé : l'événement garde la date de l'échéancier initial
+    assert agent.post(f"/api/credit/litigieux/{cid}/prorogation", {"mois": 2, "motif": "Marché incendié", "demandeLe": "2026-11-04"}, **H).status_code == 200
+    assert cr("impaye")[0][1] == lendemain
+    assert chef.post("/api/conformite/centrale-risques/declarations", {"evenements": [{"type": "impaye", "objetId": cid * 10000 + 2}], "date": "2026-11-05",
+                                                                       "reference": "CR-IMP-1"}, **H).status_code == 200
+    assert "Événement inconnu" in chef.post("/api/conformite/centrale-risques/declarations", {"evenements": [{"type": "impaye", "objetId": cid * 10000 + 1}],
+                                                                                              "date": "2026-11-05", "reference": "CR-IMP-2"}, **H).json()["message"]
 
 
 def test_profil_auditeur(clients):

@@ -1,19 +1,22 @@
 """Écart E26 (docs/reglementaire/ECARTS-2026-11-15.md) : Client > Conformité > Centrale des risques. Écran imposé par les textes, absent de Microfina++.
 Instr. BCC 05, annexe I (règlement de la Centrale des risques) : art. 1 et 5, tout concours par décaissement ou par signature ; art. 4, 2°, l'octroi et tout
 remboursement enregistrés sans délai ; art. 6, un client à encours nul reste déclaré trois ans, puis peut être radié ; art. 7, toute modification et tout
-événement significatif (dirigeants, adresse…) pendant le remboursement ; art. 10, déclaration en temps réel. Registre CR-10, E26-1 à E26-3.
+événement significatif (dirigeants, adresse…) pendant le remboursement ; art. 10, déclaration en temps réel. Art. 1er, 3e et 4e tirets : les sûretés et
+les informations négatives, dont les échéances impayées (art. 3, 8° ; Instr. BCC 003, art. 6). Registre CR-10, E26-1 à E26-3, T274.
 Mêmes règles que web/src/donnees/api.ts (centraleRisques)."""
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from .cloison import visibles
 from .bd import ErreurMetier, executer, lignes, une, valeur
-from .services import exiger, journee_courante, titulaire
+from .services import exiger, journee_courante, json_lu, titulaire
 from .fuseau import jour_agence
 
 TYPES = {"octroi": "Octroi de crédit", "remboursement": "Remboursement", "engagement": "Engagement par signature", "modification": "Client modifié",
          "passage_en_perte": "Passage en perte", "radiation": "Radiation (encours nul depuis trois ans)", "prorogation": "Crédit prorogé",
-         "contentieux": "Crédit contentieux", "fin_engagement": "Fin d'engagement par signature"}
+         "contentieux": "Crédit contentieux", "fin_engagement": "Fin d'engagement par signature", "impaye": "Échéance impayée",
+         "garantie": "Garantie constituée", "liberation_garantie": "Garantie libérée", "nantissement": "Nantissement de matériel",
+         "liberation_nantissement": "Nantissement libéré", "blocage_garantie": "Épargne bloquée en garantie"}
 
 
 def plus_trois_ans(d: date) -> date:
@@ -37,6 +40,43 @@ def radiations(i: int, au: date) -> list[dict]:
     return out
 
 
+def impayes(i: int, du: date, au: date, credit_id: int | None = None) -> list[dict]:
+    """Instr. BCC 05, annexe I, art. 3, 3° et 8° ; Instr. BCC 003, art. 6 : une échéance que les paiements réguliers faits au plus tard à sa date (capital
+    hors anticipation, intérêts) ne couvrent pas est impayée dès le lendemain. Crédit prorogé : la date de l'échéancier initial quand elle précède la
+    prorogation. Rien après le passage en perte. L'échéance se repère par crédit × 10000 + rang"""
+    from .remboursements import charger_etats
+    cs = lignes("select * from credit where institution_id = %s and debloque_le is not null and debloque_le <= %s" + (" and id = %s" if credit_id else ""),
+                (i, au, credit_id) if credit_id else (i, au))
+    if not cs:
+        return []
+    ch = charger_etats([c["id"] for c in cs])
+    prs = {x["credit_id"]: x for x in lignes("select credit_id, date_prorogation, echeancier_initial from credit_prorogation where credit_id = any(%s)", ([c["id"] for c in cs],))}
+    out = []
+    for c in cs:
+        rb = [json_lu(r["repartition"]) | {"_d": r["date_reglement"]} for r in ch["remboursements"].get(c["id"], [])]
+        pr = prs.get(c["id"])
+        initial = {e["rang"]: date.fromisoformat(e["date"]) for e in json_lu(pr["echeancier_initial"])} if pr else {}
+        cumul = 0
+        for e in ch["echeances"].get(c["id"], []):
+            cumul += e["capital"] + e["interet"]
+            due = initial[e["rang"]] if e["rang"] in initial and initial[e["rang"]] < pr["date_prorogation"] else e["date_due"]
+            d = due + timedelta(days=1)
+            if not du <= d <= au or (c["radie_le"] and c["radie_le"] < d):
+                continue
+            reg = sum(int(r.get("capital") or 0) - int(r.get("capitalAnticipe") or 0) + int(r.get("interet") or 0) for r in rb if r["_d"] <= due)
+            if reg < cumul:
+                out.append({"type": "impaye", "objet": c["id"] * 10000 + e["rang"], "d": d, "tiers": c["tiers_id"], "ref": c["numero"],
+                            "montant": min(e["capital"] + e["interet"], cumul - reg), "devise": c["devise"].strip()})
+    return out
+
+
+VISE = "join visa_credit v on v.credit_id = c.id and v.niveau = 'service_financier' and v.avis = 'accepte'"   # sûreté d'un crédit autorisé (T274)
+EPARGNE = """b.motif in ('Épargne obligatoire du crédit ' || c.numero, 'Fonds de solidarité du crédit ' || c.numero)
+             and b.id = (select min(x.id) from blocage x where x.garantie_de = c.id and x.motif = b.motif)"""
+ENGAGEMENT = """b.compte_id = e.compte_garanti_id and b.motif = 'Garantie de l''engagement par signature ' || e.reference
+                and b.id = (select min(x.id) from blocage x where x.compte_id = e.compte_garanti_id and x.motif = b.motif)"""
+
+
 def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
     exiger(u)
     for v, nom in ((du, "Du"), (au, "Au")):
@@ -46,7 +86,9 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
         raise ErreurMetier("Statut inconnu.")
     i = u["institution_id"]
     p = {"i": i, "du": du, "au": au}
-    rows = lignes("""
+    j = journee_courante(u)
+    jour = date.fromisoformat(j["date"]) if j else jour_agence(u)
+    rows = lignes(f"""
       select 'octroi' as type, c.id as objet, c.debloque_le as d, c.tiers_id as tiers, c.numero as ref, c.montant, trim(c.devise) as devise
         from credit c where c.institution_id = %(i)s and c.debloque_le between %(du)s and %(au)s
       union all
@@ -73,11 +115,29 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       union all
       select 'fin_engagement', e.id, e.cloture_le, e.tiers_id, e.reference, e.montant, trim(e.devise)
         from engagement_signature e where e.institution_id = %(i)s and e.cloture_le between %(du)s and %(au)s
+      union all
+      select 'garantie', g.id, greatest(g.ajoute_le, jour_agence(v.le)), c.tiers_id, c.numero, g.montant, trim(c.devise)
+        from garantie g join credit c on c.id = g.credit_id {VISE} where c.institution_id = %(i)s and greatest(g.ajoute_le, jour_agence(v.le)) between %(du)s and %(au)s
+      union all
+      select 'liberation_garantie', gl.id, gl.date_op, c.tiers_id, c.numero, gl.montant, trim(c.devise)
+        from garantie_liberation gl join garantie g on g.id = gl.garantie_id join credit c on c.id = g.credit_id
+        where c.institution_id = %(i)s and gl.date_op between %(du)s and %(au)s
+      union all
+      select 'nantissement', n.id, greatest(n.ajoute_le, jour_agence(v.le)), c.tiers_id, c.numero, n.montant, trim(c.devise)
+        from nantissement_materiel n join credit c on c.id = n.credit_id {VISE} where c.institution_id = %(i)s and greatest(n.ajoute_le, jour_agence(v.le)) between %(du)s and %(au)s
+      union all
+      select 'liberation_nantissement', n.id, n.libere_le, c.tiers_id, c.numero, n.montant, trim(c.devise)
+        from nantissement_materiel n join credit c on c.id = n.credit_id where c.institution_id = %(i)s and n.libere_le between %(du)s and %(au)s
+      union all
+      select 'blocage_garantie', b.id, c.debloque_le, c.tiers_id, c.numero, b.montant, trim(c.devise)
+        from blocage b join credit c on c.id = b.garantie_de where c.institution_id = %(i)s and c.debloque_le between %(du)s and %(au)s and {EPARGNE}
+      union all
+      select 'blocage_garantie', b.id, e.date_debut, e.tiers_id, e.reference, b.montant, trim(e.devise)
+        from engagement_signature e join blocage b on {ENGAGEMENT} where e.institution_id = %(i)s and e.date_debut between %(du)s and %(au)s
       order by 3, 1, 2""", p)
+    rows += impayes(i, date.fromisoformat(du), min(date.fromisoformat(au), jour))   # échéance impayée : le lendemain de sa date, jusqu'à la journée
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     rows += [x for x in radiations(i, date.fromisoformat(au)) if x["d"] >= date.fromisoformat(du)]
-    j = journee_courante(u)
-    jour = date.fromisoformat(j["date"]) if j else jour_agence(u)
     sortie = []
     for r in sorted(rows, key=lambda x: (x["d"], x["type"], x["objet"])):
         dc = une("select declare_le, reference from declaration_risque where institution_id = %s and type_evenement = %s and objet_id = %s", (i, r["type"], r["objet"]))
@@ -94,14 +154,22 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
     return sortie
 
 
-DATES = {"octroi": "select c.debloque_le from credit c where c.id = %s and c.institution_id = %s",
-         "remboursement": "select r.date_reglement from remboursement r join credit c on c.id = r.credit_id where r.id = %s and c.institution_id = %s",
-         "engagement": "select date_debut from engagement_signature where id = %s and institution_id = %s",
-         "modification": "select jour_agence(m.valide_le) from tiers_modification m join tiers t on t.id = m.tiers_id where m.id = %s and t.institution_id = %s",
-         "passage_en_perte": "select date_operation from provision_credit where id = %s and institution_id = %s and nature = 'radiation'",
-         "prorogation": "select pr.date_prorogation from credit_prorogation pr join credit c on c.id = pr.credit_id where pr.id = %s and c.institution_id = %s",
-         "contentieux": "select ct.ouvert_le from credit_contentieux ct join credit c on c.id = ct.credit_id where ct.id = %s and c.institution_id = %s",
-         "fin_engagement": "select cloture_le from engagement_signature where id = %s and institution_id = %s"}
+DATES = {"octroi": "select c.debloque_le from credit c where c.id = %(o)s and c.institution_id = %(i)s",
+         "remboursement": "select r.date_reglement from remboursement r join credit c on c.id = r.credit_id where r.id = %(o)s and c.institution_id = %(i)s",
+         "engagement": "select date_debut from engagement_signature where id = %(o)s and institution_id = %(i)s",
+         "modification": "select jour_agence(m.valide_le) from tiers_modification m join tiers t on t.id = m.tiers_id where m.id = %(o)s and t.institution_id = %(i)s",
+         "passage_en_perte": "select date_operation from provision_credit where id = %(o)s and institution_id = %(i)s and nature = 'radiation'",
+         "prorogation": "select pr.date_prorogation from credit_prorogation pr join credit c on c.id = pr.credit_id where pr.id = %(o)s and c.institution_id = %(i)s",
+         "contentieux": "select ct.ouvert_le from credit_contentieux ct join credit c on c.id = ct.credit_id where ct.id = %(o)s and c.institution_id = %(i)s",
+         "fin_engagement": "select cloture_le from engagement_signature where id = %(o)s and institution_id = %(i)s",
+         "garantie": f"select greatest(g.ajoute_le, jour_agence(v.le)) from garantie g join credit c on c.id = g.credit_id {VISE} where g.id = %(o)s and c.institution_id = %(i)s",
+         "liberation_garantie": """select gl.date_op from garantie_liberation gl join garantie g on g.id = gl.garantie_id join credit c on c.id = g.credit_id
+                                   where gl.id = %(o)s and c.institution_id = %(i)s""",
+         "nantissement": f"""select greatest(n.ajoute_le, jour_agence(v.le)) from nantissement_materiel n join credit c on c.id = n.credit_id {VISE}
+                            where n.id = %(o)s and c.institution_id = %(i)s""",
+         "liberation_nantissement": "select n.libere_le from nantissement_materiel n join credit c on c.id = n.credit_id where n.id = %(o)s and c.institution_id = %(i)s",
+         "blocage_garantie": f"""select coalesce((select c.debloque_le from blocage b join credit c on c.id = b.garantie_de where b.id = %(o)s and c.institution_id = %(i)s and {EPARGNE}),
+                                                 (select e.date_debut from blocage b join engagement_signature e on {ENGAGEMENT} where b.id = %(o)s and e.institution_id = %(i)s))"""}
 
 
 def declarer(u: dict, d: dict) -> list[dict]:
@@ -121,11 +189,12 @@ def declarer(u: dict, d: dict) -> list[dict]:
         type_, oid = (x or {}).get("type"), (x or {}).get("objetId")
         if type_ not in TYPES or not isinstance(oid, int):
             raise ErreurMetier("Événement inconnu.")
-        if type_ == "radiation":
-            r = next((y for y in radiations(u["institution_id"], date.fromisoformat(date_)) if y["objet"] == oid), None)
+        if type_ in ("radiation", "impaye"):
+            r = next((y for y in (radiations(u["institution_id"], date.fromisoformat(date_)) if type_ == "radiation" else
+                                  impayes(u["institution_id"], date.min, date.fromisoformat(date_), oid // 10000)) if y["objet"] == oid), None)
             de = r["d"] if r else None
         else:
-            de = valeur(DATES[type_], (oid, u["institution_id"]))
+            de = valeur(DATES[type_], {"o": oid, "i": u["institution_id"]})
         if not de:
             raise ErreurMetier("Événement inconnu.")
         if date_ < de.isoformat():
