@@ -51,10 +51,24 @@ def ids_lieu(pays: str, province: str = "", ville: str = "", commune: str = "") 
     return ids
 
 
-def controler(texte, requis: bool = False, quoi: str = "Adresse"):
+PAYS_DEFAUT = "République démocratique du Congo"
+
+
+def pays_etranger(v: dict) -> bool:
+    """Le domicile du client dans un pays de la Localisation sans découpage : le seul pays, sans province, ville, commune ni quartier. Loi 22/068, art. 52,
+    4° : le client domicilié, enregistré ou établi dans un État dont la législation fait obstacle à la LBC/FT se repère par son pays (registre T306)"""
+    return bool(v["pays"]) and v["pays"] != PAYS_DEFAUT and not any(v[k] for k in ("province", "ville", "commune", "quartier")) \
+        and not any(p["pays"] == v["pays"] for p in arbre()) \
+        and bool(valeur("select 1 from localite where niveau = 'pays' and parent_id is null and actif and nom = %s", (v["pays"],)))
+
+
+def controler(texte, requis: bool = False, quoi: str = "Adresse", etranger: bool = False):
     """Cohérence de l'adresse avec la Localisation. requis : province, ville ou territoire, commune, secteur ou chefferie, quartier ou groupement.
-    Une adresse sans province (fiches d'avant le 21/11/2026) se contrôle sur toutes les provinces du pays."""
+    Une adresse sans province (fiches d'avant le 21/11/2026) se contrôle sur toutes les provinces du pays. etranger : le domicile du client peut être
+    un pays de la Localisation sans découpage (pays_etranger)."""
     v = {k: texte(k) for k in CHAMPS}
+    if etranger and pays_etranger(v):
+        return
     if requis:
         manque = [n for n, k in (("province", "province"), ("ville ou territoire", "ville"), ("commune, secteur ou chefferie", "commune"),
                                  ("quartier ou groupement", "quartier")) if not v[k]]
@@ -62,7 +76,7 @@ def controler(texte, requis: bool = False, quoi: str = "Adresse"):
             raise ErreurMetier(f"{quoi} : à remplir : " + ", ".join(manque) + ".")
     if not any(v[k] for k in ("pays", "province", "ville", "commune", "quartier")):
         return
-    pays = next((p for p in arbre() if p["pays"] == (v["pays"] or "République démocratique du Congo")), None)
+    pays = next((p for p in arbre() if p["pays"] == (v["pays"] or PAYS_DEFAUT)), None)
     provinces = [x for x in (pays or {}).get("provinces", []) if not v["province"] or x["province"] == v["province"]]
     villes = [x for pr in provinces for x in pr["villes"] if x["ville"] == v["ville"]] if v["ville"] else []
     communes = [x for vi in villes for x in vi["communes"] if not v["commune"] or x["commune"] == v["commune"]]
@@ -76,7 +90,7 @@ def composer(texte) -> str:
     """L'adresse écrite, lue par les contrats et les documents : « N° 12, avenue Kasa-Vubu, quartier Kinsaku, Matete, Kinshasa »"""
     v = {k: texte(k) for k in CHAMPS}
     morceaux = [f"N° {v['numeroRue']}" if v["numeroRue"] else "", f"avenue {v['rue']}" if v["rue"] else "", f"quartier {v['quartier']}" if v["quartier"] else "",
-                v["commune"], v["ville"] if v["ville"] != v["commune"] else ""]
+                v["commune"], v["ville"] if v["ville"] != v["commune"] else "", v["pays"] if v["pays"] and v["pays"] != PAYS_DEFAUT and not v["ville"] else ""]
     return ", ".join(m for m in morceaux if m)
 
 

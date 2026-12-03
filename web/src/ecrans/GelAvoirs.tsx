@@ -173,7 +173,7 @@ function VirementsSuspendus({ jour, relu: reluGel }: { jour: string; relu: numbe
               <ChampDate libelle="Date : *" valeur={info.date || jour} onChange={(v) => setInfo({ ...info, date: v })} />
               <Champ libelle="Référence : *">{(p) => <input {...p} className="saisie code" value={info.reference} onChange={(e) => setInfo({ ...info, reference: e.target.value })} />}</Champ>
             </div>}
-        <Champ libelle="Décision de l'autorité judiciaire :">{(p) => <input {...p} className="saisie code" value={decision} onChange={(e) => setDecision(e.target.value)} />}</Champ>
+        {choisi.recu && <Champ libelle="Décision de l'autorité judiciaire :">{(p) => <input {...p} className="saisie code" value={decision} onChange={(e) => setDecision(e.target.value)} />}</Champ>}
         <div className="actions-onglets">
           {!choisi.informeLe && <button className="bouton" type="button" onClick={() => agir("Voulez-vous vraiment noter cette information ?",
             () => api.conformite.informerSuspension(choisi.source, choisi.id, { date: info.date || jour, reference: info.reference }))}>Noter l'information</button>}

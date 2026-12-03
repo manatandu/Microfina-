@@ -398,6 +398,10 @@ function IdentitePhysique({ f, maj, ctx }: { f: NouveauTiers; maj: (p: Partial<N
   );
 }
 
+/** Les pays découpés, puis les autres pays de la Localisation, réduits au seul pays (loi 22/068, art. 52, 4° ; registre T306) */
+const arbreDomicile = (ctx: Ctx): Ctx["arbreLieux"] => [...ctx.arbreLieux,
+  ...ctx.localites.filter((x) => !ctx.arbreLieux.some((p) => p.pays === x.pays)).map((x) => ({ pays: x.pays, provinces: [] }))];
+
 /** Onglet Autres renseignements (Autre Info en S46) : domicile (S20), coordonnées, activité (S14, S14a, S14c, S14h), personne exposée (registre S37-1, S37-2).
  * Groupe : Catégorie de groupe, S14j (registre S39-1) */
 function AutresRenseignements({ f, maj, ctx, physique, activiteRequise }: { f: NouveauTiers; maj: (p: Partial<NouveauTiers>) => void; ctx: Ctx;
@@ -407,8 +411,8 @@ function AutresRenseignements({ f, maj, ctx, physique, activiteRequise }: { f: N
   return (
     <div className="deux-colonnes">
       <div className="pile">
-        {/* Adresse géographique, la même que partout (registre T41) */}
-        <BlocAdresse valeur={f} maj={maj} arbre={ctx.arbreLieux} requis ajouterQuartier={api.adresse.ajouterQuartier} />
+        {/* Adresse géographique, la même que partout (registre T41) ; le domicile peut être un pays sans découpage (loi 22/068, art. 52, 4° ; registre T306) */}
+        <BlocAdresse valeur={f} maj={maj} arbre={arbreDomicile(ctx)} requis ajouterQuartier={api.adresse.ajouterQuartier} />
         {/* Adresse, téléphones, adresse électronique, BP et « Résident » ensemble (plan d'allègement, point 3.1) */}
         {physique && <Champ libelle="Numéro de téléphone :">{(p) => <input {...p} className="saisie code" type="tel" inputMode="tel" autoComplete="off" value={f.telephone ?? ""} onChange={(e) => maj({ telephone: e.target.value })} />}</Champ>}
         {texte("telephoneFixe", "Téléphone fixe :", "saisie code")}

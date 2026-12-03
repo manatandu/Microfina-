@@ -9802,8 +9802,7 @@ def test_especes_art24(clients, journee):
 
 def test_pays_obstacle_lbc(clients, journee):
     """Loi 22/068, art. 52, 4° : le pays dont la législation ou les pratiques font obstacle à la LBC/FT se marque dans Localisation ; le client domicilié
-    dans ce pays porte le signal au profil de risque (fiche et liste). Registre T306."""
-    from noyau.bd import executer
+    dans ce pays porte le signal au profil de risque (fiche et liste) ; son domicile se saisit avec le seul pays, sans découpage. Registre T306."""
     chef, agent, conf = clients["chef"], clients["agent"], clients["conf"]; connecter(chef, "jpmukendi"); connecter(agent, "bkasongo")
     L = "/api/localisation"
     mm = next(x for x in chef.get(f"{L}/pays", **H).json()["lignes"] if x["nom"] == "Myanmar")
@@ -9818,8 +9817,14 @@ def test_pays_obstacle_lbc(clients, journee):
     r = chef.post(f"{L}/pays/{mm['id']}", {**pays, "obstacleLbc": True}, **H)
     assert r.status_code == 200 and next(x for x in r.json()["lignes"] if x["id"] == mm["id"])["obstacleLbc"] is True, r.content
     # client domicilié au Myanmar : le signal figure au profil (fiche et liste) ; les autres clients ne l'ont pas
-    t = agent.post("/api/tiers", {**FICHE, "nom": "Obstacle", "pieceType": "Passeport", "pieceNumero": "OB-1"}, **H).json()
-    executer("update tiers_personne set pays = 'Myanmar' where tiers_id = %s", (t["id"],))
+    # le domicile dans un pays sans découpage : le seul pays, sans province ni ville ; un pays hors de la Localisation, ou une province inventée, sont refusés
+    domicile = {**FICHE, "nom": "Obstacle", "pieceType": "Passeport", "pieceNumero": "OB-1", "pays": "Myanmar", "rue": "Bogyoke", "numeroRue": "5",
+                "adresse": "N° 5, avenue Bogyoke, Myanmar"}
+    for x in ({"pays": "Atlantide"}, {"province": "Kinshasa", "ville": "Kinshasa", "commune": "Matete", "quartier": "Kinsaku"}):
+        r = agent.post("/api/tiers", {**domicile, **x}, **H)
+        assert r.status_code == 422 and "inconnu (Paramétrage > Localisation)" in r.json()["message"], r.content
+    t = agent.post("/api/tiers", domicile, **H).json()
+    assert ident("select pays from tiers_personne where tiers_id = %s", (t["id"],)) == "Myanmar", t
     S = "Domicilié ou établi dans un État dont la législation ou les pratiques font obstacle à la lutte contre le blanchiment (loi 22/068, art. 52, 4°)"
     v = conf.post(f"/api/conformite/profils/{t['id']}", {"niveau": "eleve", "motif": "Pays", "donneesRevues": True}, **H).json()
     assert S in v["signaux"], v
@@ -9931,28 +9936,39 @@ def test_gel_autorisations_art169_170(clients, journee):
         controler_gel(kalala, u, 25000, "USD", "2026-12-01")
     # art. 169, al. 2 : un paiement de 500 USD dû par un contrat antérieur, au bénéficiaire nommé ; puis plus rien au-delà des restes
     v = conf.post(url, {"fondement": "art169_al2", "reference": "MINFIN/2026/007", "decideLe": "2026-11-05", "montant": 50000, "devise": "USD",
-                        "beneficiaire": "Mwamba Kabila"}, **H).json()
+                        "beneficiaire": "Mwamba Ilunga Grâce"}, **H).json()
     compta = charger_utilisateur(valeur("select id from utilisateur where login = 'plumbala'"))
 
-    def virer(m):
+    def virer(m, vers=f"depot:{mwamba}", compte="330"):
         return poster(compta, journal="OD", journee_id=j["id"], libelle="Paiement autorisé", piece=nouvelle_piece(compta, "OD", date.fromisoformat(j["date"])),
                       evenement="operation_comptable", cle=str(uuid.uuid4()), valide_par=compta["id"],
                       lignes_ecr=[{"compte": "330", "contrat": f"depot:{usd}", "sens": "D", "devise": "USD", "montant": m},
-                                  {"compte": "330", "contrat": f"depot:{mwamba}", "sens": "C", "devise": "USD", "montant": m}])
+                                  {"compte": compte, "contrat": vers, "sens": "C", "devise": "USD", "montant": m}])
+    # art. 169, al. 2, 2° : le paiement n'est pas reçu par la personne gelée ; les espèces remises au client gelé restent dans la seule somme de l'art. 170
+    r = retrait(10000, {"100": 1})
+    assert r.status_code == 422 and "dépasse le reste autorisé (50 USD)" in r.json()["message"] and "art. 170" in r.json()["message"], r.content
+    with pytest.raises(ErreurMetier, match="art. 170"):
+        virer(10000, None, "570")
     eid = virer(50000)
     assert ident("select count(*) from autorisation_gel_usage u join autorisation_gel a on a.id = u.autorisation_id where u.ecriture_id = %s and a.fondement = 'art169_al2'",
                  (eid,)) == 1
     with pytest.raises(ErreurMetier, match="dépasse le reste autorisé"):
         virer(6000)
+    # art. 169, al. 1 : l'autorisation nomme un autre bénéficiaire ; le virement vers Mwamba n'est pas couvert
+    conf.post(url, {"fondement": "art169_al1", "reference": "MINFIN/2026/008", "decideLe": "2026-11-05", "montant": 10000, "devise": "USD",
+                    "beneficiaire": "Lukusa Mbuyi"}, **H)
+    with pytest.raises(ErreurMetier, match="dépasse le reste autorisé \\(50 USD\\)"):
+        virer(10000)
     # le gel reste en vigueur ; chaque autorisation montre son reste
     v = conf.get("/api/conformite/gels", **H).json()[0]
-    assert v["leveLe"] == "" and [(a["fondement"], a["reste"]) for a in v["autorisations"]] == [("art170", 5000), ("art169_al2", 0)]
+    assert v["leveLe"] == "" and [(a["fondement"], a["reste"]) for a in v["autorisations"]] == [("art170", 5000), ("art169_al2", 0), ("art169_al1", 10000)]
     assert balance_equilibree(clients["compta"])
 
 
 def test_gel_virement_suspendu_art163(clients, journee):
     """Loi 22/068, art. 163 : l'ordre de virement au profit d'une personne gelée est suspendu, les fonds sont gelés et le CONASAFIC informé (al. 1 et 2) ;
-    l'ordre reçu d'une personne gelée de même, avec le requérant et la CENAREF (al. 3) ; exécution sur décision de l'autorité judiciaire (al. 4). Registre T309."""
+    l'ordre reçu d'une personne gelée de même, avec le requérant et la CENAREF (al. 3) ; seul l'ordre reçu s'exécute sur décision de l'autorité judiciaire (al. 4).
+    La file des opérations en attente est celle de son agence. Registre T309."""
     compta, chef, conf, caisse, agent = clients["compta"], clients["chef"], clients["conf"], clients["caisse"], clients["agent"]
     kalala, mwamba = T("0412-000318"), T("0412-000319")
     comptes = lambda tid: compta.get(f"{OC}/comptes/{tid}", **H).json()
@@ -9978,16 +9994,33 @@ def test_gel_virement_suspendu_art163(clients, journee):
     assert "Rien à viser" in chef.post(f"{OC}/{o['id']}/visa", **H).json()["message"]
     assert [x["id"] for x in chef.get("/api/attente/suspendues", **H).json()] == [avant["id"], o["id"]]
     assert {x["raison"] for x in chef.get("/api/attente/suspendues", **H).json()} == {""}
-    # information du CONASAFIC, puis exécution sur décision judiciaire seulement
+    # la file est celle de son agence (registre T213) : l'utilisateur d'une autre agence ne voit pas ces ordres
+    from django.db import connection
+    with connection.cursor() as cur:
+        cur.execute("""insert into agence (institution_id, zone_id, code, nom, fuseau) select institution_id, zone_id, '0413', 'Témoin', fuseau from agence
+                       where id = (select agence_id from utilisateur where login = 'jpmukendi') returning id""")
+        b = cur.fetchone()[0]
+        cur.execute("update utilisateur set agence_id = %s where login = 'jpmukendi'", (b,))
+    assert chef.get("/api/attente/suspendues", **H).json() == []
+    with connection.cursor() as cur:
+        cur.execute("update utilisateur set agence_id = (select agence_id from tiers where id = %s) where login = 'jpmukendi'", (kalala,))
+    assert [x["id"] for x in chef.get("/api/attente/suspendues", **H).json()] == [avant["id"], o["id"]]
+    # information du CONASAFIC ; l'ordre d'un client au profit d'une personne gelée ne s'exécute pas tant qu'elle reste gelée
     url = f"/api/conformite/virements-suspendus/compta/{o['id']}"
     assert agent.post(f"{url}/information", {"date": "2026-11-05", "reference": "X"}, **H).status_code == 403
     assert "À remplir" in conf.post(f"{url}/information", {"date": "2026-11-05", "reference": ""}, **H).json()["message"]
     v = conf.post(f"{url}/information", {"date": "2026-11-05", "reference": "CONASAFIC/INFO/2026/011"}, **H).json()
     assert (v["informeLe"], v["informer"], v["operation"]) == ("2026-11-05", "le CONASAFIC", "Compte DAV vers un Autre Compte") and v["raison"].startswith("récepteur 0412-000319")
     assert "déjà notée" in conf.post(f"{url}/information", {"date": "2026-11-05", "reference": "Y"}, **H).json()["message"]
-    assert "art. 163, al. 4" in conf.post(f"{url}/execution", {"decisionJudiciaire": ""}, **H).json()["message"]
-    v = conf.post(f"{url}/execution", {"decisionJudiciaire": "Tripaix Gombe, ordonnance RR 412/2026"}, **H).json()
-    assert (v["statut"], v["executePar"]) == ("saisie", "Ruth Ngoy")
+    assert "art. 163, al. 2" in conf.post(f"{url}/execution", {"decisionJudiciaire": ""}, **H).json()["message"]
+    # al. 2 : ses fonds sont gelés, sans exception ; la décision judiciaire de l'al. 4 ne vise que l'ordre reçu d'une personne gelée (al. 3)
+    r_ = conf.post(f"{url}/execution", {"decisionJudiciaire": "Tripaix Gombe, ordonnance RR 412/2026"}, **H)
+    assert r_.status_code == 422 and "ordre reçu d'une personne gelée (loi 22/068, art. 163, al. 4)" in r_.json()["message"], r_.content
+    # le gel levé : plus rien ne correspond, l'ordre reprend la chaîne habituelle
+    gm = next(x for x in conf.get("/api/conformite/gels", **H).json() if x["membre"] == "0412-000319")
+    assert conf.post(f"/api/conformite/gels/{gm['id']}/levee", {"date": "2026-11-05", "reference": "CONASAFIC/RAD/2026/003"}, **H).status_code == 200
+    v = conf.post(f"{url}/execution", {"decisionJudiciaire": ""}, **H).json()
+    assert (v["statut"], v["executePar"], v["decisionJudiciaire"]) == ("saisie", "Ruth Ngoy", "")
     assert guichet()["bloque"] == 20000 and ident("select count(*) from blocage where compte_id = %s and fin is null", (k["id"],)) == 1   # reste l'ordre « avant »
     assert chef.post(f"{OC}/{o['id']}/visa", **H).json()["statut"] == "visee"
     # (2) et (3) : liste de gel importée ; prélèvement vers une banque au profit d'une personne désignée, virement reçu d'une personne désignée
@@ -10016,9 +10049,14 @@ def test_gel_virement_suspendu_art163(clients, journee):
     assert ident("select count(*) from blocage where compte_id = %s and fin is null", (cusd,)) == 1        # l'ordre reçu ne bloque rien chez le client
     assert "Rien à valider" in chef.post(f"/api/banque/visas/{v['id']}/validation", {}, **H).json()["message"]
     assert solde_contrat(f"depot:{cusd}", "USD", "C") == solde                                          # le compte du client n'est pas crédité
+    # al. 4 : l'ordre reçu s'exécute sur la décision de l'autorité judiciaire compétente, et sur elle seule tant que la personne reste désignée
+    url = f"/api/conformite/virements-suspendus/banque/{v['id']}"
+    assert "art. 163, al. 4" in conf.post(f"{url}/execution", {"decisionJudiciaire": ""}, **H).json()["message"]
+    x = conf.post(f"{url}/execution", {"decisionJudiciaire": "Tripaix Gombe, ordonnance RR 412/2026"}, **H).json()
+    assert (x["statut"], x["decisionJudiciaire"]) == ("saisie", "Tripaix Gombe, ordonnance RR 412/2026"), x
     l = conf.get("/api/conformite/virements-suspendus", **H).json()
-    assert [(x["source"], x["id"], x["statut"]) for x in l] == [("banque", p["id"], "suspendue"), ("banque", v["id"], "suspendue"),
-                                                                ("compta", avant["id"], "suspendue"), ("compta", o["id"], "visee")]
+    assert [(x["source"], x["id"], x["statut"]) for x in l] == [("banque", p["id"], "suspendue"), ("compta", avant["id"], "suspendue"),
+                                                                ("banque", v["id"], "saisie"), ("compta", o["id"], "visee")]
     assert [x["informer"] for x in l if x["source"] == "banque"] == ["le CONASAFIC", "le requérant et la CENAREF"]
 
 

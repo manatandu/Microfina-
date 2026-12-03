@@ -40,17 +40,32 @@ def autorisations_en_cours(gid: int, devise: str, jour) -> list[dict]:
                      order by id for update""", (gid, devise, jour, jour))
 
 
-def controler_gel(tid: int, u: dict | None = None, montant: int | None = None, devise: str | None = None, jour=None) -> dict | None:
+def couvre(a: dict, tid: int, montant: int, credits: dict[int, int] | None) -> bool:
+    """Art. 170 : la somme mensuelle est mise à la disposition du client gelé lui-même (retrait au guichet compris). Art. 169, al. 1 et al. 2 : le paiement
+    va à une personne non visée par une mesure de gel (al. 1) et n'est pas reçu par une personne gelée (al. 2, 2°) ; il ne couvre que la somme portée,
+    dans la même écriture, au crédit des comptes du bénéficiaire que l'autorisation nomme, lui-même non gelé (registre T308)."""
+    if a["fondement"] == "art170":
+        return True
+    if not credits:
+        return False
+    from .services import titulaire
+    recu = sum(m for t2, m in credits.items() if t2 != tid and not gel_actif(t2) and meme_nom(titulaire(t2), a["beneficiaire"] or ""))
+    return recu >= montant
+
+
+def controler_gel(tid: int, u: dict | None = None, montant: int | None = None, devise: str | None = None, jour=None,
+                  credits: dict[int, int] | None = None) -> dict | None:
     """Aucune somme ne sort des comptes d'un client gelé (loi 22/068, art. 158 bis ; loi 22/069, art. 73), sauf dans le reste d'une autorisation
-    en cours dans la devise (art. 169 et 170) : elle est rendue, pour noter l'usage avec l'écriture. A14 : la tentative refusée est gardée au journal
-    de sécurité, hors de la transaction refusée (art. 162, al. 2)."""
+    en cours dans la devise qui couvre la sortie (art. 169 et 170 ; couvre) : elle est rendue, pour noter l'usage avec l'écriture. credits : les sommes
+    portées, dans la même écriture et la même devise, au crédit des comptes de dépôt de chaque client ; aucun (retrait, remise au client) : seule
+    l'art. 170 sert. A14 : la tentative refusée est gardée au journal de sécurité, hors de la transaction refusée (art. 162, al. 2)."""
     g = gel_actif(tid)
     if not g:
         return None
     depasse = None
     if montant and montant > 0 and devise:
         jour = jour or _jour_de(u)
-        restes = [(reste_autorisation(a, jour), a) for a in autorisations_en_cours(g["id"], devise, jour)]
+        restes = [(reste_autorisation(a, jour), a) for a in autorisations_en_cours(g["id"], devise, jour) if couvre(a, tid, montant, credits)]
         a = next((a for r, a in restes if r >= montant), None)
         if a:
             return a
@@ -78,9 +93,10 @@ def controler_lignes(lignes_ecr: list[dict], u: dict | None = None, evenement: s
     Exceptions : (1) loi 22/068, art. 164 : l'échéance d'un DAT et la fin d'un plan d'épargne, quand la même écriture crédite au moins autant
     les comptes de dépôt du même client, dans la même devise : les sommes restent sur ses comptes gelés ; (2) art. 169 et 170 : la somme qui sort
     des comptes et des parts du client, dans une devise, tient dans le reste d'une autorisation en cours. Tout autre débit reste refusé, virement
-    entre ses propres comptes compris. Rend les usages d'autorisation à noter avec l'écriture : [(autorisation, montant)]."""
+    entre ses propres comptes compris ; une autorisation de l'art. 169 ne couvre que ce qui est porté au compte du bénéficiaire qu'elle nomme. Rend les usages d'autorisation à noter avec l'écriture : [(autorisation, montant)]."""
     tiers_du = lambda c: (une("select tiers_id from compte_depot where id = %s", (int(c[6:]),)) or {}).get("tiers_id")
     sortie: dict[tuple[int, str], int] = {}
+    credits: dict[tuple[int, str], int] = {}       # art. 169 : ce que chaque client reçoit sur ses comptes de dépôt
     debites: list[tuple[int, str]] = []
     for l in lignes_ecr:
         c = str(l.get("contrat") or "")
@@ -89,6 +105,8 @@ def controler_lignes(lignes_ecr: list[dict], u: dict | None = None, evenement: s
             continue
         k = (t, l["devise"])
         sortie[k] = sortie.get(k, 0) + (l["montant"] if l["sens"] == "D" else -l["montant"])
+        if l["sens"] == "C" and c.startswith("depot:"):
+            credits[k] = credits.get(k, 0) + l["montant"]
         if l["sens"] == "D" and k not in debites:
             debites.append(k)
     from .soupcons import controler_attente     # P9 : opération soupçonnée, en attente de la déclaration (Instr. BCC 15, art. 36, 4e tiret)
@@ -96,7 +114,7 @@ def controler_lignes(lignes_ecr: list[dict], u: dict | None = None, evenement: s
     for t, devise in debites:
         s = sortie[(t, devise)]
         if not (evenement in VERSEMENTS_ART164 and s <= 0):
-            a = controler_gel(t, u, s if s > 0 else None, devise, jour)
+            a = controler_gel(t, u, s if s > 0 else None, devise, jour, {t2: m for (t2, d2), m in credits.items() if d2 == devise})
             if a:
                 usages.append((a["id"], s))
         controler_attente(t)
@@ -283,14 +301,18 @@ def _personnes(tid: int) -> list[tuple[str, str, str]]:
     return gens
 
 
+def meme_nom(a: str, b: str) -> bool:
+    """Tous les mots d'un nom dans l'autre, au moins deux mots ou les mêmes"""
+    d, mots = set(normaliser(a)), set(normaliser(b))
+    return bool(d and mots and (d <= mots or mots <= d) and (min(len(d), len(mots)) >= 2 or d == mots))
+
+
 def _correspond(nom: str, piece: str, entree: dict) -> str | None:
     """Même numéro de pièce, ou tous les mots du nom désigné (ou d'un de ses autres noms) dans le nom de la personne, ou l'inverse"""
     if piece and entree["piece"] and normaliser(piece) == normaliser(entree["piece"]):
         return "Même numéro de pièce"
-    mots = set(normaliser(nom))
     for designe in [entree["nom"]] + [x for x in re.split(r"[|/]", entree["autres_noms"] or "") if x.strip()]:
-        d = set(normaliser(designe))
-        if d and mots and (d <= mots or mots <= d) and (min(len(d), len(mots)) >= 2 or d == mots):
+        if meme_nom(designe, nom):
             return f"Nom : {designe.strip()}"
     return None
 
@@ -386,7 +408,7 @@ def _designe(institution_id: int, nom: str) -> str | None:
 def personne_gelee_du_virement(table: str, o: dict) -> str | None:
     """La raison de suspendre l'ordre, ou None. Compte à compte et tontine vers DAV : récepteur gelé ; domiciliation : un compte de la liste dont le
     titulaire est gelé ; prélèvement vers une banque : bénéficiaire sur la liste de gel ; virement reçu par la banque : donneur d'ordre sur la liste.
-    Une décision de l'autorité judiciaire déjà notée fait exécuter l'ordre (al. 4)."""
+    Une décision de l'autorité judiciaire déjà notée fait exécuter l'ordre reçu (al. 4)."""
     from .services import json_lu, titulaire
     if o.get("gel_decision_judiciaire"):
         return None
@@ -455,13 +477,17 @@ def vue_suspension(table: str, o: dict) -> dict:
 
 
 def suspendus(u: dict, en_cours: bool = False) -> list[dict]:
-    """Les ordres suspendus (art. 163), en cours d'abord ; en_cours : seulement ceux qui attendent encore (file des opérations en attente)"""
+    """Les ordres suspendus (art. 163), en cours d'abord ; en_cours : seulement ceux qui attendent encore (file des opérations en attente). Dans la file,
+    les opérations de la comptabilité sont celles de son agence, comme le reste de la file (attente.SOURCES ; registre T213) ; l'utilisateur sans agence
+    les voit toutes."""
+    from .cloison import clause
     from .services import exiger
     exiger(u)
     res = []
     for table in TABLES_163.values():
         cond = "statut = 'suspendue'" if en_cours else "gel_motif is not null"
-        res += [vue_suspension(table, o) for o in lignes(f"select * from {table} where institution_id = %s and {cond}", (u["institution_id"],))]
+        ag, pa = clause(u, "agence_id") if en_cours and table == "operation_comptable" else ("", ())
+        res += [vue_suspension(table, o) for o in lignes(f"select * from {table} where institution_id = %s and {cond}{ag}", (u["institution_id"], *pa))]
     if en_cours:                                    # la file des opérations en attente ne montre pas la raison (Instr. BCC 15, art. 62)
         res = [{**x, "raison": ""} for x in res]
     return sorted(res, key=lambda x: (x["statut"] != "suspendue", x["date"], x["source"], x["id"]))
@@ -491,16 +517,21 @@ def informer_suspension(u: dict, source: str, oid: int, d: dict) -> dict:
 
 
 def executer_suspension(u: dict, source: str, oid: int, d: dict) -> dict:
-    """L'ordre reprend la chaîne habituelle (saisie, visa, validation) sur la décision de l'autorité judiciaire compétente (al. 4), ou quand plus rien ne
-    correspond (gel levé, personne radiée de la liste) ; le blocage prend fin"""
+    """L'ordre reprend la chaîne habituelle (saisie, visa, validation) quand plus rien ne correspond (gel levé, personne radiée de la liste). L'ordre reçu
+    d'une personne gelée (al. 3) reprend aussi sur la décision de l'autorité judiciaire compétente (al. 4) ; l'ordre d'un client au profit d'une personne
+    gelée (al. 1), non : ses fonds sont gelés (al. 2), sans exception. Le blocage prend fin."""
     from .services import exiger
     from .conformite import _jour
     exiger(u)
     d = d if isinstance(d, dict) else {}
     table, o = _suspendu(u, source, oid)
     decision = str(d.get("decisionJudiciaire") or "").strip()
+    recu = o["type"] in RECUS_163
+    if decision and not recu:
+        raise ErreurMetier("Décision de l'autorité judiciaire : elle ne fait exécuter que l'ordre reçu d'une personne gelée (loi 22/068, art. 163, al. 4).")
     if not decision and personne_gelee_du_virement(table, o):
-        raise ErreurMetier("Exécution : la référence de la décision de l'autorité judiciaire compétente (loi 22/068, art. 163, al. 4), tant que la personne reste gelée.")
+        raise ErreurMetier("Exécution : la référence de la décision de l'autorité judiciaire compétente (loi 22/068, art. 163, al. 4), tant que la personne reste gelée."
+                           if recu else "Exécution : la personne reste gelée ; les fonds du virement suspendu sont gelés (loi 22/068, art. 163, al. 2).")
     executer(f"""update {table} set statut = 'saisie', vise_par = null, vise_le = null, gel_decision_judiciaire = %s, gel_execute_le = %s, gel_execute_par = %s
                  where id = %s""", (decision or None, _jour(u), u["id"], oid))
     if o["gel_blocage_id"]:

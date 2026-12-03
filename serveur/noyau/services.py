@@ -942,10 +942,11 @@ def libelles_liste(u: dict, liste: str) -> list[str]:
                                          (u["institution_id"], liste))]
 
 
-def controler_lieu(texte, quoi: str = "Pays, ville, commune ou quartier"):
-    """L'adresse (Localisation, S20) : facultative, mais cohérente (registre T41, noyau/adresse.py)"""
+def controler_lieu(texte, quoi: str = "Pays, ville, commune ou quartier", etranger: bool = False):
+    """L'adresse (Localisation, S20) : facultative, mais cohérente (registre T41, noyau/adresse.py). etranger : le domicile du client peut être un pays
+    sans découpage (loi 22/068, art. 52, 4° ; registre T306)"""
     from .adresse import controler
-    controler(texte, requis=bool(texte("province")), quoi=quoi)       # une adresse commencée par la province va jusqu'au quartier
+    controler(texte, requis=bool(texte("province")), quoi=quoi, etranger=etranger)       # une adresse commencée par la province va jusqu'au quartier
 
 
 def categorie_groupe(hommes, femmes) -> str:
@@ -989,7 +990,7 @@ def controler_fiche_physique(u: dict, d: dict, texte, j: dict | None, identite: 
         raise ErreurMetier("Nationalité : pays inconnu (Paramétrage > Localisation).")
     if texte("piecePays") and texte("piecePays") not in [p["pays"] for p in localites()]:
         raise ErreurMetier("Pays de délivrance : pays inconnu (Paramétrage > Localisation).")
-    controler_lieu(texte)
+    controler_lieu(texte, etranger=True)
     if texte("email") and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", texte("email")):
         raise ErreurMetier("Email invalide.")
     if texte("courrierDomicilie") not in ("", *COURRIER_DOMICILIE):    # Instr. BCC 15, art. 39
@@ -2344,7 +2345,7 @@ def retrait(u: dict, p: dict) -> dict:
     c = compte_actif(p["compteId"], verrou=True)   # deux retraits sur le même compte ne passent pas en même temps
     from .gel import controler_gel
     m_ = str(p.get("montant") or "")
-    controler_gel(c["tiers_id"], u, int(m_) if m_.isdigit() else None, c["devise"])   # écart E10 ; art. 169 et 170 : dans le reste d'une autorisation
+    controler_gel(c["tiers_id"], u, int(m_) if m_.isdigit() else None, c["devise"])   # écart E10 ; espèces remises au client gelé : seule la somme mensuelle de l'art. 170 sert (art. 169 : à un tiers ; registre T308)
     from .procurations import mandataire_du_retrait
     mandataire, procuration = mandataire_du_retrait(u, c["tiers_id"], p)   # E2 : le mandataire choisi parmi les procurations en cours
     remis = mandataire or titulaire(c["tiers_id"])

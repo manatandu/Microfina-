@@ -9,7 +9,7 @@ const PAYS_DEFAUT = "République démocratique du Congo";
 /** L'adresse écrite, lue par les contrats et les documents : « N° 12, avenue Kasa-Vubu, quartier Kinsaku, Matete, Kinshasa » (mêmes règles que noyau/adresse.py) */
 export function composerAdresse(a: Adresse): string {
   const m = [a.numeroRue ? `N° ${a.numeroRue}` : "", a.rue ? `avenue ${a.rue}` : "", a.quartier ? `quartier ${a.quartier}` : "", a.commune ?? "",
-    a.ville && a.ville !== a.commune ? a.ville : ""];
+    a.ville && a.ville !== a.commune ? a.ville : "", a.pays && a.pays !== PAYS_DEFAUT && !a.ville ? a.pays : ""];
   return m.filter(Boolean).join(", ");
 }
 
@@ -30,7 +30,7 @@ export function BlocAdresse({ valeur, maj, arbre, requis, ajouterQuartier }: {
   const ville = province?.villes.find((x) => x.ville === v.ville);
   const commune = ville?.communes.find((x) => x.commune === v.commune);
   const changer = (p: Adresse) => { const n = { ...v, ...p }; maj({ ...n, adresse: composerAdresse(n) }); };
-  const etoile = requis ? " *" : "";
+  const etoile = requis && (!pays || pays.provinces.length > 0) ? " *" : "";   // un pays sans découpage : le seul pays (registre T306)
   // Sous une commune, un quartier ; sous un secteur ou une chefferie, un groupement (Décret 22/07, art. 9, point 26)
   const quoiQuartier = commune && !commune.natures.includes("Commune") ? "groupement" : "quartier";
   const groupes = <T extends { natures: string[] }>(liste: T[], ordre: string[], cle: (x: T) => string) => ordre.map((nat) => {

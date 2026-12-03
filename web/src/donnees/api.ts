@@ -213,20 +213,24 @@ function poster({ valeur, ...e }: Omit<Ecriture, "id" | "numero"> & { evenement:
     throw new ErreurMetier("Période clôturée : passer l'opération au premier jour de la période ouverte (PCCI § 3.4).");
   // Écart E10 : rien ne sort des comptes d'un client gelé. Loi 22/068, art. 164 (registre T307) : à l'échéance d'un DAT et à la fin d'un plan, le débit
   // passe quand la même écriture crédite au moins autant les comptes de dépôt du même client, dans la même devise. Art. 169 et 170 (registre T308) : la somme
-  // qui sort des comptes et des parts du client, dans une devise, passe si elle tient dans le reste d'une autorisation en cours. Comme le serveur (gel.controler_lignes).
+  // qui sort des comptes et des parts du client, dans une devise, passe si elle tient dans le reste d'une autorisation en cours qui la couvre (art. 169 : portée au
+  // compte du bénéficiaire nommé). Comme le serveur (gel.controler_lignes).
   const tiersDepot = (contrat?: string | null) => { const dep = /^depot:(\d+)$/.exec(contrat ?? "")?.[1]; return dep ? E.comptes.find((c) => c.id === Number(dep))?.tiersId : undefined; };
-  const sortie = new Map<string, number>(), debites: [number, Devise][] = [];
+  const sortie = new Map<string, number>(), debites: [number, Devise][] = [], credits: [number, Devise, number][] = [];   // art. 169 : ce que chaque client reçoit
   for (const x of l) {
-    const parts = /^parts:(\d+)$/.exec(x.contrat ?? "")?.[1], tid = tiersDepot(x.contrat) ?? (parts ? Number(parts) : undefined);
+    const parts = /^parts:(\d+)$/.exec(x.contrat ?? "")?.[1], dep = tiersDepot(x.contrat), tid = dep ?? (parts ? Number(parts) : undefined);
     if (tid === undefined) continue;
     const k = `${tid}|${x.devise}`;
     sortie.set(k, (sortie.get(k) ?? 0) + (x.sens === "D" ? x.montant : -x.montant));
+    if (x.sens === "C" && dep !== undefined) credits.push([dep, x.devise, x.montant]);
     if (x.sens === "D" && !debites.some(([t, d]) => t === tid && d === x.devise)) debites.push([tid, x.devise]);
   }
   const usagesGel: [AutorisationGel, number][] = [];
   for (const [tid, devise] of debites) {
     const so = sortie.get(`${tid}|${devise}`) ?? 0;
-    if (!((e.evenement === "dat_echeance" || e.evenement === "plan_fin") && so <= 0)) { const a = controlerGel(tid, so > 0 ? so : undefined, devise, j.date); if (a) usagesGel.push([a, so]); }
+    const recus = new Map<number, number>();
+    for (const [t2, d2, m] of credits) if (d2 === devise) recus.set(t2, (recus.get(t2) ?? 0) + m);
+    if (!((e.evenement === "dat_echeance" || e.evenement === "plan_fin") && so <= 0)) { const a = controlerGel(tid, so > 0 ? so : undefined, devise, j.date, recus); if (a) usagesGel.push([a, so]); }
     controlerAttente(tid);   // P9 : opération soupçonnée en attente de la déclaration
   }
   // Audit du 21/11/2026, F11 (registre T210) : un compte de dépôt ne passe pas en solde négatif, sauf compte courant à « Solde négatif = Oui » (S27-4)
@@ -666,7 +670,8 @@ export const LISTES_FICHE: Record<string, [string, string]> = { situationMatrimo
 const OBLIGATOIRES_IDENTITE: [string, keyof NouveauTiers][] = [["prénom", "prenom"], ["date de naissance", "naissance"], ["lieu de naissance", "lieuNaissance"],
   ["adresse", "adresse"], ["délivrée le", "pieceDelivreeLe"], ["lieu de délivrance", "pieceLieu"], ["autorité de délivrance", "pieceAutorite"], ["valide jusqu'au", "pieceExpire"]];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-function controlerLieu(d: Adresse, quoi = "Pays, ville, commune ou quartier") { controlerAdresse(d, !!d.province?.trim(), quoi); }   // une adresse commencée va jusqu'au quartier
+// une adresse commencée va jusqu'au quartier ; etranger : le domicile du client peut être un pays sans découpage (loi 22/068, art. 52, 4° ; registre T306)
+function controlerLieu(d: Adresse, quoi = "Pays, ville, commune ou quartier", etranger = false) { controlerAdresse(d, !!d.province?.trim(), quoi, etranger); }
 // ---------- Une seule adresse, la même partout (décision du porteur du 21/11/2026, registre T41) : mêmes règles que serveur/noyau/adresse.py ----------
 const ORDRE_NATURE_LIEU: Record<string, number> = { Ville: 0, Territoire: 1, Commune: 2, Secteur: 3, Chefferie: 4 };
 type GroupeLieu = { nom: string; natures: string[]; ids: number[] };
@@ -692,8 +697,17 @@ export function arbreLieux() {
       communes: sous(v.ids, "commune").map((c) => ({ commune: c.nom, natures: c.natures, quartiers: quartiers(c.ids) })) })) })) })).filter((p) => p.provinces.length > 0);
 }
 export type ArbreLieux = ReturnType<typeof arbreLieux>;
-/** Cohérence de l'adresse avec la Localisation ; requis : province, ville ou territoire, commune, secteur ou chefferie, quartier ou groupement */
-export function controlerAdresse(d: Adresse, requis = false, quoi = "Adresse") {
+/** Le domicile du client dans un pays de la Localisation sans découpage : le seul pays, sans province, ville, commune ni quartier. Loi 22/068, art. 52, 4° :
+ *  le client domicilié, enregistré ou établi dans un État dont la législation fait obstacle à la LBC/FT se repère par son pays (registre T306). Comme le serveur. */
+function paysEtranger(d: Adresse) {
+  const v = (k: keyof Adresse) => (d[k] ?? "").trim();
+  return !!v("pays") && v("pays") !== "République démocratique du Congo" && !(["province", "ville", "commune", "quartier"] as const).some((k) => v(k))
+    && !arbreLieux().some((p) => p.pays === v("pays")) && E.lieux.some((l) => l.actif && l.niveau === "pays" && l.parentId === null && l.nom === v("pays"));
+}
+/** Cohérence de l'adresse avec la Localisation ; requis : province, ville ou territoire, commune, secteur ou chefferie, quartier ou groupement ;
+ *  etranger : le domicile du client peut être un pays sans découpage (paysEtranger) */
+export function controlerAdresse(d: Adresse, requis = false, quoi = "Adresse", etranger = false) {
+  if (etranger && paysEtranger(d)) return;
   const v = (k: keyof Adresse) => (d[k] ?? "").trim();
   if (requis) {
     const manque = ([["province", "province"], ["ville ou territoire", "ville"], ["commune, secteur ou chefferie", "commune"], ["quartier ou groupement", "quartier"]] as const)
@@ -758,7 +772,7 @@ export function controlerFichePhysique(d: NouveauTiers, jour: string, identite =
   // profession : champ libre (décision du porteur du 21/11/2026, registre T42)
   if (txt("nationalite") && !localites().some((p) => p.pays === txt("nationalite"))) throw new ErreurMetier("Nationalité : pays inconnu (Paramétrage > Localisation).");
   if (txt("piecePays") && !localites().some((p) => p.pays === txt("piecePays"))) throw new ErreurMetier("Pays de délivrance : pays inconnu (Paramétrage > Localisation).");
-  controlerLieu(d);
+  controlerLieu(d, undefined, true);
   if (txt("email") && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(txt("email"))) throw new ErreurMetier("Email invalide.");
   if (txt("courrierDomicilie") && !(txt("courrierDomicilie") in COURRIER_DOMICILIE)) throw new ErreurMetier("Courrier domicilié : valeur inconnue.");   // Instr. BCC 15, art. 39
   if (d.gestionnaireId != null && !E.agents.some((a) => a.id === d.gestionnaireId && aLeRole(a, "gestionnaire") && a.actif)) throw new ErreurMetier("Agent de crédit inconnu.");
@@ -3380,7 +3394,7 @@ const guichet = {
     const c = E.comptes.find((x) => x.id === p.compteId);
     if (!c) throw new ErreurMetier("Compte introuvable.");
     if (c.closLe) throw new ErreurMetier("Ce compte est clôturé : plus aucune opération (Épargne > Clôturer un Compte).");   // registre S70-6
-    controlerGel(c.tiersId, p.montant, c.devise);   // écart E10 ; art. 169 et 170 : dans le reste d'une autorisation
+    controlerGel(c.tiersId, p.montant, c.devise);   // écart E10 ; espèces remises au client gelé : seule la somme mensuelle de l'art. 170 sert (art. 169 : à un tiers ; registre T308)
     const mand = mandataireDuRetrait(c.tiersId, p);   // E2 : le mandataire choisi parmi les procurations en cours
     const { u, s } = sessionOuverte(c.devise);
     const t = E.tiers.find((x) => x.id === c.tiersId)!;
@@ -6451,14 +6465,34 @@ const FONDEMENTS_GEL: Record<AutorisationGel["fondement"], string> = { art169_al
 /** Art. 169 : le montant autorisé moins ce qui en a été payé ; art. 170 : la somme du mois civil de la journée moins ce qui en a été pris */
 const resteAutorisation = (a: AutorisationGel, jour: string) =>
   a.montant - a.usages.filter((x) => a.fondement !== "art170" || x.jour.slice(0, 7) === jour.slice(0, 7)).reduce((t, x) => t + x.montant, 0);
-/** Aucune somme ne sort des comptes d'un client gelé, sauf dans le reste d'une autorisation en cours dans la devise (art. 169 et 170) : elle est rendue */
-function controlerGel(tid: number, montant?: number, devise?: string, jour?: string): AutorisationGel | null {
+/** Tous les mots d'un nom dans l'autre, au moins deux mots ou les mêmes. Comme le serveur (gel.meme_nom). */
+function memeNom(a: string, b: string) {
+  const d = new Set(motsNom(a)), m = new Set(motsNom(b)), dans = (x: Set<string>, y: Set<string>) => [...x].every((v) => y.has(v));
+  return d.size > 0 && m.size > 0 && (dans(d, m) || dans(m, d)) && (Math.min(d.size, m.size) >= 2 || (d.size === m.size && dans(d, m)));
+}
+/** Art. 170 : la somme mensuelle va au client gelé lui-même (retrait au guichet compris). Art. 169, al. 1 et al. 2, 2° : le paiement ne couvre que la somme portée,
+ *  dans la même écriture, au crédit des comptes du bénéficiaire nommé, lui-même non gelé (registre T308). Comme le serveur (gel.couvre). */
+function couvreGel(a: AutorisationGel, tid: number, montant: number, credits?: Map<number, number>) {
+  if (a.fondement === "art170") return true;
+  if (!credits) return false;
+  let recu = 0;
+  for (const [t2, m] of credits) {
+    const t = E.tiers.find((x) => x.id === t2);
+    if (t2 !== tid && t && !E.gels.some((g) => g.tiersId === t2 && !g.leveLe) && memeNom(titulaire(t), a.beneficiaire ?? "")) recu += m;
+  }
+  return recu >= montant;
+}
+/** Aucune somme ne sort des comptes d'un client gelé, sauf dans le reste d'une autorisation en cours dans la devise qui couvre la sortie (art. 169 et 170) : elle est
+ *  rendue. credits : les sommes portées, dans la même écriture et la même devise, au crédit des comptes de dépôt de chaque client ; aucun (retrait, remise au
+ *  client) : seule l'art. 170 sert. */
+function controlerGel(tid: number, montant?: number, devise?: string, jour?: string, credits?: Map<number, number>): AutorisationGel | null {
   const g = E.gels.find((x) => x.tiersId === tid && !x.leveLe);
   if (!g) return null;
   let depasse: [number, AutorisationGel] | null = null;
   if (montant && montant > 0 && devise) {
     const j = jour ?? jourConformite();
-    const restes = (g.autorisations ?? []).filter((a) => a.devise === devise && a.decideLe <= j && (!a.finLe || a.finLe >= j)).map((a) => [resteAutorisation(a, j), a] as [number, AutorisationGel]);
+    const restes = (g.autorisations ?? []).filter((a) => a.devise === devise && a.decideLe <= j && (!a.finLe || a.finLe >= j) && couvreGel(a, tid, montant, credits))
+      .map((a) => [resteAutorisation(a, j), a] as [number, AutorisationGel]);
     const a = restes.find(([r]) => r >= montant)?.[1];
     if (a) return a;
     depasse = restes.reduce<[number, AutorisationGel] | null>((m, x) => (!m || x[0] > m[0] ? x : m), null);
@@ -6668,7 +6702,7 @@ type OrdreGel = OperationCompta | OperationBanque;
 const RECUS_163: string[] = ["virement", "virement_client"];   // al. 3 : l'ordre reçu d'une personne gelée au profit d'un client
 /** Nom rapproché de la liste de gel en vigueur, comme les clients (art. 158 bis ; art. 168 bis pour l'homonyme) */
 const designeGel = (nom: string) => (nom.trim() ? etatListes().entrees.find((e) => e.actif && correspondGel(nom, "", e))?.nom ?? null : null);
-/** La raison de suspendre l'ordre, ou null. Une décision de l'autorité judiciaire déjà notée fait exécuter l'ordre (al. 4). */
+/** La raison de suspendre l'ordre, ou null. Une décision de l'autorité judiciaire déjà notée fait exécuter l'ordre reçu (al. 4). */
 function personneGeleeDuVirement(source: SourceSuspension, o: OrdreGel): string | null {
   if (o.gelDecisionJudiciaire) return null;
   const depot = (id?: number | null) => { const c = E.comptes.find((x) => x.id === id), t = c ? E.tiers.find((x) => x.id === c.tiersId) : undefined; return c && t ? { c, t } : null; };
@@ -6715,11 +6749,14 @@ function vueSuspension(source: SourceSuspension, o: OrdreGel) {
 }
 export type VirementSuspendu = ReturnType<typeof vueSuspension>;
 const virementsSuspendus = {
-  /** Les ordres suspendus (art. 163), en cours d'abord ; enCours : seulement ceux qui attendent encore, sans leur raison (file des opérations en attente) */
+  /** Les ordres suspendus (art. 163), en cours d'abord ; enCours : seulement ceux qui attendent encore, sans leur raison (file des opérations en attente). Dans la
+   *  file, les opérations de la comptabilité sont celles de son agence, l'agence de qui les a saisies (registre T213) ; l'utilisateur sans agence les voit toutes. */
   lister(enCours = false) {
-    exiger();
+    const u = exiger();
+    const agenceOc = (o: OrdreGel) => E.utilisateurs.find((x) => x.id === (o as OperationCompta).saisiPar)?.agenceId ?? null;
     const l = ([["compta", E.operationsCompta], ["banque", E.operationsBanque]] as [SourceSuspension, OrdreGel[]][])
-      .flatMap(([s, os]) => os.filter((o) => (enCours ? o.statut === "suspendue" : !!o.gelMotif)).map((o) => vueSuspension(s, o)))
+      .flatMap(([s, os]) => os.filter((o) => (enCours ? o.statut === "suspendue" && (s !== "compta" || !u.agenceId || agenceOc(o) === u.agenceId) : !!o.gelMotif))
+        .map((o) => vueSuspension(s, o)))
       .sort((a, b) => Number(a.statut !== "suspendue") - Number(b.statut !== "suspendue") || a.date.localeCompare(b.date) || a.source.localeCompare(b.source) || a.id - b.id);
     return enCours ? l.map((x) => ({ ...x, raison: "" })) : l;
   },
@@ -6738,13 +6775,16 @@ const virementsSuspendus = {
     if (!DATE_ISO.test(date) || !ref) throw new ErreurMetier("À remplir : date et référence de l'information.");
     Object.assign(o, { gelInformeLe: date, gelReferenceInformation: ref }); enregistrer(); return vueSuspension(s, o);
   },
-  /** L'ordre reprend la chaîne habituelle sur la décision de l'autorité judiciaire compétente (al. 4), ou quand plus rien ne correspond ; le blocage prend fin */
+  /** L'ordre reprend la chaîne habituelle quand plus rien ne correspond. L'ordre reçu d'une personne gelée (al. 3) reprend aussi sur la décision de l'autorité
+   *  judiciaire compétente (al. 4) ; l'ordre d'un client au profit d'une personne gelée (al. 1), non : ses fonds sont gelés (al. 2). Le blocage prend fin. */
   executer(source: string, id: number, d: { decisionJudiciaire?: string }) {
     const u = exiger();
     const [s, o] = virementsSuspendus.trouver(source, id);
-    const decision = (d?.decisionJudiciaire ?? "").trim();
+    const decision = (d?.decisionJudiciaire ?? "").trim(), recu = RECUS_163.includes(o.type);
+    if (decision && !recu) throw new ErreurMetier("Décision de l'autorité judiciaire : elle ne fait exécuter que l'ordre reçu d'une personne gelée (loi 22/068, art. 163, al. 4).");
     if (!decision && personneGeleeDuVirement(s, o))
-      throw new ErreurMetier("Exécution : la référence de la décision de l'autorité judiciaire compétente (loi 22/068, art. 163, al. 4), tant que la personne reste gelée.");
+      throw new ErreurMetier(recu ? "Exécution : la référence de la décision de l'autorité judiciaire compétente (loi 22/068, art. 163, al. 4), tant que la personne reste gelée."
+        : "Exécution : la personne reste gelée ; les fonds du virement suspendu sont gelés (loi 22/068, art. 163, al. 2).");
     Object.assign(o, { statut: "saisie", visePar: undefined, gelDecisionJudiciaire: decision || undefined, gelExecuteLe: jourConformite(), gelExecutePar: u.id });
     if (s === "compta") (o as OperationCompta).viseLe = undefined; else (o as OperationBanque).avertissement = "";
     const b = E.blocages.find((x) => x.id === o.gelBlocageId);

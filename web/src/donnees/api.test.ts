@@ -442,7 +442,7 @@ describe("journée de guichet", () => {
     await expect(api.conformite.evaluerProfil(k.tiersId, { niveau: "faible", motif: "x", donneesRevues: true })).rejects.toThrow("Droit manquant");
   });
 
-  it("pays dont la législation fait obstacle à la LBC/FT (loi 22/068, art. 52, 4° ; registre T306) : marque sur le pays, signal au profil de risque, comme le serveur", async () => {
+  it("pays dont la législation fait obstacle à la LBC/FT (loi 22/068, art. 52, 4° ; registre T306) : marque sur le pays, domicile au seul pays, signal au profil de risque, comme le serveur", async () => {
     await journeeOuverte(); await connecter("jpmukendi");
     const mm = (await api.localisation.lire("pays")).lignes.find((x) => x.nom === "Myanmar")!;
     expect(mm.obstacleLbc ?? false).toBe(false);
@@ -452,9 +452,14 @@ describe("journée de guichet", () => {
     await expect(api.localisation.enregistrer("pays", { nom: "Myanmar", obstacleLbc: true }, mm.id)).rejects.toThrow("Nationalite, Code, Zone");
     const pays = { nom: "Myanmar", nationalite: "Birmane", code: "MM", zone: "Asie" };
     expect((await api.localisation.enregistrer("pays", { ...pays, obstacleLbc: true }, mm.id)).lignes.find((x) => x.id === mm.id)!.obstacleLbc).toBe(true);
+    // le domicile dans un pays sans découpage : le seul pays, sans province ni ville ; un pays hors de la Localisation, ou un découpage inventé, sont refusés
+    await connecter("bkasongo");
+    const domicile = { ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Obstacle", pieceType: "Passeport", pieceNumero: "OB-1", pays: "Myanmar",
+      rue: "Bogyoke", numeroRue: "5", adresse: "N° 5, avenue Bogyoke, Myanmar" };
+    for (const x of [{ pays: "Atlantide" }, ADRESSE_KIN]) await expect(api.tiers.creer({ ...domicile, ...x })).rejects.toThrow("inconnu (Paramétrage > Localisation)");
+    const cree = await api.tiers.creer(domicile), t = _etat().tiers.find((x) => x.id === cree.id)!;
+    expect(t.pays).toBe("Myanmar");
     // client domicilié au Myanmar : le signal figure au profil (fiche et liste) ; les autres clients ne l'ont pas
-    const t = _etat().tiers.find((x) => x.numero === "0412-000318")!;
-    t.pays = "Myanmar";
     const S = "Domicilié ou établi dans un État dont la législation ou les pratiques font obstacle à la lutte contre le blanchiment (loi 22/068, art. 52, 4°)";
     await connecter("rngoy");
     const liste = await api.conformite.profils("tous");
@@ -2361,18 +2366,27 @@ describe("journée de guichet", () => {
     expect((await retrait(15000, { 100: 1, 50: 1 })).statut).toBe("validee");
     // art. 169, al. 2 : 500 USD au bénéficiaire nommé, puis rien au-delà des restes
     await connecter("rngoy");
-    await api.conformite.autoriserGel(g.id, { fondement: "art169_al2", reference: "MINFIN/2026/007", decideLe: "2026-11-05", montant: 50000, devise: "USD", beneficiaire: "Mwamba Kabila" });
-    const j = E.journees.at(-1)!, virer = (m: number) => _poster({ journal: "OD", journeeId: j.id, libelle: "Paiement autorisé", piece: `ESSAI-169-${m}`, saisiPar: 1, validePar: 2,
-      lignes: [{ compte: "330", sens: "D", devise: "USD", montant: m, montantCdf: m * 28, contrat: `depot:${usd.id}` }, { compte: "330", sens: "C", devise: "USD", montant: m, montantCdf: m * 28, contrat: `depot:${autre.id}` }] });
+    await api.conformite.autoriserGel(g.id, { fondement: "art169_al2", reference: "MINFIN/2026/007", decideLe: "2026-11-05", montant: 50000, devise: "USD", beneficiaire: "Mwamba Ilunga Grâce" });
+    const j = E.journees.at(-1)!, virer = (m: number, vers: string | null = `depot:${autre.id}`, compte = "330") => _poster({ journal: "OD", journeeId: j.id, libelle: "Paiement autorisé",
+      piece: `ESSAI-169-${m}-${compte}`, saisiPar: 1, validePar: 2,
+      lignes: [{ compte: "330", sens: "D", devise: "USD", montant: m, montantCdf: m * 28, contrat: `depot:${usd.id}` }, { compte, sens: "C", devise: "USD", montant: m, montantCdf: m * 28, contrat: vers ?? undefined }] });
+    // art. 169, al. 2, 2° : le paiement n'est pas reçu par la personne gelée ; les espèces remises au client gelé restent dans la seule somme de l'art. 170
+    await connecter("engalula");
+    await expect(retrait(10000, { 100: 1 })).rejects.toThrow(/dépasse le reste autorisé \(50 USD\).*art\. 170/);
+    expect(() => virer(10000, null, "570")).toThrow("art. 170");
     const e = virer(50000);
     expect(E.gels.find((x) => x.id === g.id)!.autorisations![1]!.usages.map((u) => u.ecritureId)).toEqual([e.id]);
     expect(() => virer(6000)).toThrow("dépasse le reste autorisé");
+    // art. 169, al. 1 : l'autorisation nomme un autre bénéficiaire ; le virement vers Mwamba n'est pas couvert
+    await connecter("rngoy");
+    await api.conformite.autoriserGel(g.id, { fondement: "art169_al1", reference: "MINFIN/2026/008", decideLe: "2026-11-05", montant: 10000, devise: "USD", beneficiaire: "Lukusa Mbuyi" });
+    expect(() => virer(10000)).toThrow("dépasse le reste autorisé (50 USD)");
     const fin = (await api.conformite.gels()).find((x) => x.id === g.id)!;
-    expect([fin.leveLe, fin.autorisations.map((a) => [a.fondement, a.reste])]).toEqual(["", [["art170", 5000], ["art169_al2", 0]]]);
+    expect([fin.leveLe, fin.autorisations.map((a) => [a.fondement, a.reste])]).toEqual(["", [["art170", 5000], ["art169_al2", 0], ["art169_al1", 10000]]]);
     expect(await soldeCdfGrandLivre()).toBe(0);
   });
 
-  it("virement suspendu (loi 22/068, art. 163 ; registre T309) : au profit d'une personne gelée ou reçu d'elle, fonds bloqués, information, exécution sur décision judiciaire, comme le serveur", async () => {
+  it("virement suspendu (loi 22/068, art. 163 ; registre T309) : au profit d'une personne gelée ou reçu d'elle, fonds bloqués, information, exécution de l'ordre reçu sur décision judiciaire, file par agence, comme le serveur", async () => {
     await journeeOuverte();
     const E = _etat(), compte = (num: string, dev: string) => E.comptes.filter((x) => x.tiersId === E.tiers.find((t) => t.numero === num)!.id && x.devise === dev && !x.closLe)
       .sort((a, b) => a.numero.localeCompare(b.numero))[0]!;
@@ -2397,7 +2411,12 @@ describe("journée de guichet", () => {
     expect((await api.operationsCompta.viser(avant.id)).statut).toBe("suspendue");
     await expect(api.operationsCompta.viser(o.id)).rejects.toThrow("Rien à viser");
     expect((await api.attente.suspendues()).map((x) => [x.id, x.raison])).toEqual([[avant.id, ""], [o.id, ""]]);
-    // information du CONASAFIC, puis exécution sur décision judiciaire seulement
+    // la file est celle de son agence (registre T213) : l'utilisateur d'une autre agence ne voit pas ces ordres
+    const chef = E.utilisateurs.find((x) => x.login === "jpmukendi")!;
+    chef.agenceId = 2;
+    expect(await api.attente.suspendues()).toEqual([]);
+    chef.agenceId = 1;
+    // information du CONASAFIC ; l'ordre d'un client au profit d'une personne gelée ne s'exécute pas tant qu'elle reste gelée
     await connecter("bkasongo");
     await expect(api.conformite.informerSuspension("compta", o.id, { date: "2026-11-05", reference: "X" })).rejects.toThrow("Droit manquant");
     await connecter("rngoy");
@@ -2405,9 +2424,15 @@ describe("journée de guichet", () => {
     const v = await api.conformite.informerSuspension("compta", o.id, { date: "2026-11-05", reference: "CONASAFIC/INFO/2026/011" });
     expect([v.informeLe, v.informer, v.operation, v.raison.startsWith("récepteur 0412-000319")]).toEqual(["2026-11-05", "le CONASAFIC", "Compte DAV vers un Autre Compte", true]);
     await expect(api.conformite.informerSuspension("compta", o.id, { date: "2026-11-05", reference: "Y" })).rejects.toThrow("déjà notée");
-    await expect(api.conformite.executerSuspension("compta", o.id, { decisionJudiciaire: "" })).rejects.toThrow("art. 163, al. 4");
-    const x = await api.conformite.executerSuspension("compta", o.id, { decisionJudiciaire: "Tripaix Gombe, ordonnance RR 412/2026" });
-    expect([x.statut, x.executePar]).toEqual(["saisie", "Ruth Ngoy"]);
+    await expect(api.conformite.executerSuspension("compta", o.id, { decisionJudiciaire: "" })).rejects.toThrow("art. 163, al. 2");
+    // al. 2 : ses fonds sont gelés, sans exception ; la décision judiciaire de l'al. 4 ne vise que l'ordre reçu d'une personne gelée (al. 3)
+    await expect(api.conformite.executerSuspension("compta", o.id, { decisionJudiciaire: "Tripaix Gombe, ordonnance RR 412/2026" }))
+      .rejects.toThrow("ordre reçu d'une personne gelée (loi 22/068, art. 163, al. 4)");
+    // le gel levé : plus rien ne correspond, l'ordre reprend la chaîne habituelle
+    const gm = (await api.conformite.gels()).find((y) => y.membre === "0412-000319")!;
+    await api.conformite.leverGel(gm.id, { date: "2026-11-05", reference: "CONASAFIC/RAD/2026/003" });
+    const x = await api.conformite.executerSuspension("compta", o.id, { decisionJudiciaire: "" });
+    expect([x.statut, x.executePar, x.decisionJudiciaire]).toEqual(["saisie", "Ruth Ngoy", ""]);
     expect(E.blocages.filter((b) => b.compteId === k.id && !b.fin).length).toBe(1);   // reste l'ordre « avant »
     await connecter("jpmukendi");
     expect((await api.operationsCompta.viser(o.id)).statut).toBe("visee");
@@ -2435,9 +2460,13 @@ describe("journée de guichet", () => {
     await connecter("jpmukendi");
     await expect(api.banqueOperations.suivre(recu.id, "validation")).rejects.toThrow("Rien à valider");
     expect(soldeDe(cusd.id)).toBe(solde);   // le compte du client n'est pas crédité
+    // al. 4 : l'ordre reçu s'exécute sur la décision de l'autorité judiciaire compétente, et sur elle seule tant que la personne reste désignée
     await connecter("rngoy");
+    await expect(api.conformite.executerSuspension("banque", recu.id, { decisionJudiciaire: "" })).rejects.toThrow("art. 163, al. 4");
+    const xr = await api.conformite.executerSuspension("banque", recu.id, { decisionJudiciaire: "Tripaix Gombe, ordonnance RR 412/2026" });
+    expect([xr.statut, xr.decisionJudiciaire]).toEqual(["saisie", "Tripaix Gombe, ordonnance RR 412/2026"]);
     expect((await api.conformite.virementsSuspendus()).map((y) => [y.source, y.id, y.statut, y.informer])).toEqual([["banque", p.id, "suspendue", "le CONASAFIC"],
-      ["banque", recu.id, "suspendue", "le requérant et la CENAREF"], ["compta", avant.id, "suspendue", "le CONASAFIC"], ["compta", o.id, "visee", "le CONASAFIC"]]);
+      ["compta", avant.id, "suspendue", "le CONASAFIC"], ["banque", recu.id, "saisie", "le requérant et la CENAREF"], ["compta", o.id, "visee", "le CONASAFIC"]]);
   });
 
   it("dépôt à terme (S65, S66) : mise en place, calculs, validation par une autre personne, écriture du compte émetteur au compte DAT (registre S65-1 à S65-8)", async () => {
