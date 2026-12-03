@@ -3934,6 +3934,53 @@ describe("journée de guichet", () => {
     await expect(api.centraleRisques.declarer({ evenements: [{ type: "impaye", objetId: cid * 10000 + 1 }], date: "2026-11-05", reference: "CR-IMP-2" })).rejects.toThrow("Événement inconnu");
   });
 
+  it("bureaux d'information sur le crédit (Instr. BCC 65, art. 3, 5, 8 et 10 ; registre T387) : extraction du mois, membres d'un groupe, signature, transmission, comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!;
+    const plus = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const ecart = Math.round((Date.parse("2026-10-20") - Date.parse(c.echeancier[0]!.date)) / 86400000);
+    c.debloqueLe = "2026-10-10"; for (const e of c.echeancier) e.date = plus(e.date, ecart);   // première échéance le 20/10, impayée
+    const e1 = c.echeancier[0]!;
+    await connecter("jpmukendi");
+    const o = await api.bureauxCredit.extraction("2026-10");
+    expect([o.echeance, o.enRetard, o.transmissions]).toEqual(["2026-11-15", false, []]);   // quinze jours après la fin du mois (art. 8)
+    const x = o.lignes.find((y) => y.reference === c.numero)!;
+    expect([x.nature, x.personne, x.misEnPlaceLe, x.encours, x.impayesMois, x.joursRetard, x.consentement])
+      .toEqual(["Mise à disposition des fonds", "Personne physique", "2026-10-10", c.montant, e1.capital + e1.interet, 11, "Oui"]);
+    const s = await api.bureauxCredit.extraction("2026-09");
+    expect([s.lignes, s.enRetard]).toEqual([[], true]);
+    c.radieLe = "2026-10-31";   // passé en perte avant le mois : absent
+    expect((await api.bureauxCredit.extraction("2026-10")).lignes[0]!.perteLe).toBe("2026-10-31");
+    expect((await api.bureauxCredit.extraction("2026-11")).lignes.filter((y) => y.nature === "Mise à disposition des fonds")).toEqual([]);
+    delete c.radieLe;
+    // groupe sans personnalité juridique : une ligne par membre, avec sa part (art. 3, « client »)
+    const t = E.tiers.find((y) => y.id === c.tiersId)!, avant = { ...t };
+    const mb = { ...t.membres[0], nom: "Mbuyi", postnom: "", prenom: "Anne", pieceType: "Carte d'électeur", pieceNumero: "1-0412-7777", pieceExpire: "", photo: true, specimen: true, naissance: "1980-05-02", lieuNaissance: "Kinshasa" } as Representant;
+    Object.assign(t, { type: "groupe", formeJuridique: "Groupement sans personnalité juridique", membres: [mb, { ...mb, nom: "Kabila", prenom: "Rose", pieceNumero: "1-0412-8888" }] });
+    c.parts = [{ membre: "Mbuyi Anne", montant: c.montant - 1000000 }, { membre: "Kabila Rose", montant: 1000000 }];
+    const gl = (await api.bureauxCredit.extraction("2026-10")).lignes.filter((y) => y.tiersId === t.id && y.nature === "Mise à disposition des fonds");
+    expect(gl.map((y) => [y.nom, y.pieceNumero, y.part])).toEqual([["Mbuyi", "1-0412-7777", c.montant - 1000000], ["Kabila", "1-0412-8888", 1000000]]);
+    Object.assign(t, avant); c.parts = [];
+    // crédit par signature en cours, d'une personne morale sans numéro d'impôt : « À compléter » le cite
+    const m = E.tiers.find((y) => y.id !== t.id && y.type === "physique")!, mAvant = { ...m };
+    Object.assign(m, { type: "morale", nom: "Boulangerie Kinsaku SARL", registre: "CD/KNG/RCCM/24-B-00001", idNat: "01-83-N12345A", numeroImpot: "", formeJuridique: "Société à responsabilité limitée" });
+    E.engagementsSignature.push({ id: 900, reference: "ES-BIC", tiersId: m.id, type: "caution", description: "Caution", dateDebut: "2026-10-01", dateFin: "2027-03-31", duree: 6, montant: 50000000, devise: "CDF" } as never);
+    const es = (await api.bureauxCredit.extraction("2026-10")).lignes.find((y) => y.reference === "ES-BIC")!;
+    expect([es.nature, es.personne, es.denomination, es.encours, es.finLe, es.consentement, es.aCompleter])
+      .toEqual(["Signature", "Personne morale", "Boulangerie Kinsaku SARL", 50000000, "2027-03-31", "Non", "Numéro d'impôt"]);
+    Object.assign(m, mAvant);
+    // transmission : mois fini, bureau, date et référence ; plusieurs par mois et par bureau (art. 10)
+    const base = { mois: "2026-10", bureau: "BIC Kinshasa", transmisLe: "2026-11-05", reference: "BIC-2026-10" };
+    await expect(api.bureauxCredit.transmettre({ ...base, mois: "2026-13" })).rejects.toThrow("Mois invalide (AAAA-MM).");
+    await expect(api.bureauxCredit.transmettre({ ...base, mois: "2026-11" })).rejects.toThrow("Le mois n'est pas fini : sa transmission suit la fin du mois (Instr. BCC 65, art. 8).");
+    await expect(api.bureauxCredit.transmettre({ ...base, bureau: " " })).rejects.toThrow("À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8).");
+    await expect(api.bureauxCredit.transmettre({ ...base, transmisLe: "2026-11-06" })).rejects.toThrow("La date de la transmission ne peut pas dépasser la journée ouverte.");
+    await expect(api.bureauxCredit.transmettre({ ...base, transmisLe: "2026-10-31" })).rejects.toThrow("La date de la transmission suit la fin du mois transmis (Instr. BCC 65, art. 8).");
+    await api.bureauxCredit.transmettre(base);
+    const r = await api.bureauxCredit.transmettre({ ...base, reference: "BIC-2026-10-B" });
+    expect(r.transmissions.map((y) => y.reference)).toEqual(["BIC-2026-10", "BIC-2026-10-B"]);
+  });
+
   it("Centrale des risques : crédit douteux au 31e jour de retard, une fois, jamais en retard ; prorogé : échéancier initial (registre T281 ; Instr. BCC 13, art. 2 a ; Instr. BCC 003, art. 7), comme le serveur", async () => {
     const cid = await creditDebloque();
     const E = _etat(), c = E.credits.find((x) => x.id === cid)!, [e1, e2] = c.echeancier;

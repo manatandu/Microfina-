@@ -112,6 +112,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/conformite/cip/icu/\d+", ["S46"]),   # l'ICU se note dans la fiche du membre (plan 3.16)
     (r"/conformite/cip/interdictions/\d+(/mainlevee)?", ["S46"]),   # interdiction judiciaire, dans la fiche du membre (loi 18/019, art. 91)
     (r"/conformite/centrale-risques/declarations", ["SC02"]),
+    (r"/conformite/bureaux-credit/transmissions", ["SC02"]),   # Instr. BCC 65, art. 8 (registre T387)
     (r"/plaintes(/\d+/(reponse|reparation))?", ["SC03"]),
     (r"/epargne/dat/\d+/annulation", ["S65"]),
     (r"/epargne/dat/\d+/rupture", ["S67"]),
@@ -294,6 +295,7 @@ LECTURES_ADMIN = [(re.compile(m), e) for m, e in [
     (r"/conformite/(examens|ppe|profils|atypiques|gels|systematiques|soupcons|attentes|listes-gel|correspondances-gel|reporting-mensuel|virements-suspendus).*", ["SC01"]),    # confidentiel : Instr. BCC 15, art. 62
     (r"/conformite/cip.*", ["SC02"]),
     (r"/conformite/centrale-risques.*", ["SC02"]),
+    (r"/conformite/bureaux-credit.*", ["SC02"]),
     (r"/epargne/inactifs.*", ["SE01"]),
     (r"/epargne/clotures/avoirs", ["SE01"]),
     (r"/epargne/rapports/garanties", ["S101"]),   # plan d'allègement, point 5.8 : le rapport des garanties est au Crédit

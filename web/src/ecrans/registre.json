@@ -412,7 +412,7 @@
     "id": "SC02",
     "nom": "Centrales de la BCC",
     "acces": "Conformité > Centrales de la BCC",
-    "but": "Lister ce qui se déclare à la Centrale des incidents de paiement dans les deux jours ouvrables, noter la déclaration et l'identifiant client unique (écart E06 ; Instr. BCC 52, art. 10 à 15)",
+    "but": "Lister ce qui se déclare à la Centrale des incidents de paiement dans les deux jours ouvrables, noter la déclaration et l'identifiant client unique (écart E06 ; Instr. BCC 52, art. 10 à 15) ; extraire chaque mois les informations sur le crédit pour les bureaux d'information sur le crédit et noter leur transmission (Instr. BCC 65, art. 5 et 8)",
     "module": "clients",
     "priorite": "must",
     "chemin": "/clients/sc02"

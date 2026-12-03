@@ -80,6 +80,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "S124",
 "S125"
 ],
+"bureauxCredit.transmettre": [
+"SC02"
+],
 "caisses.ouvrir": [
 "S09"
 ],
@@ -971,6 +974,9 @@ export const DROITS_LECTURES: Record<string, string[]> = {
 "budgets.valeurs": [
 "S124",
 "S125"
+],
+"bureauxCredit.extraction": [
+"SC02"
 ],
 "caisses.aValider": [
 "S12"

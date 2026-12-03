@@ -3377,6 +3377,19 @@ def centrale_risques_declarer(request, corps: dict = Body(...)):
     return cr.declarer(u(request), corps)
 
 
+# ---------- Instr. BCC 65 : bureaux d'information sur le crédit (registre T387) ----------
+@api.get("/conformite/bureaux-credit")
+def bureaux_credit(request, mois: str = ""):
+    from . import bureaux_credit as bic
+    return bic.extraction(u(request), mois)
+
+
+@api.post("/conformite/bureaux-credit/transmissions")
+def bureaux_credit_transmettre(request, corps: dict = Body(...)):
+    from . import bureaux_credit as bic
+    return bic.transmettre(u(request), corps)
+
+
 @api.get("/conformite/cip")
 def cip_evenements(request, du: str = "", au: str = "", statut: str = ""):
     return cip.evenements(u(request), du, au, statut)

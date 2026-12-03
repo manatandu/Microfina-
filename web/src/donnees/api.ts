@@ -10,7 +10,7 @@ import {
   type ChequeClient, type ChequeInstitution, type Chequier, type DepotTerme, type TegDuMois, type ImmoBien, type PaieEmploye, type BulletinPaie, type PlanEpargne, type ClotureCompte, type RuptureDat, type Examen, type Plainte, type Emprunt, type Operation, type OperationBanque, type OperationCompta, type LigneOc, type ChargeFacture, type CommandeFournisseur, type FactureFournisseur, type ReglementFournisseur, type TypeOperationBanque, type Role, type SessionCaisse, type Tiers, type Utilisateur,
   type Representant, type Frais, type ParamFrais, type ParamAdhesion, type CompteInstitution, type OptionsCompte,
   type RegleNumerotation, type RegleNumeroCompte, type Produit, type AgentAgence, type ProduitEpargne, type LigneLieu, type NiveauLieu, type LigneBudget, type CriteresAtypiques, type GelAvoirs, type AutorisationGel,
-  type AnalyseFinanciere, type DemandeCredit, type CreditPret, type GarantieCredit, type NantissementMateriel, type RemboursementCredit, type VisaCredit, type BalanceAgee, type Adresse, type Procuration, type DonneurOrdre, type BeneficiaireVirement, type InterdictionJudiciaire,
+  type AnalyseFinanciere, type LigneBic, type ExtractionBic, type DemandeCredit, type CreditPret, type GarantieCredit, type NantissementMateriel, type RemboursementCredit, type VisaCredit, type BalanceAgee, type Adresse, type Procuration, type DonneurOrdre, type BeneficiaireVirement, type InterdictionJudiciaire,
 } from "./types";
 import { DROITS_LECTURES, DROITS_METHODES } from "./droits.gen";
 import registreEcrans from "../ecrans/registre.json";
@@ -5090,12 +5090,18 @@ const creancesRadiees = {
 // au compte 39 (PCCI, fiche du compte 33) et provisionné au taux de sa tranche (art. 12) ; le compte 39 est crédité du montant remboursé. ----------
 const COMPTE_RETARD: Record<number, string> = { 2: "3900", 3: "3901", 4: "3902", 5: "3903", 6: "3904", 7: "3904" };   // PCCI 390
 type DecouvertDouteux = NonNullable<Etat["decouvertsDouteux"]>[number];
-function candidatsDecouvert(d: string, tid?: number) {
-  return E.comptes.filter((k) => !k.closLe && produitDuCompte(k)?.categorie === "Courant" && (tid === undefined || k.tiersId === tid)).flatMap((k) => {
+/** Comptes courants à la date, avec leur solde (débiteur si positif) et la date de leur dernier versement. Comme decouverts.comptes_courants */
+function comptesCourants(d: string, tid?: number) {
+  return E.comptes.filter((k) => !k.closLe && produitDuCompte(k)?.categorie === "Courant" && (tid === undefined || k.tiersId === tid)).map((k) => {
     let solde = 0, dernier = "", premier = "";
     for (const e of E.ecritures) { const j = E.journees.find((x) => x.id === e.journeeId); if (!j || j.date > d) continue;
       for (const l of e.lignes) if (l.contrat === `depot:${k.id}`) { solde += l.sens === "D" ? l.montant : -l.montant;
         if (l.sens === "C" && j.date > dernier) dernier = j.date; if (!premier || j.date < premier) premier = j.date; } }
+    return { k, solde, dernier, premier };
+  });
+}
+function candidatsDecouvert(d: string, tid?: number) {
+  return comptesCourants(d, tid).flatMap(({ k, solde, dernier, premier }) => {
     const depuis = dernier || premier;
     if (solde <= 0 || !depuis || joursEntre(depuis, d) <= 30) return [];
     const jours = joursEntre(depuis, d), [g, lib] = degreDe(jours, d);
@@ -7261,6 +7267,80 @@ const centraleRisques = {
       E.declarationsRisque.push({ type: x.type, objetId: x.objetId, dateEvenement: e.date, declareLe: d.date, reference: d.reference.trim(), declarePar: u.id });
     }
     enregistrer(); return d.evenements.map(({ type, objetId }) => ({ type, objetId }));
+  },
+};
+// Instr. BCC 65 : informations sur le crédit transmises aux bureaux d'information sur le crédit, art. 3, 5, 8 et 10 (registre T387). Mêmes règles que noyau/bureaux_credit.py.
+const PHYSIQUE_BIC = [["nom", "Nom"], ["postnom", "Post-nom"], ["prenom", "Prénom"], ["naissance", "Date de naissance"], ["lieuNaissance", "Lieu de naissance"],
+  ["pieceType", "Type de pièce"], ["pieceNumero", "Numéro de pièce"]] as const;
+const MORALE_BIC = [["denomination", "Dénomination"], ["rccm", "RCCM"], ["idNat", "Numéro d'identification nationale"], ["numeroImpot", "Numéro d'impôt"]] as const;
+const VIDE_BIC = { nom: "", postnom: "", prenom: "", naissance: "", lieuNaissance: "", pieceType: "", pieceNumero: "", identificationNational: "", denomination: "", rccm: "", idNat: "", numeroImpot: "" };
+type SignaletiqueBic = typeof VIDE_BIC & { personne: string; aCompleter: string };
+const personneBic = (r: { nom: string; postnom: string; prenom: string; naissance?: string; lieuNaissance?: string; pieceType: string; pieceNumero: string; identificationNational?: string }): SignaletiqueBic => {
+  const s = { ...VIDE_BIC, personne: "Personne physique", nom: (r.nom ?? "").trim(), postnom: (r.postnom ?? "").trim(), prenom: (r.prenom ?? "").trim(), naissance: r.naissance ?? "",
+    lieuNaissance: (r.lieuNaissance ?? "").trim(), pieceType: (r.pieceType ?? "").trim(), pieceNumero: (r.pieceNumero ?? "").trim(), identificationNational: (r.identificationNational ?? "").trim() };   // « lorsqu'il existe »
+  return { ...s, aCompleter: PHYSIQUE_BIC.filter(([k]) => !s[k]).map(([, l]) => l).join(", ") };
+};
+const moraleBic = (t: Tiers): SignaletiqueBic => {
+  const s = { ...VIDE_BIC, personne: "Personne morale", denomination: (t.nom ?? "").trim(), rccm: (t.registre ?? "").trim(), idNat: (t.idNat ?? "").trim(), numeroImpot: (t.numeroImpot ?? "").trim() };
+  return { ...s, aCompleter: MORALE_BIC.filter(([k]) => !s[k]).map(([, l]) => l).join(", ") };
+};
+function bornesBic(mois: string): [string, string] {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mois ?? "")) throw new ErreurMetier("Mois invalide (AAAA-MM).");
+  const d = new Date(`${mois}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(0);
+  return [`${mois}-01`, d.toISOString().slice(0, 10)];
+}
+const jourBic = () => journees.courante()?.date ?? aujourdhui();
+const bureauxCredit = {
+  extraction(mois: string): ExtractionBic {
+    lectureAdmin(["SC02"]);
+    const [debut, fin] = bornesBic(mois), jour = jourBic(), out: LigneBic[] = [];
+    // le client du crédit : la personne elle-même, ou les membres d'un groupe sans personnalité juridique, chacun pour sa part (art. 3, « client »)
+    const ajouter = (tid: number, base: Omit<LigneBic, keyof SignaletiqueBic | "tiersId" | "membre" | "client" | "part">, parts: { membre: string; montant: number }[] = []) => {
+      const t = E.tiers.find((x) => x.id === tid)!, commun = { tiersId: tid, membre: t.numero, client: titulaire(t), ...base };
+      if (t.type === "physique") out.push({ ...commun, ...personneBic(t), part: null });
+      else if (t.type === "morale" || personnaliteJuridique(t.formeJuridique)) out.push({ ...commun, ...moraleBic(t), part: null });
+      else if (parts.length) for (const p of parts) { const r = [...t.membres, ...(t.representantsRetires ?? [])].find((x) => [x.nom, x.prenom].filter(Boolean).join(" ") === p.membre.trim());
+        out.push({ ...commun, ...(r ? personneBic(r) : { ...VIDE_BIC, personne: "Personne physique", nom: p.membre, aCompleter: PHYSIQUE_BIC.slice(1).map(([, l]) => l).join(", ") }), part: p.montant }); }
+      else for (const r of t.membres) out.push({ ...commun, ...personneBic(r), part: null });
+    };
+    // Crédits par mise à disposition des fonds : débloqués au plus tard le dernier jour du mois, ni soldés ni passés en perte avant le premier
+    const cs = E.credits.filter((c) => c.debloqueLe && c.debloqueLe <= fin).filter((c) => {
+      const dernier = E.remboursementsCredit.filter((r) => r.creditId === c.id).map((r) => r.date).sort().at(-1);
+      return !(c.statut === "solde" && dernier && dernier < debut) && !(c.radieLe && c.radieLe < debut);
+    }).sort((a, b) => a.numero.localeCompare(b.numero));
+    const lendemain = plusJours(fin, 1), imp = new Map<number, number>();
+    for (const x of impayesCr(lendemain < jour ? lendemain : jour)) if (x.date > debut) { const cid = Math.floor(x.objetId / 10000); imp.set(cid, (imp.get(cid) ?? 0) + (x.montant ?? 0)); }   // échéances du mois, impayées le lendemain
+    const dt = new Map(douteuxCr(fin < jour ? fin : jour).map((x) => [x.objetId, x.date]));
+    for (const c of cs) {
+      const s = etatCredit(c, fin), pro = E.prorogations.filter((x) => x.creditId === c.id && x.date <= fin).map((x) => x.date).sort().at(-1) ?? "";
+      const ctx = E.contentieux.filter((x) => x.creditId === c.id && x.ouvertLe <= fin).map((x) => x.ouvertLe).sort()[0] ?? "";
+      ajouter(c.tiersId, { nature: "Mise à disposition des fonds", reference: c.numero, misEnPlaceLe: c.debloqueLe!, montant: c.montant, devise: c.devise, finLe: c.echeancier.map((e) => e.date).sort().at(-1) ?? "",
+        encours: s.capitalRestant, impayesMois: imp.get(c.id) ?? 0, joursRetard: s.joursRetard, douteuxLe: dt.get(c.id) ?? "", prorogeLe: pro, contentieuxLe: ctx,
+        perteLe: c.radieLe && c.radieLe <= fin ? c.radieLe : "", consentement: E.consentements.some((k) => k.bic && k.demandeId === c.demandeId) ? "Oui" : "Non" }, c.parts ?? []);
+    }
+    // Crédits par signature en cours à la fin du mois
+    for (const e of E.engagementsSignature.filter((x) => x.dateDebut <= fin && x.dateFin >= fin && (!x.clotureLe || x.clotureLe > fin)).sort((a, b) => a.reference.localeCompare(b.reference)))
+      ajouter(e.tiersId, { nature: "Signature", reference: e.reference, misEnPlaceLe: e.dateDebut, montant: e.montant, devise: e.devise, finLe: e.dateFin, encours: e.montant, impayesMois: 0, joursRetard: 0,
+        douteuxLe: "", prorogeLe: "", contentieuxLe: "", perteLe: "", consentement: E.consentements.some((k) => k.bic && k.engagementId === e.id) ? "Oui" : "Non" });
+    // Comptes ordinaires débiteurs à la fin du mois (concours par mise à disposition des fonds)
+    for (const { k, solde, dernier, premier } of comptesCourants(fin).sort((a, b) => a.k.numero.localeCompare(b.k.numero))) if (solde > 0)
+      ajouter(k.tiersId, { nature: "Compte ordinaire débiteur", reference: k.numero, misEnPlaceLe: "", montant: solde, devise: k.devise, finLe: "", encours: solde, impayesMois: 0,
+        joursRetard: joursEntre(dernier || premier, fin), douteuxLe: "", prorogeLe: "", contentieuxLe: "", perteLe: "", consentement: "Non" });
+    const echeance = plusJours(fin, 15);
+    const transmissions = (E.transmissionsBic ?? []).filter((x) => x.mois === debut).sort((a, b) => a.transmisLe.localeCompare(b.transmisLe) || a.id - b.id)
+      .map((x) => ({ id: x.id, bureau: x.bureau, transmisLe: x.transmisLe, reference: x.reference, saisiPar: E.utilisateurs.find((u) => u.id === x.saisiPar)?.nom ?? "", enRetard: x.transmisLe > echeance }));
+    return { mois, echeance, transmissions, enRetard: !transmissions.length && jour > echeance, lignes: out };
+  },
+  transmettre(d: { mois: string; bureau: string; transmisLe: string; reference: string }) {
+    const u = exiger();
+    const [debut, fin] = bornesBic(String(d.mois ?? "")), jour = jourBic();
+    if (jour <= fin) throw new ErreurMetier("Le mois n'est pas fini : sa transmission suit la fin du mois (Instr. BCC 65, art. 8).");
+    const bureau = (d.bureau ?? "").trim(), le = (d.transmisLe ?? "").trim(), reference = (d.reference ?? "").trim();
+    if (!bureau || !reference || !/^\d{4}-\d{2}-\d{2}$/.test(le)) throw new ErreurMetier("À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8).");
+    if (le > jour) throw new ErreurMetier("La date de la transmission ne peut pas dépasser la journée ouverte.");
+    if (le <= fin) throw new ErreurMetier("La date de la transmission suit la fin du mois transmis (Instr. BCC 65, art. 8).");
+    E.transmissionsBic = [...(E.transmissionsBic ?? []), { id: prochain(E.transmissionsBic ?? []), mois: debut, bureau, transmisLe: le, reference, saisiPar: u.id }];
+    enregistrer(); return bureauxCredit.extraction(d.mois);
   },
 };
 // Écart E07 : plaintes (Instr. BCC 39 ; loi 11/020, art. 61). Mêmes règles que noyau/plaintes.py.
@@ -13348,6 +13428,7 @@ const construireLocale = () => ({
   engagements: asynchrone(engagements, "engagements"),
   rapportsCredit: asynchrone(rapportsCreditApi, "rapportsCredit"),
   centraleRisques: asynchrone(centraleRisques, "centraleRisques"),
+  bureauxCredit: asynchrone(bureauxCredit, "bureauxCredit"),
   comptabilisation: asynchrone(comptabilisation, "comptabilisation"),
   etatsCompta: asynchrone(numerote(etatsCompta, { journaux: "journaux", grandLivre: "grand-livre", balance: "balance", schemas: "schemas-comptables" }), "etatsCompta"),
   etatsFinanciers: asynchrone(numerote(etatsFinanciers, { bilan: "bilan", horsBilan: "hors-bilan", resultat: "resultat", annexe: "annexe", indicateurs: "indicateurs", livreInventaire: "livre-inventaire" }), "etatsFinanciers"),

@@ -274,11 +274,13 @@ def demander(u, d) -> dict:
         raise ErreurMetier("Cette analyse financière n'est pas celle de ce client et de ce produit.")
     parts = []
     if t["type"] == "groupe":                                         # registre CR-8 : un crédit au nom du groupe, la part de chaque membre notée
-        membres = [r["nom"] + (" " + r["prenom"] if r["prenom"] else "") for r in lignes("select nom, prenom from representant where tiers_id = %s and role = 'membre' and retire_le is null order by id", (t["id"],))]
+        rs = lignes("select id, nom, prenom from representant where tiers_id = %s and role = 'membre' and retire_le is null order by id", (t["id"],))
+        membres = [r["nom"] + (" " + r["prenom"] if r["prenom"] else "") for r in rs]
         brut = d.get("parts") or []
         if not isinstance(brut, list) or len(brut) != len(membres):
             raise ErreurMetier("Groupe : la part de chaque membre de la fiche du groupe.")
-        parts = [{"membre": m, "montant": entier(x, "montant", f"Part de {m}", 0)} for m, x in zip(membres, brut)]
+        # le membre garde son id : client bénéficiaire du crédit, déclaré au bureau d'information sur le crédit (Instr. BCC 65, art. 3 et 5 ; registre T387)
+        parts = [{"membre": m, "montant": entier(x, "montant", f"Part de {m}", 0), "representantId": r["id"]} for m, x, r in zip(membres, brut, rs)]
         if sum(x["montant"] for x in parts) != montant:
             raise ErreurMetier("Groupe : la somme des parts des membres doit égaler le montant demandé.")
     # Consentement écrit de l'emprunteur, recueilli par une clause de la demande de crédit (Instr. BCC 05, art. 13 ; plan d'allègement, point 3.14),

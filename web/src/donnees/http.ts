@@ -396,6 +396,10 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       evenements: (du: string, au: string, statut = "") => get(`/conformite/centrale-risques?du=${du}&au=${au}&statut=${statut}`),
       declarer: (d: unknown) => post("/conformite/centrale-risques/declarations", d),
     },
+    bureauxCredit: {
+      extraction: (mois: string) => get(`/conformite/bureaux-credit?mois=${mois}`),
+      transmettre: (d: unknown) => post("/conformite/bureaux-credit/transmissions", d),
+    },
     rapportsCredit: {
       rapport: (nom: string, p: Record<string, unknown>) => get(`/credit/rapports/${nom}?${new URLSearchParams(Object.entries(p).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
     },

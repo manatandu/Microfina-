@@ -15,15 +15,20 @@ from .remboursements import degre_de
 from .services import compte_du_produit, exiger, journee_courante, nouvelle_piece, poster, solde_contrat, titulaire
 
 
-def candidats(u, d: date, tid: int | None = None) -> list[dict]:
-    """Comptes courants débiteurs à la date, sans versement depuis plus de 30 jours ; ceux d'un seul titulaire quand tid est donné"""
-    out = []
-    for k in lignes("""select k.id, k.numero, k.tiers_id, k.devise, sum(case l.sens when 'D' then l.montant_devise else -l.montant_devise end) as solde,
+def comptes_courants(u, d: date, tid: int | None = None) -> list[dict]:
+    """Comptes courants à la date, avec leur solde (débiteur si positif) et la date de leur dernier versement"""
+    return lignes("""select k.id, k.numero, k.tiers_id, k.devise, sum(case l.sens when 'D' then l.montant_devise else -l.montant_devise end) as solde,
                               max(case when l.sens = 'C' then e.date_valeur end) as dernier_credit, min(e.date_valeur) as premier
                        from compte_depot k join produit_epargne pe on pe.id = k.produit_id join ligne_ecriture l on l.contrat_ref = 'depot:' || k.id
                        join ecriture e on e.id = l.ecriture_id where pe.institution_id = %s and pe.categorie_compte = 'Courant' and e.date_valeur <= %s
                        and (%s::bigint is null or k.tiers_id = %s)
-                       group by k.id, k.numero, k.tiers_id, k.devise order by k.numero""", (u["institution_id"], d, tid, tid)):
+                       group by k.id, k.numero, k.tiers_id, k.devise order by k.numero""", (u["institution_id"], d, tid, tid))
+
+
+def candidats(u, d: date, tid: int | None = None) -> list[dict]:
+    """Comptes courants débiteurs à la date, sans versement depuis plus de 30 jours ; ceux d'un seul titulaire quand tid est donné"""
+    out = []
+    for k in comptes_courants(u, d, tid):
         depuis = k["dernier_credit"] or k["premier"]
         if int(k["solde"]) > 0 and (d - depuis).days > 30:
             g, lib = degre_de((d - depuis).days, d)

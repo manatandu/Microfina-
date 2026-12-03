@@ -6015,6 +6015,95 @@ def test_refinancement_compte_courant_douteux(clients, journee, monkeypatch):
     assert approuver().status_code == 200                                         # recouvrement total : l'approbation passe
 
 
+def test_bureaux_credit(clients, journee):
+    """Instr. BCC 65, art. 3, 5, 8 et 10 (registre T387) : extraction du mois pour les bureaux d'information sur le crédit, crédits par mise à disposition
+    des fonds et par signature, comptes ordinaires débiteurs, membres d'un groupe sans personnalité juridique ; transmission au plus tard quinze jours
+    après la fin du mois, notée avec son bureau, plusieurs fois s'il le faut"""
+    from datetime import date as D
+    from django.db import connection
+    from noyau import decouverts as dc
+    from noyau.bd import executer, une
+    from noyau.services import compte_du_produit, solde_contrat
+    chef, agent, caisse = clients["chef"], clients["agent"], clients["caisse"]
+    cid = credit_debloque(clients, journee)
+    k = T("0412-000318")
+    with connection.cursor() as cur:                                    # débloqué le 10/10, première échéance le 20/10, impayée
+        cur.execute("update credit set debloque_le = '2026-10-10' where id = %s", (cid,))
+        cur.execute("update echeance set date_due = (date_due - ((select min(date_due) from echeance where credit_id = %s) - date '2026-10-20') * interval '1 day')::date where credit_id = %s", (cid, cid))
+    e1 = lignes_bd("select capital + interet from echeance where credit_id = %s and rang = 1", (cid,))[0][0]
+    ext = lambda m, c=chef: c.get(f"/api/conformite/bureaux-credit?mois={m}", **H).json()
+    o = ext("2026-10")
+    assert (o["echeance"], o["enRetard"], o["transmissions"]) == ("2026-11-15", False, [])        # quinze jours après la fin du mois (art. 8)
+    x = next(y for y in o["lignes"] if y["reference"] == ident("select numero from credit where id = %s", (cid,)))
+    montant = ident("select montant from credit where id = %s", (cid,))
+    assert (x["nature"], x["personne"], x["misEnPlaceLe"], x["encours"], x["impayesMois"], x["joursRetard"], x["consentement"]) == \
+        ("Mise à disposition des fonds", "Personne physique", "2026-10-10", montant, e1, 11, "Oui")
+    assert x["membre"] == "0412-000318" and x["pieceNumero"]
+    s = ext("2026-09")
+    assert s["lignes"] == [] and s["enRetard"]                         # rien transmis, échéance du 15/10 passée
+    # passé en perte avant le mois : absent
+    executer("update credit set radie_le = '2026-10-31' where id = %s", (cid,))
+    assert ext("2026-10")["lignes"][0]["perteLe"] == "2026-10-31" and not [y for y in ext("2026-11")["lignes"] if y["nature"] == "Mise à disposition des fonds"]
+    executer("update credit set radie_le = null where id = %s", (cid,))
+    # groupe sans personnalité juridique : une ligne par membre, avec sa part (art. 3, « client »)
+    mb = {**REP, "nom": "Mbuyi", "prenom": "Anne", "pieceType": "Carte d'électeur", "pieceNumero": "1-0412-7777", "qualite": "", "copiePouvoir": None}
+    g = agent.post("/api/tiers/groupes", {**FICHE, "typeClient": "", "formeJuridique": "Groupement sans personnalité juridique", "nom": "Grp Kinsaku 7",
+                                          "adresse": "Matete", "origineFonds": "", "membres": [mb, {**mb, "nom": "Kabila", "prenom": "Rose", "pieceNumero": "1-0412-8888"}],
+                                          "nbFemmes": 2}, **H)
+    assert g.status_code == 200, g.content
+    r1 = ident("select min(id) from representant where tiers_id = %s and role = 'membre'", (g.json()["id"],))
+    with connection.cursor() as cur:                                    # la seconde part, notée avant l'id du membre : retrouvée par son nom
+        cur.execute("update credit set tiers_id = %s, parts = %s::jsonb where id = %s",
+                    (g.json()["id"], f'[{{"membre": "Mbuyi Anne", "montant": {montant - 1000000}, "representantId": {r1}}}, {{"membre": "Kabila Rose", "montant": 1000000}}]', cid))
+    gl = [y for y in ext("2026-10")["lignes"] if y["tiersId"] == g.json()["id"]]
+    assert [(y["nom"], y["pieceNumero"], y["part"]) for y in gl] == [("Mbuyi", "1-0412-7777", montant - 1000000), ("Kabila", "1-0412-8888", 1000000)]
+    assert sum(y["part"] for y in gl) == montant
+    executer("update credit set tiers_id = %s, parts = '[]' where id = %s", (k, cid))
+    # crédit par signature en cours, d'une personne morale sans numéro d'impôt : « À compléter » le cite
+    sig = {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9", "signature": "data:image/png;base64,iVBORw0KGgo="}
+    e = agent.post("/api/tiers/entreprises", {**FICHE, **ACTIVITE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
+                   "formeJuridique": "Société à responsabilité limitée", "registre": "CD/KNG/RCCM/24-B-00001", "adresse": "Matete, avenue Kinsaku",
+                   "dirigeant": {**sig, "signature": None}, "signataires": [sig], "idNat": "01-83-N12345A"}, **H)
+    assert e.status_code == 200, e.content
+    kc = C("0412-000318-02")
+    executer("""insert into engagement_signature (institution_id, reference, tiers_id, type, description, date_debut, date_fin, duree_mois, montant, devise,
+                compte_epargne_id, compte_garanti_id, saisi_par) select institution_id, 'ES-BIC', %s, 'caution', 'Caution', '2026-10-01', '2027-03-31', 6, 50000000, 'CDF',
+                %s, %s, id from utilisateur where login = 'jpmukendi'""", (e.json()["id"], kc, kc))
+    es = next(y for y in ext("2026-10")["lignes"] if y["reference"] == "ES-BIC")
+    assert (es["nature"], es["personne"], es["denomination"], es["encours"], es["finLe"], es["consentement"]) == \
+        ("Signature", "Personne morale", "Boulangerie Kinsaku SARL", 50000000, "2027-03-31", "Non")
+    assert es["aCompleter"] == "Numéro d'impôt"
+    # compte ordinaire débiteur à la fin du mois
+    kid = C("0412-000319-02")
+    kk = une("select c.*, p.famille, p.compte_lie from compte_depot c join produit_epargne p on p.id = c.produit_id where c.id = %s", (kid,))
+    executer("update produit_epargne set categorie_compte = 'Courant', solde_negatif = true where id = %s", (kk["produit_id"],))
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'"); util["roles"] = ["comptable"]
+    solde = solde_contrat(f"depot:{kid}", kk["devise"], "C")
+    dc.ecrire(util, D(2026, 11, 5), "Découvert d'essai", "provision_credit",
+              [{"compte": compte_du_produit(kk), "contrat": f"depot:{kid}", "sens": "D", "devise": "CDF", "montant": solde + 3_000_000},
+               {"compte": "57000000", "contrat": "", "sens": "C", "devise": "CDF", "montant": solde + 3_000_000}])
+    cd = [y for y in ext("2026-11")["lignes"] if y["nature"] == "Compte ordinaire débiteur"]
+    assert [(y["reference"], y["encours"]) for y in cd] == [("0412-000319-02", 3_000_000)]
+    # transmission : mois fini, bureau, date et référence ; plusieurs par mois et par bureau (art. 10)
+    refus = lambda corps: chef.post("/api/conformite/bureaux-credit/transmissions", corps, **H).json()["message"]
+    base = {"mois": "2026-10", "bureau": "BIC Kinshasa", "transmisLe": "2026-11-05", "reference": "BIC-2026-10"}
+    assert refus({**base, "mois": "2026-13"}) == "Mois invalide (AAAA-MM)."
+    assert refus({**base, "mois": "2026-11"}) == "Le mois n'est pas fini : sa transmission suit la fin du mois (Instr. BCC 65, art. 8)."
+    assert refus({**base, "bureau": " "}) == "À remplir : bureau, date et référence de la transmission (Instr. BCC 65, art. 8)."
+    assert refus({**base, "transmisLe": "2026-11-06"}) == "La date de la transmission ne peut pas dépasser la journée ouverte."
+    assert refus({**base, "transmisLe": "2026-10-31"}) == "La date de la transmission suit la fin du mois transmis (Instr. BCC 65, art. 8)."
+    assert chef.post("/api/conformite/bureaux-credit/transmissions", base, **H).status_code == 200
+    r = chef.post("/api/conformite/bureaux-credit/transmissions", {**base, "reference": "BIC-2026-10-B"}, **H)
+    assert r.status_code == 200 and [t["reference"] for t in r.json()["transmissions"]] == ["BIC-2026-10", "BIC-2026-10-B"]
+    assert caisse.get("/api/conformite/bureaux-credit?mois=2026-10", **H).status_code == 403
+    # agence : le membre d'une autre agence n'y est pas (registre T213)
+    with connection.cursor() as cur:
+        cur.execute("""insert into agence (institution_id, zone_id, code, nom, fuseau) select institution_id, zone_id, '0413', 'Témoin', fuseau from agence
+                       where id = (select agence_id from tiers where id = %s) returning id""", (k,))
+        cur.execute("update tiers set agence_id = %s where id = %s", (cur.fetchone()[0], k))
+    assert not [y for y in ext("2026-10")["lignes"] if y["tiersId"] == k]
+
+
 def test_centrale_risques(clients, journee):
     """Écart E26, CR-10 : octroi, chaque remboursement, engagement par signature, modification du client pendant le crédit ; déclaration notée
     (Instr. BCC 05, annexe I, art. 1, 4, 5, 7 et 10)"""

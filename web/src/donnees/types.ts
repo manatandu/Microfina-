@@ -339,6 +339,15 @@ export interface AnalyseAtypique { cle: string; criteres: string[]; conclusion: 
 export interface ProfilRisque { id: number; tiersId: number; niveau: "faible" | "moyen" | "eleve"; motif: string; evalueLe: string; evaluePar: number;
   admissionApprouveePar?: number; admissionApprouveeLe?: string }   // Instr. BCC 15, art. 33, al. 2 : admission du client à risque élevé
 /** Écart E07 : plainte (Instr. BCC 39) */
+/** Ligne de l'extraction du mois pour les bureaux d'information sur le crédit : données signalétiques (Instr. BCC 65, art. 3) et crédit (art. 5). Registre T387 */
+export interface LigneBic {
+  tiersId: number; membre: string; client: string; personne: string; nom: string; postnom: string; prenom: string; naissance: string; lieuNaissance: string;
+  pieceType: string; pieceNumero: string; identificationNational: string; denomination: string; rccm: string; idNat: string; numeroImpot: string;
+  nature: string; reference: string; misEnPlaceLe: string; montant: number; part: number | null; devise: string; finLe: string; encours: number; impayesMois: number;
+  joursRetard: number; douteuxLe: string; prorogeLe: string; contentieuxLe: string; perteLe: string; consentement: string; aCompleter: string;
+}
+export interface TransmissionBic { id: number; bureau: string; transmisLe: string; reference: string; saisiPar: string; enRetard: boolean }
+export interface ExtractionBic { mois: string; echeance: string; transmissions: TransmissionBic[]; enRetard: boolean; lignes: LigneBic[] }
 export interface Plainte {
   id: number; agenceId: number; reference: string; cle: string; recueLe: string; tiersId: number | null; plaignant: string; contact: string;
   canal: string; provenance: string; nature: string; objet: string; enregistreePar: number; statut: "recue" | "repondue";
@@ -487,6 +496,7 @@ export interface Etat {
   editions?: { numero: number; etat: string; le: string; par: number }[];   // B12 : états périodiques numérotés et datés (PCCI § 3.4)
   visasCredit: VisaCredit[];   // S90
   declarationsRisque: { type: string; objetId: number; dateEvenement: string; declareLe: string; reference: string; declarePar: number }[];   // E26, Instr. BCC 05
+  transmissionsBic?: { id: number; mois: string; bureau: string; transmisLe: string; reference: string; saisiPar: number }[];   // Instr. BCC 65, art. 8 et 10 (registre T387)
   reversementsRetenues: ReversementRetenue[];   // écart E16
   reversementsTaxes: (ReversementRetenue & { taxeId: number })[];
   motifsRefus: { source: string; objetId: number; etape: "visa" | "validation"; motif: string; refusePar: number; refuseLe: string }[];   // plan d'allègement 7.1   // plan d'allègement 7.10 : déclaration ou quittance d'une taxe du mois (S108)
@@ -647,7 +657,7 @@ export interface AnalyseFinanciere {
 export interface DemandeCredit {
   id: number; numero: string; tiersId: number; produitId: number; devise: Devise; analyseId: number | null; cycleId: number | null; provinceId: number; villeId: number; communeId?: number | null;
   nbHommes: number; nbFemmes: number; montantHommes: number; montantFemmes: number; nbGroupes: number; montant: number; duree: number;
-  parts: { membre: string; montant: number }[]; statut: "saisie" | "controlee" | "approuvee" | "rejetee" | "mise_en_place"; creeLe: string; saisiPar: number;
+  parts: { membre: string; montant: number; representantId?: number }[]; statut: "saisie" | "controlee" | "approuvee" | "rejetee" | "mise_en_place"; creeLe: string; saisiPar: number;
   controlePar: number | null; approuvePar: number | null; approuveLe?: string; montantApprouve: number | null; consultationCrLe: string; consultationCrRef: string;
   accordConseilRef: string; accordBccRef: string; accordFaitiereRef?: string;   // Instr. BCC 0011, art. 8 (T273)
   // Plan d'allègement, point 6.1 : ce que la mise en place demandait se saisit à la demande ; vérification et décision portent avis et motif
