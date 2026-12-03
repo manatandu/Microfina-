@@ -37,6 +37,7 @@ def calculer(u: dict, annee: int, mois: int) -> dict:
     # Clients : les membres admis (visés) au plus tard le dernier jour du mois ; ni demande à viser, ni demande refusée, ni prospect (registre T312)
     clients = lignes("""select id, type, type_client, residence from tiers where institution_id = %s and statut in ('actif', 'modifie_a_revalider')
                         and date_visa <= %s""", (ins, fin))
+    rdc = [t for t in clients if t["residence"] != "non_resident"]     # Localisation, LAB8 à LAB14 : clients en RDC ; un non-résident n'en est pas (registre T313)
     niv = _niveaux(ins, fin)
     ppe = {t["id"] for t in clients if ppe_active(t["id"])}
     par_niveau = lambda n: sum(cdf(o) for o in ops if niv.get(o["tiers_id"]) == n)
@@ -57,7 +58,7 @@ def calculer(u: dict, annee: int, mois: int) -> dict:
                                                  + (select count(*) from analyse_atypique where institution_id = %s and declare_le between %s and %s)""",
                                          (ins, debut, fin, ins, debut, fin, ins, debut, fin)),
          ("dispositif", "LAB21"): len(comptes), ("dispositif", "LAB22"): sum(1 for c in comptes if c["residence"] == "non_resident"),
-         ("localisation", "LAB8"): sum(1 for t in clients if prov.get(t["id"]) not in PROVINCES_SUIVIES),
+         ("localisation", "LAB8"): sum(1 for t in rdc if prov.get(t["id"]) not in PROVINCES_SUIVIES),
          ("portefeuille", "LAB2"): len(ppe), ("portefeuille", "LAB4"): sum(1 for t in clients if t["residence"] == "non_resident"),
          ("portefeuille", "LAB6"): sum(1 for t in clients if t["type"] == "physique"), ("portefeuille", "LAB7"): sum(1 for t in clients if t["type"] == "morale"),
          ("portefeuille", "LAB10"): sum(1 for t in clients if t["type"] == "groupe" and t["type_client"] == "Association"),
@@ -68,7 +69,7 @@ def calculer(u: dict, annee: int, mois: int) -> dict:
          ("produits", "LAB9"): sum(1 for o in ops if o["type"] in ENTREES and usd(o) > 10000), ("produits", "LAB10"): sum(1 for o in ops if o["type"] in ENTREES),
          ("produits", "LAB16"): par_niveau("faible"), ("produits", "LAB17"): par_niveau("moyen"), ("produits", "LAB18"): par_niveau("eleve")}
     for i, p in enumerate(PROVINCES_SUIVIES, start=9):
-        r[("localisation", f"LAB{i}")] = sum(1 for t in clients if prov.get(t["id"]) == p)
+        r[("localisation", f"LAB{i}")] = sum(1 for t in rdc if prov.get(t["id"]) == p)
     return r
 
 

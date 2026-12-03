@@ -5239,4 +5239,15 @@ describe("reporting LCB-FT mensuel à la BCC (Instr. BCC 15, art. 95, b ; annexe
     expect(await lire(11)).toEqual([avant[0]! + 1, avant[1]! + 1]);
     expect(await lire(10)).toEqual(octobre);         // admis le 05/11/2026 : pas un client d'octobre
   });
+
+  it("localisation : les clients en RDC sont les résidents ; un non-résident compte au Portefeuille LAB4, pas en RDC (registre T313)", async () => {
+    await connecter("rngoy");
+    const lire = async () => { const r = await api.conformite.reportingMensuel(2026, 11);
+      const v = (t: string, c: string) => Number(r.tableaux.find((x) => x.cle === t)!.lignes.find((l) => l.code === c)!.valeur);
+      return [[8, 9, 10, 11, 12, 13, 14].reduce((s, i) => s + v("localisation", `LAB${i}`), 0), v("portefeuille", "LAB4")] as const; };
+    const [rdc, nonResidents] = await lire();
+    expect(rdc).toBeGreaterThanOrEqual(2);
+    _etat().tiers.find((t) => t.numero === "0412-000319")!.resident = false;
+    expect(await lire()).toEqual([rdc - 1, nonResidents + 1]);
+  });
 });

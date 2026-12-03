@@ -8005,3 +8005,17 @@ def test_reporting_lcb_clients_admis(clients, journee):
     assert r.status_code == 200, r.content
     assert lire() == (avant[0] + 1, avant[1] + 1)
     assert lire(10) == octobre                                      # admis le 05/11/2026 : pas un client d'octobre
+
+
+def test_reporting_lcb_non_residents(clients, journee):
+    """Annexe DSIF de l'Instr. BCC 15, Reporting LCB-FT mensuel, Localisation (p. 129) : LAB8 à LAB14 comptent les clients en RDC ; un non-résident
+    n'en est pas, il compte au Portefeuille LAB4 (registre T313)"""
+    from noyau.bd import executer
+    def lire():
+        r = clients["conf"].get("/api/conformite/reporting-mensuel?annee=2026&mois=11", **H).json()
+        t = {x["cle"]: {l["code"]: l["valeur"] for l in x["lignes"]} for x in r["tableaux"]}
+        return sum(int(t["localisation"][f"LAB{i}"]) for i in range(8, 15)), int(t["portefeuille"]["LAB4"])
+    rdc, non_residents = lire()
+    assert rdc >= 2                                                 # les membres résidents admis de la graine
+    executer("update tiers set residence = 'non_resident' where numero = '0412-000319'")
+    assert lire() == (rdc - 1, non_residents + 1)

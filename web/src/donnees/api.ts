@@ -6193,6 +6193,7 @@ function calculerLcb(annee: number, mois: number): Record<string, number> {
   const cdfOp = (o: Operation) => o.montant / 100 * coursDe(o.devise, jourDe(o)), usd = (o: Operation) => enUsd(o.montant, o.devise);
   // Clients : les membres admis (visés) au plus tard le dernier jour du mois ; ni demande à viser, ni demande refusée, ni prospect (registre T312)
   const clients = E.tiers.filter((t) => (t.statut === "actif" || t.statut === "modifie_a_revalider") && !!t.dateVisa && t.dateVisa <= fin);
+  const rdc = clients.filter((t) => t.resident !== false);   // Localisation, LAB8 à LAB14 : clients en RDC ; un non-résident n'en est pas (registre T313)
   const niv = new Map<number, string>();
   for (const p of [...E.profilsRisque].filter((x) => x.evalueLe <= fin).sort((a, b) => a.evalueLe.localeCompare(b.evalueLe) || a.id - b.id)) niv.set(p.tiersId, p.niveau);
   const ppe = new Set(clients.filter((t) => ppeActive(t.id)).map((t) => t.id));
@@ -6209,7 +6210,7 @@ function calculerLcb(annee: number, mois: number): Record<string, number> {
     "dispositif:LAB15": ppe.size, "dispositif:LAB17": (E.declarationsSoupcon ?? []).filter((d) => d.transmiseLe >= debut && d.transmiseLe <= fin).length   // les trois sources du registre (T250), comme le serveur
       + E.examens.filter((x) => x.declareLe && x.declareLe >= debut && x.declareLe <= fin).length + E.analysesAtypiques.filter((a) => a.declareLe && a.declareLe >= debut && a.declareLe <= fin).length,
     "dispositif:LAB21": comptes.length, "dispositif:LAB22": comptes.filter((c) => !resident(c.tiersId)).length,
-    "localisation:LAB8": PROVINCES_SUIVIES.includes(province) ? 0 : clients.length,
+    "localisation:LAB8": PROVINCES_SUIVIES.includes(province) ? 0 : rdc.length,
     "portefeuille:LAB2": ppe.size, "portefeuille:LAB4": clients.filter((t) => t.resident === false).length,
     "portefeuille:LAB6": clients.filter((t) => t.type === "physique").length, "portefeuille:LAB7": clients.filter((t) => t.type === "morale").length,
     "portefeuille:LAB10": clients.filter((t) => t.type === "groupe" && t.typeClient === "Association").length,
@@ -6218,7 +6219,7 @@ function calculerLcb(annee: number, mois: number): Record<string, number> {
     "produits:LAB7": ops.filter((o) => SORTIES_CAISSE.includes(o.type) && usd(o) > 10000).length, "produits:LAB8": ops.filter((o) => SORTIES_CAISSE.includes(o.type)).length,
     "produits:LAB9": ops.filter((o) => ENTREES_CAISSE.includes(o.type) && usd(o) > 10000).length, "produits:LAB10": ops.filter((o) => ENTREES_CAISSE.includes(o.type)).length,
     "produits:LAB16": parNiveau("faible"), "produits:LAB17": parNiveau("moyen"), "produits:LAB18": parNiveau("eleve") };
-  PROVINCES_SUIVIES.forEach((p, i) => { r[`localisation:LAB${i + 9}`] = province === p ? clients.length : 0; });
+  PROVINCES_SUIVIES.forEach((p, i) => { r[`localisation:LAB${i + 9}`] = province === p ? rdc.length : 0; });
   return r;
 }
 const reportingLcb = {
