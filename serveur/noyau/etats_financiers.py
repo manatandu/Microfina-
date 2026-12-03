@@ -56,7 +56,9 @@ def contexte(u) -> dict:
             "annexes": [{"code": a["code"], "libelle": a["libelle"]} for a in MODELE["annexes"]],
             "periodicites": [{"code": k, "libelle": v} for k, v in PERIODICITES.items()], "mois": MOIS,
             # Onglet « Réseau » : pour la faîtière, et pour l'institution qui a déclaré sa faîtière (Info société ; registre T235)
-            "reseau": bool(valeur("select profil = 'faitiere' or coalesce(faitiere_affiliation, '') <> '' from institution where id = %s", (i,)))}
+            "reseau": bool(valeur("select profil = 'faitiere' or coalesce(faitiere_affiliation, '') <> '' from institution where id = %s", (i,))),
+            # V045-2 : la liasse commence au début de l'exercice compté, le lendemain de la cessation pendant la liquidation (PCCI § 2.2, al. 1)
+            "cessationLe": (lambda c: c.isoformat() if c else "")(valeur("select cessation_le from institution where id = %s", (i,)))}
 
 
 def intitules(u) -> dict:
@@ -78,7 +80,9 @@ def livre_inventaire(u, p) -> dict:
     e = une("select statut from exercice where institution_id = %s and annee = %s", (i, an))
     if not e:
         raise ErreurMetier("Exercice inconnu.")
-    du, au = date(an, 1, 1), date(an, 12, 31)
+    from .fin_periode import debut_gestion
+    au = date(an, 12, 31)
+    du = debut_gestion(u, an, au)        # V045-2 : début de l'exercice compté, le lendemain de la cessation pendant la liquidation (PCCI § 2.2, al. 1)
     base = {"du": du.isoformat(), "au": au.isoformat(), "exercice": ex, "type": "developpe", "sansVidage": "true"}
     s, _, _ = soldes(u, au, an, vidage=False)
     noms = intitules(u)

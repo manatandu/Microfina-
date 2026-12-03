@@ -1649,7 +1649,7 @@ const OUT = process.argv[2];
   { const ia = p.getByRole('tabpanel', { name: 'Information Société' }); await ia.getByLabel('Autorisation BCC de la modification :').fill('BCC/DSIF/2026/101'); await ia.getByLabel("Date de l'autorisation :", { exact: true }).fill('05112026'); }   // Instr. BCC 41, art. 5 : affiliation sur autorisation (registre T273)
   await p.getByRole('tabpanel', { name: 'Information Société' }).getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   await login('Patrick Lumbala'); await aller('/comptabilite/s122'); await p.getByRole('tab', { name: 'Réseau' }).click(); await p.getByRole('heading', { name: 'Réseau' }).waitFor();
-  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").fill('05112026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").press('Tab'); await etape('33b-reseau-affiliee');
+  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").fill('05112026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").press('Tab'); await etape('33b-reseau-affiliee');
   const [tele] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Exporter la balance' }).click()]);
   const propre = require('fs').readFileSync(await tele.path(), 'utf8').split('\r\n');
   if (!/^balance-consolidation-.+-2026-11-05\.csv$/.test(tele.suggestedFilename()) || propre[0] !== 'Exofina;balance pour consolidation;4' || propre[9] !== 'Actif productif moyen;0.00' || !propre.at(-2).startsWith('Total;;;'))
@@ -1659,7 +1659,7 @@ const OUT = process.argv[2];
   { const ia = p.getByRole('tabpanel', { name: 'Information Société' }); await ia.getByLabel('Autorisation BCC de la modification :').fill('BCC/DSIF/2026/102'); await ia.getByLabel("Date de l'autorisation :", { exact: true }).fill('05112026'); }   // Instr. BCC 41, art. 4 : changement de catégorie sur agrément (registre T273)
   await p.getByRole('tabpanel', { name: 'Information Société' }).getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   await login('Patrick Lumbala'); await aller('/comptabilite/s122'); await p.getByRole('tab', { name: 'Réseau' }).click(); await p.getByRole('heading', { name: 'Réseau' }).waitFor();
-  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").fill('05112026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").press('Tab');
+  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").fill('05112026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").press('Tab');
   await p.getByRole('button', { name: 'Rechercher', exact: true }).click();
   const reunies = p.getByRole('table', { name: /^Balances réunies au 05\/11\/2026/ }); await reunies.getByRole('row').nth(1).waitFor();
   // le fichier porte aussi le hors bilan (classe 0) et ce que la balance ne dit pas : apparentés, plus gros risque, encaisse assurée, actif productif moyen, positions de change (registre T237)
@@ -1690,7 +1690,7 @@ const OUT = process.argv[2];
   await p.getByRole('table', { name: /^Placements, du/ }).getByRole('rowheader', { name: 'Titres de participation' }).waitFor(); await etape('33c5-credits-placements');
   await etatReseau('Cotisations des assujettis');                                  // Instr. BCC 0011, art. 29, 31 et 37 : à la fin de l'exercice seulement
   await p.getByText(/^Les cotisations se calculent à la fin de l'exercice/).waitFor();
-  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").fill('31122026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").press('Tab'); await p.getByRole('button', { name: 'Rechercher', exact: true }).click();
+  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").fill('31122026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").press('Tab'); await p.getByRole('button', { name: 'Rechercher', exact: true }).click();
   const fin = p.getByRole('table', { name: /^Balances réunies au 31\/12\/2026/ }); await fin.getByRole('row').nth(1).waitFor();
   await importer('BOL', balance('BOL', 'COOPEC Bolingo', '0.00', ['57000001;570;Caisse;60000.00;0.00;N', '32000001;320;Crédits de trésorerie;200000.00;0.00;N', '38000001;380;Provisions sur créances en retard;0.00;10000.00;N',
     '33000001;330;Épargne des membres;0.00;250000.00;N'], '260000.00;260000.00', '2026-12-31', '120000.00'), fin);
@@ -1699,7 +1699,7 @@ const OUT = process.argv[2];
   const fonds = p.getByRole('table', { name: /^Fonds de sécurité/ });
   await fonds.getByRole('cell', { name: '30/06/2027' }).waitFor(); await fonds.getByRole('row', { name: /^Cotisation obligatoire Oui$/ }).waitFor(); await etape('33c6-cotisations');
   await etatReseau('Bilan et résultat consolidés');
-  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").fill('05112026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date d'arrêté :").press('Tab'); await p.getByRole('button', { name: 'Rechercher', exact: true }).click();
+  await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").fill('05112026'); await p.getByRole('region', { name: 'Réseau' }).getByLabel("Date de clôture :").press('Tab'); await p.getByRole('button', { name: 'Rechercher', exact: true }).click();
   await reunies.getByRole('cell', { name: 'BOL', exact: true }).waitFor(); await p.getByText(/^BILAN CONSOLIDÉ au/).waitFor();
   // 4. Une affiliée dont le compte chez la faîtière n'a pas son pendant : l'écart est montré, les états consolidés ne s'établissent plus ; la balance se retire
   await importer('KIN', balance('KIN', 'COOPEC Kintambo', '0.00', ['57000001;570;Caisse;40000.00;0.00;N', '56000001;5600;COOCEC, compte à vue;40000.00;0.00;O', '33000001;330;Épargne des membres;0.00;80000.00;N'], '80000.00;80000.00'));

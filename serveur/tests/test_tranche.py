@@ -6907,6 +6907,75 @@ def test_hors_bilan_cloture(clients, journee):
                       and exists (select 1 from ligne_ecriture x join compte y on y.id = x.compte_id where x.ecriture_id = e.id and left(y.numero, 1) = '0')""") == 0
 
 
+def test_garantie_credit_passe_en_perte(clients, journee):
+    """PCCI § 7.3.1.2, al. 4 : les engagements de garantie reçus se corrigent en fonction des engagements restant dus. Un crédit passé en perte reste dû,
+    suivi au 0612 : sa caution reste engagée au plus pour ce reste, sinon la clôture est refusée (registre T345)"""
+    from datetime import date as D
+    from noyau import decouverts as dc
+    from noyau.bd import executer, une
+    compta, chef, agent = clients["compta"], clients["chef"], clients["agent"]
+    q, ctl = {"exercice": 2026, "mois": 11}, "Cautions et hypothèques reçues au plus égales au restant dû"
+    cid = credit_mis_en_place(clients)
+    r = agent.post(f"/api/credit/garanties/{cid}/ajout", {"type": "caution", "cautionId": T("0412-000319"), "compteId": C("0412-000319-02"), "montant": 1000000}, **H)
+    assert r.status_code == 200, r.content
+    executer("update credit set statut = 'passe_en_perte', radie_le = '2026-11-05' where id = %s", (cid,))
+    dv = ident("select trim(devise) from credit where id = %s", (cid,))
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'")
+    util["roles"] = ["comptable"]
+    radier = lambda m, d, c: dc.ecrire(util, D(2026, 11, 5), "Essai : reste du crédit suivi en hors bilan", "ecriture_manuelle",
+                                       [{"compte": "0612", "contrat": f"credit:{cid}", "sens": d, "devise": dv, "montant": m},
+                                        {"compte": "096", "contrat": f"credit:{cid}", "sens": c, "devise": dv, "montant": m}])
+    radier(1000000, "D", "C")
+    comptabiliser_journee(clients, journee)
+    assert chef.post("/api/journees", {"date": "2026-12-01"}, **H).status_code == 200
+    controle = lambda: next(x for x in compta.get("/api/autres/cloture/comptabilite", q, **H).json()["mois"]["controles"] if x["libelle"] == ctl)
+    assert controle()["ok"] is True                                                    # caution égale au reste radié : admise
+    radier(400000, "C", "D")                                                            # le reste suivi au 0612 baisse à 600 000
+    c = controle()
+    assert (c["ok"], c["bloquant"]) == (False, True), c
+    r = compta.post("/api/autres/cloture/mois", q, **H)
+    assert r.status_code == 422 and ctl in r.json()["message"], r.content
+
+
+def test_creance_engagement_anciennete(clients, journee, monkeypatch):
+    """PCCI, compte 39 : la créance née de la mise en jeu d'un engagement par signature passe, à la clôture, au sous-compte 390x de son ancienneté
+    (3900 de 1 à 30 jours ; 3901 de 31 à 60 jours) ; son remboursement crédite le sous-compte où elle se trouve (registre T348)"""
+    from noyau.bd import executer
+    agent, chef, compta = clients["agent"], clients["chef"], clients["compta"]
+    solde = lambda n: ident("""select coalesce(sum(case when l.sens = 'D' then l.montant_devise else -l.montant_devise end), 0) from ligne_ecriture l
+                               join compte k on k.id = l.compte_id where k.numero like %s and l.contrat_ref = 'engagement:ES-091'""", (n + "%",))
+    l = chef.post("/api/banques", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": "Kinshasa"}, **H).json()
+    assert chef.post("/api/banques/comptes", {"banqueId": l["banques"][0]["id"], "compte": "56010003", "numeroBancaire": "R-CDF-1", "devise": "CDF",
+                                              "journalId": l["journaux"][0]["id"], "contactNom": "Mutombo"}, **H).status_code == 200
+    cb = next(x["id"] for x in agent.get("/api/credit/engagements/contexte", **H).json()["banques"] if x["numero"] == "R-CDF-1")
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    k = T("0412-000318")
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    r = agent.post("/api/credit/engagements", {"tiersId": k, "reference": "ES-091", "type": "caution", "description": "Caution de marché", "montant": 1000000, "duree": 6,
+                                               "pourcentage": "0", "forfait": 0, "garantie": 0, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "compteBancaireId": cb,
+                                               "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0191", "consentementLe": "2026-11-03",
+                                               "consentementRef": "CS-2026-0191"}, **H)
+    assert r.status_code == 200, r.content
+    eid = r.json()["id"]
+    dispo = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["id"] == ce["id"])["disponible"]
+    executer("insert into blocage (compte_id, montant, motif, pose_par) values (%s, %s, 'Essai', %s)", (ce["id"], dispo, ident("select min(id) from utilisateur")))
+    assert agent.post(f"/api/credit/engagements/{eid}/fin", {"motif": "mise_en_jeu", "montant": 80000}, **H).status_code == 200
+    assert ident("select creance_le from engagement_signature where id = %s", (eid,)).isoformat() == "2026-11-05"
+    executer("update engagement_signature set creance_le = '2026-10-16' where id = %s", (eid,))      # mise en jeu 45 jours avant la fin de novembre
+    comptabiliser_journee(clients, journee)
+    assert chef.post("/api/journees", {"date": "2026-12-01"}, **H).status_code == 200
+    from noyau import fin_periode
+    monkeypatch.setattr(fin_periode, "controles", lambda *a: [])           # les contrôles de clôture sont éprouvés par test_calculs_et_clotures
+    r = compta.post("/api/autres/cloture/mois", {"exercice": 2026, "mois": 11}, **H)
+    assert r.status_code == 200, r.content
+    assert (solde("3900"), solde("3901")) == (0, 80000)
+    assert ident("select count(*) from ecriture where libelle = 'Reclassement des créances sur engagements par signature au 30/11/2026'") == 1
+    executer("update blocage set fin = now() where motif = 'Essai'")
+    assert agent.post(f"/api/credit/engagements/{eid}/creance", {"montant": 30000, "compteId": ce["id"]}, **H).status_code == 200
+    assert (solde("3900"), solde("3901")) == (0, 50000)
+    assert balance_equilibree(agent)
+
+
 def test_comptabilisation_banque(clients, journee):
     """S111 (p. 130 et 155) : la grille montre les écritures de la journée et celles en attente ; Comptabiliser passe l'opération de banque validée,
     l'emprunt et son remboursement avec leur N° de pièce (registre S111-1 à S111-5, S52-2, S61-4), puis ferme la journée"""
@@ -7946,12 +8015,22 @@ def test_liquidation(clients, journee, monkeypatch):
     assert entre("2026-11-06", "2026-12-31", "('6', '7')") == 100000 - 300000
     assert ident("select count(*) from ecriture where type = 'vidage' and date_valeur <> '2026-11-05'") == 0
     assert "clôturé" in msg(chef.post("/api/exercices", {"annee": "", "lignes": [], "cessationLe": "2026-11-04"}, **H))
+    # Le livre d'inventaire de l'année de la cessation commence au début de la liquidation (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2)
+    LI = "/api/comptabilite/etats-financiers/livre-inventaire"
+    li = compta.get(LI, {"exercice": 2026}, **H)
+    assert li.status_code == 200 and (li.json()["du"], li.json()["au"]) == ("2026-11-06", "2026-12-31"), li.content
     # L'année suivante : la liquidation continue, un seul exercice depuis le 06/11/2026
     assert compta.post(f"/api/comptabilite/comptabilisation/{j2['id']}", **H).status_code == 200
     executer("insert into exercice (institution_id, annee, statut, ouvert) select id, 2027, 'ouvert', true from institution on conflict (institution_id, annee) do update set ouvert = true")
     executer("insert into journal_detail (institution_id, annee, journal_id) select institution_id, 2027, id from journal where code = 'OD' on conflict do nothing")
     j3 = chef.post("/api/journees", {"date": "2027-01-04"}, **H).json()
     gestion(j3["id"], date(2027, 1, 4), 50000, 400000)
+    # Les états de la liquidation prennent ses comptes de gestion depuis le 06/11/2026, même l'année suivante ; la balance reste équilibrée
+    b = compta.get("/api/comptabilite/balance", {"du": "2026-11-06", "au": "2027-01-04", "exercice": 2027, "type": "8"}, **H).json()
+    mv = {x["compte"][:3]: (x["mouvementDebit"], x["mouvementCredit"]) for x in b["lignes"]}
+    assert b["equilibree"] and mv["727"] == (0, 300000) and mv["640"] == (100000, 0), b
+    li = compta.get(LI, {"exercice": 2027}, **H).json()
+    assert (li["du"], li["au"]) == ("2026-11-06", "2027-12-31") and li["bilan"]["equilibre"], li
     v = compta.get(f"{A}/cloture/comptabilite", {"exercice": 2027}, **H).json()
     assert v["liquidation"] and v["provisoire"] and next(x["montant"] for x in v["soldes"] if x["compte"] == "87") == (300000 - 100000) + (50000 - 400000), v["soldes"]
     fin = {"exercice": 2027, "finLiquidation": True}

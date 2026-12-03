@@ -17,7 +17,7 @@ from .services import (compte_du_produit, compte_parts, controles_journee, exige
                        preparer_adhesion, valeur_part)
 
 VIREMENTS_INTERNES = "591"
-VIREMENT_BANQUE_BANQUE = "592"      # PCCI, compte 59 : virements de banque à banque, compte d'attente soldé dans l'écriture (registre T193)
+VIREMENT_BANQUE_BANQUE = "592"      # PCCI, compte 59 : virements de banque à banque, compte d'attente soldé dans l'écriture (registre T338)
 
 
 def journee(u, jid: int) -> dict:

@@ -7,7 +7,7 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
-import { fr, frInstant, texteEdition, aujourdhui } from "../lib/dates";
+import { fr, frInstant, texteEdition, aujourdhui, lendemain } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";
 import { controleArrete, liasseClasseur, livreInventaireClasseur, telecharger } from "../lib/liasse";
 import NormesPrudentielles, { TableauxNormes, lignesNormes, TITRES_NORMES } from "./NormesPrudentielles";
@@ -198,7 +198,7 @@ function EditionResultat({ ctx, jour }: { ctx: Ctx; jour: string }) {
 }
 
 function EditionAnnexes({ ctx, jour }: { ctx: Ctx; jour: string }) {
-  const vide = { agence: "", exercice: jour.slice(0, 4), du: `${jour.slice(0, 4)}-01-01`, au: jour, annexe: ctx.annexes[0]?.code ?? "" };
+  const vide = { agence: "", exercice: jour.slice(0, 4), du: `${jour.slice(0, 4)}-01-01`, au: jour, arrete: "", annexe: ctx.annexes[0]?.code ?? "" };
   const [f, setF] = useState(vide);
   const [r, setR] = useState<Annexe | null>(null);
   const [boite, setBoite] = useState<Boite | null>(null);
@@ -208,16 +208,17 @@ function EditionAnnexes({ ctx, jour }: { ctx: Ctx; jour: string }) {
   }
   const titre = ctx.annexes.find((a) => a.code === f.annexe)?.libelle ?? "";
   async function exporter() {
-    if (!r) return;
-    if (r.forme === "flux") exporterExcel(r.titre, ["Rubrique", "Année N", "Année N - 1"], r.lignes.map((x) => [x.libelle, x.n === null ? "" : x.n / 100, x.n1 === null ? "" : x.n1 / 100]), await cartouchePcci(r.au));
-    else if (r.forme === "emplois") exporterExcel(r.titre, ["Côté", "N°", "Poste", "Début", "Fin", "Emplois", "Ressources"], r.lignes.map((x) => [x.cote === "actif" ? "ACTIF" : "PASSIF", x.code, x.libelle, x.debut / 100, x.fin / 100, x.emploi / 100, x.ressource / 100]));
+    if (!r || !arreteOk(r.au, f.arrete, setBoite)) return;
+    const c = await cartouchePcci(r.au, f.arrete);
+    if (r.forme === "flux") exporterExcel(r.titre, ["Rubrique", "Année N", "Année N - 1"], r.lignes.map((x) => [x.libelle, x.n === null ? "" : x.n / 100, x.n1 === null ? "" : x.n1 / 100]), c);
+    else if (r.forme === "emplois") exporterExcel(r.titre, ["Côté", "N°", "Poste", "Début", "Fin", "Emplois", "Ressources"], r.lignes.map((x) => [x.cote === "actif" ? "ACTIF" : "PASSIF", x.code, x.libelle, x.debut / 100, x.fin / 100, x.emploi / 100, x.ressource / 100]), c);
     else if (r.forme === "monnaies") exporterExcel(r.titre, ["Monnaie", "Avoirs", "Avoirs (CDF)", "Engagements", "Engagements (CDF)", "Position nette (CDF)"],
-      r.lignes.map((x) => [x.devise, x.avoirs / 100, x.avoirsCdf / 100, x.engagements / 100, x.engagementsCdf / 100, x.positionCdf / 100]));
+      r.lignes.map((x) => [x.devise, x.avoirs / 100, x.avoirsCdf / 100, x.engagements / 100, x.engagementsCdf / 100, x.positionCdf / 100]), c);
     else if (r.forme === "tableau") exporterExcel(r.titre, ["", ...r.colonnes.map((c) => c.titre)],
-      [...r.lignes.map((l) => [l.libelle, ...l.valeurs.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]), ...(r.totaux.length ? [["TOTAL", ...r.totaux.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]] : [])]);
+      [...r.lignes.map((l) => [l.libelle, ...l.valeurs.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]), ...(r.totaux.length ? [["TOTAL", ...r.totaux.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]] : [])], c);
     else if (r.forme === "rapport") exporterExcel(r.titre, ["Rubrique", "", "", "", "", "", ""], r.sections.flatMap((x) => [[x.titre], ...(x.unite ? [[x.unite]] : []), ...(x.rubriques ?? []).map((t) => [t]),
-      ...(x.colonnes ? [[x.entete ?? "", ...x.colonnes.map((c) => c.titre)]] : []), ...(x.lignes ?? []).map((l) => [l.libelle, ...l.valeurs.map((v, i) => celluleRapport(v, l.type ?? x.colonnes![i]!.type, true))]), [""]]));
-    else exporterExcel(r.titre, ["Rubrique", "Compte", "Intitulé", "N", "N - 1"], r.sections.flatMap((s) => [[s.libelle, "", "", s.n / 100, s.n1 / 100], ...s.lignes.map((l) => ["", l.compte, l.intitule, l.n / 100, l.n1 / 100])]));
+      ...(x.colonnes ? [[x.entete ?? "", ...x.colonnes.map((c) => c.titre)]] : []), ...(x.lignes ?? []).map((l) => [l.libelle, ...l.valeurs.map((v, i) => celluleRapport(v, l.type ?? x.colonnes![i]!.type, true))]), [""]]), c);
+    else exporterExcel(r.titre, ["Rubrique", "Compte", "Intitulé", "N", "N - 1"], r.sections.flatMap((s) => [[s.libelle, "", "", s.n / 100, s.n1 / 100], ...s.lignes.map((l) => ["", l.compte, l.intitule, l.n / 100, l.n1 / 100])]), c);
   }
   return (
     <section className="bloc pile" aria-label="Edition des états annexes">
@@ -228,6 +229,7 @@ function EditionAnnexes({ ctx, jour }: { ctx: Ctx; jour: string }) {
             {ctx.agences.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}</select>}</Champ>}
           <ChampDate libelle="Date début période :" valeur={f.du} onChange={(v) => setF({ ...f, du: v })} />
           <ChampDate libelle="Date fin période :" valeur={f.au} onChange={(v) => setF({ ...f, au: v })} />
+          <ChampDate libelle="Date d'arrêté :" valeur={f.arrete} onChange={(v) => setF({ ...f, arrete: v })} />
         </fieldset>
         <fieldset className="cadre-champs formulaire"><legend className="sr-only">Annexe</legend>
           <Champ libelle="Exercice :">{(p) => <select {...p} className="saisie court" value={f.exercice} onChange={(e) => setF({ ...f, exercice: e.target.value })}>{ctx.exercices.map((a) => <option key={a} value={a}>{enClair(a)}</option>)}</select>}</Champ>
@@ -306,6 +308,7 @@ type LigneRapport = NonNullable<Conso["rapport"]>["depots"][number];
 
 function Reseau({ jour }: { jour: string }) {
   const [au, setAu] = useState(jour);
+  const [arrete, setArrete] = useState("");
   const [vue, setVue] = useState<VueReseau>("etats");
   const [r, setR] = useState<Conso | null>(null);
   const [fichier, setFichier] = useState<{ nom: string; contenu: string } | null>(null);
@@ -337,12 +340,12 @@ function Reseau({ jour }: { jour: string }) {
   const rapport = (l: LigneRapport[]) => l.map((x) => [x.libelle, x.debut / 100, x.fin / 100, x.moyen / 100, x.interets / 100, x.taux ?? ""]);
   const TITRES_RAPPORT = (interets: string) => ["Catégorie", "Solde au début", "Solde à la fin", "Encours moyen", interets, "Taux moyen (%)"];
   const exports: Record<VueReseau, (() => void) | null> = {
-    etats: e ? () => exporterExcel("États consolidés", ["État", "N°", "Poste", "Compte", "N", "N - 1"], [
+    etats: e ? async () => arreteOk(au, arrete, setBoite) && exporterExcel("États consolidés", ["État", "N°", "Poste", "Compte", "N", "N - 1"], [
       ...(["actif", "passif"] as const).flatMap((c) => e.bilan[c].flatMap((x) => [[c === "actif" ? "BILAN, ACTIF" : "BILAN, PASSIF", x.code, x.libelle, "", x.n / 100, x.n1 / 100],
         ...x.comptes.map((k) => ["", "", k.intitule, k.compte, k.n / 100, k.n1 / 100])])),
-      ...e.resultat.lignes.flatMap((x) => [["COMPTE DE RESULTAT", x.signe, x.libelle, "", x.n / 100, x.n1 / 100], ...x.comptes.map((k) => ["", "", k.intitule, k.compte, k.n / 100, k.n1 / 100])])]) : null,
-    horsBilan: e?.horsBilan ? () => exporterExcel("Hors bilan consolidé", ["Code Poste", "Poste", "Compte", "N", "N - 1"], e.horsBilan!.postes.flatMap((x) => [[x.code, x.libelle, "", x.n / 100, x.n1 / 100],
-      ...x.lignes.flatMap((l) => [["", l.libelle, "", l.n / 100, l.n1 / 100], ...l.comptes.map((k) => ["", k.intitule, k.compte, k.n / 100, k.n1 / 100])])])) : null,
+      ...e.resultat.lignes.flatMap((x) => [["COMPTE DE RESULTAT", x.signe, x.libelle, "", x.n / 100, x.n1 / 100], ...x.comptes.map((k) => ["", "", k.intitule, k.compte, k.n / 100, k.n1 / 100])])], await cartouchePcci(au, arrete)) : null,
+    horsBilan: e?.horsBilan ? async () => arreteOk(au, arrete, setBoite) && exporterExcel("Hors bilan consolidé", ["Code Poste", "Poste", "Compte", "N", "N - 1"], e.horsBilan!.postes.flatMap((x) => [[x.code, x.libelle, "", x.n / 100, x.n1 / 100],
+      ...x.lignes.flatMap((l) => [["", l.libelle, "", l.n / 100, l.n1 / 100], ...l.comptes.map((k) => ["", k.intitule, k.compte, k.n / 100, k.n1 / 100])])]), await cartouchePcci(au, arrete)) : null,
     normes: r?.normes ? () => exporterExcel("Normes prudentielles consolidées", TITRES_NORMES, lignesNormes(r.normes!)) : null,
     cotisations: co ? () => exporterExcel("Cotisations des assujettis", ["Sigle", "Dénomination", "Encours de crédit net", "Fonds de sécurité (1 %)", "Actif productif moyen", "Cotisation générale (6 %)"],
       [...co.lignes.map((x) => [x.sigle, x.denomination, x.encoursNet / 100, x.securite / 100, x.actifProductif / 100, x.generale / 100]), ["Total", "", "", co.securite / 100, "", co.generale / 100]]) : null,
@@ -362,7 +365,8 @@ function Reseau({ jour }: { jour: string }) {
       <h2>Réseau</h2>
       <Recherche className="pile" label="Critères" envoyer={moi.faitiere ? rechercher : exporterBalance}>
         <fieldset className="cadre-champs formulaire"><legend className="sr-only">Période</legend>
-          <ChampDate libelle="Date d'arrêté :" valeur={au} onChange={(v) => { setAu(v); setR(null); }} />
+          <ChampDate libelle="Date de clôture :" valeur={au} onChange={(v) => { setAu(v); setR(null); }} />
+          {moi.faitiere && (vue === "etats" || vue === "horsBilan") && <ChampDate libelle="Date d'arrêté :" valeur={arrete} onChange={setArrete} />}
           {moi.affiliation && <Champ libelle="Faîtière :">{(p) => <Lecture {...p} value={moi.affiliation} />}</Champ>}
           {moi.faitiere && <Champ libelle="État :">{(p) => <select {...p} className="saisie" value={vue} onChange={(x) => setVue(x.target.value as VueReseau)}>
             {ETATS_RESEAU.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}</Champ>}
@@ -463,7 +467,7 @@ export function EtatsFinanciers() {
   const page = pages.find(([k]) => k === params.get("page"))?.[0] ?? "bilan";
   const jour = cadre.j?.date ?? aujourdhui();
   return <>
-    <ExportLiasse jour={jour} />
+    <ExportLiasse jour={jour} cessationLe={cadre.ctx.cessationLe} />
     <ExportLivre exercices={cadre.ctx.exercices} />
     <div className="onglets" role="tablist" aria-label="Etats financiers">{pages.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={page === k} onClick={() => setParams(k === "bilan" ? {} : { page: k })}>{l}</button>)}</div>
     {page === "bilan" && <EditionBilan ctx={cadre.ctx} jour={jour} />}{page === "hors-bilan" && <EditionHorsBilan ctx={cadre.ctx} jour={jour} />}
@@ -481,15 +485,17 @@ function celluleRapport(v: number | string | null, type: string, brut = false): 
 }
 
 /** Exporter la liasse : bilan, hors bilan, compte de résultat, tableau de flux et notes de l'exercice, dans un classeur Excel aux couleurs des liasses
- *  sycebnl et syscohada (demande du porteur, 20/11/2026 ; registre S122-13). Du 1er janvier de l'exercice à la date choisie ; écritures définitives (T13). */
-function ExportLiasse({ jour }: { jour: string }) {
+ *  sycebnl et syscohada (demande du porteur, 20/11/2026 ; registre S122-13). Du début de l'exercice à la date choisie ; écritures définitives (T13). */
+function ExportLiasse({ jour, cessationLe }: { jour: string; cessationLe: string }) {
   const [au, setAu] = useState(jour);
   const [arrete, setArrete] = useState("");
   const [boite, setBoite] = useState<Boite | null>(null);
   async function exporter() {
     try {
       controleArrete(au, arrete);                      // PCCI § 3.5, al. 3 : avant de lire les états
-      const ex = au.slice(0, 4), base = { du: `${ex}-01-01`, au, exercice: ex, type: "developpe", agenceId: null, compteDe: "", compteA: "", sansVidage: true };
+      // V045-2 : du début de l'exercice compté, le lendemain de la cessation d'activité pendant la liquidation (PCCI § 2.2, al. 1 ; registre T349)
+      const ex = au.slice(0, 4), du = cessationLe && au > cessationLe ? lendemain(cessationLe) : `${ex}-01-01`;
+      const base = { du, au, exercice: ex, type: "developpe", agenceId: null, compteDe: "", compteA: "", sansVidage: true };
       const [ctx, bilan, horsBilan, resultat, flux] = await Promise.all([api.referentiel.contexte(), api.etatsFinanciers.bilan(base),
         api.etatsFinanciers.horsBilan({ ...base, compteDe: "0", compteA: "09999999" }), api.etatsFinanciers.resultat(base), api.etatsFinanciers.annexe({ ...base, annexe: "flux" })]);
       const annexes = [];

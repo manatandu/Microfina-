@@ -5426,6 +5426,59 @@ describe("journée de guichet", () => {
     expect(E.ecritures.filter((e) => e.type === "reevaluation").flatMap((e) => e.lignes).some((l) => /^(623|723|472|473)/.test(l.compte) && l.devise === "USD")).toBe(false);
   });
 
+  it("caution d'un crédit passé en perte : engagée au plus pour le reste suivi au 0612, sinon la clôture est refusée (PCCI § 7.3.1.2, al. 4 ; registre T345)", async () => {
+    const cid = await creditMisEnPlace();
+    const E = _etat(), j = E.journees.at(-1)!, ss = E.sessions.find((x) => x.journeeId === j.id && x.statut !== "fermee")!;
+    await connecter("bkasongo");
+    const k2 = E.comptes.find((k) => k.numero === "0412-000319-02")!;
+    await api.garanties.ajouter(cid, { type: "caution", cautionId: k2.tiersId, compteId: k2.id, montant: 1000000 });
+    const c = E.credits.find((x) => x.id === cid)!;
+    c.statut = "passe_en_perte";
+    const radier = (m: number, d: "D" | "C", cr: "D" | "C") => _poster({ journal: "OD", journeeId: E.journees.at(-1)!.id, libelle: "Essai : reste du crédit suivi en hors bilan", piece: `ESSAI-R${m}`, saisiPar: 1, validePar: 2,
+      lignes: [{ compte: "0612", sens: d, devise: c.devise, montant: m, montantCdf: m, contrat: `credit:${cid}` }, { compte: "096", sens: cr, devise: c.devise, montant: m, montantCdf: m, contrat: `credit:${cid}` }] });
+    radier(1000000, "D", "C");
+    await comptabiliserJournee(j.id, ss.id);
+    await connecter("jpmukendi"); await api.journees.ouvrir("2026-12-01");
+    await connecter("plumbala");
+    const q = { exercice: 2026, mois: 11 }, ctl = "Cautions et hypothèques reçues au plus égales au restant dû";
+    const controle = async () => (await api.finPeriode.apercuCloture(q)).mois!.controles.find((x) => x.libelle === ctl)!;
+    expect((await controle()).ok).toBe(true);                                       // caution égale au reste radié : admise, comme le serveur
+    radier(400000, "C", "D");                                                         // le reste suivi au 0612 baisse à 600 000
+    expect(await controle()).toMatchObject({ ok: false, bloquant: true });
+    await expect(api.finPeriode.cloturerMois(q)).rejects.toThrow(ctl);
+  });
+
+  it("créance de la mise en jeu : à la clôture, au sous-compte 390x de son ancienneté ; le remboursement crédite ce sous-compte (PCCI, compte 39 ; registre T348)", async () => {
+    const { j, s: ss } = await journeeOuverte();
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-11-01", 100000000000);
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
+      compte: "56010003", numeroBancaire: "R-CDF-1", devise: "CDF" });
+    await connecter("bkasongo");
+    const cb = (await api.engagements.contexte()).banques.find((x) => x.numero === "R-CDF-1")!, ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
+    const e = await api.engagements.enregistrer({ tiersId: 1, reference: "ES-091", type: "caution", description: "Caution de marché", montant: 1000000, duree: 6, pourcentage: "0",
+      forfait: 0, garantie: 0, compteEpargneId: ce.id, compteGarantiId: ce.id, compteBancaireId: cb.id, consultationCrLe: "2026-11-05", consultationCrRef: "CR-2026-0191",
+      consentementLe: "2026-11-05", consentementRef: "CS-2026-0191" });
+    const E = _etat(), dispo = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.id === ce.id)!.disponible;
+    E.blocages.push({ id: Math.max(0, ...E.blocages.map((b) => b.id)) + 1, compteId: ce.id, montant: dispo, motif: "Essai", debut: j.date, posePar: 1, fin: "", levePar: null, motifLevee: "" });
+    await api.engagements.finir(e.id, { motif: "mise_en_jeu", montant: 80000 });
+    const x = E.engagementsSignature.find((y) => y.id === e.id)!;
+    expect(x.creanceLe).toBe(j.date);
+    x.creanceLe = "2026-10-16";                                                       // mise en jeu 45 jours avant la fin de novembre
+    const solde = (n: string) => E.ecritures.flatMap((y) => y.lignes).filter((y) => y.compte.startsWith(n) && y.contrat === "engagement:ES-091").reduce((t, y) => t + (y.sens === "D" ? y.montant : -y.montant), 0);
+    await comptabiliserJournee(j.id, ss.id);
+    await connecter("jpmukendi"); await api.journees.ouvrir("2026-12-01");
+    await connecter("plumbala");
+    await api.finPeriode.cloturerMois({ exercice: 2026, mois: 11 });
+    const lg = E.ecritures.filter((y) => y.libelle === "Reclassement des créances sur engagements par signature au 30/11/2026");
+    expect([lg.length, solde("3900"), solde("3901")]).toEqual([1, 0, 80000]);
+    E.blocages.find((b) => b.motif === "Essai")!.fin = j.date;
+    await connecter("bkasongo");
+    await api.engagements.rembourserCreance(e.id, { montant: 30000, compteId: ce.id });
+    expect([solde("3900"), solde("3901")]).toEqual([0, 50000]);
+  });
+
   it("autres opérations (S116, p. 133 à 135) : virement, prélèvement, compte à compte ; le disponible tient compte des sorties saisies (T21) ; sans frais (Instr. BCC 37)", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("plumbala");
@@ -6764,9 +6817,21 @@ describe("journée de guichet", () => {
     expect(E.ecritures.filter((e) => e.type === "vidage").every((e) => dateDe(e) === "2026-11-05")).toBe(true);
     await connecter("jpmukendi");
     await expect(api.exercices.enregistrer({ annee: "", lignes: [], cessationLe: "2026-11-04" })).rejects.toThrow("clôturé");
+    // Le livre d'inventaire de l'année de la cessation commence au début de la liquidation (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2), comme le serveur
+    await connecter("plumbala");
+    const li = await api.etatsFinanciers.livreInventaire({ exercice: 2026 });
+    expect([li.du, li.au]).toEqual(["2026-11-06", "2026-12-31"]);
+    expect((await api.etatsFinanciers.contexte()).cessationLe).toBe("2026-11-05");
     // L'année suivante : la liquidation continue, un seul exercice depuis le 06/11/2026
     gestion(j3.id, 50000, 400000);
     await connecter("plumbala"); await api.comptabilisation.comptabiliser(j3.id);
+    // Balance et grand livre de la liquidation : les comptes de gestion depuis le 06/11/2026, même l'année suivante ; mêmes lignes des deux côtés (T349)
+    const b = await api.etatsCompta.balance({ du: "2026-11-06", au: "2027-01-05", exercice: 2027, type: "8" });
+    const mv = (n: string) => b.lignes.filter((x) => x.compte.startsWith(n)).reduce((t, x) => [t[0]! + x.mouvementDebit, t[1]! + x.mouvementCredit], [0, 0]);
+    expect([b.equilibree, mv("727"), mv("640")]).toEqual([true, [0, 300000 + 50000], [100000 + 400000, 0]]);
+    const gl = await api.etatsCompta.grandLivre({ du: "2026-11-06", au: "2027-01-05", exercice: 2027 });
+    expect([gl.totalDebit === gl.totalCredit, gl.comptes.filter((c) => c.compte.startsWith("727")).flatMap((c) => c.lignes).map((l) => l.date)]).toEqual([true, ["2026-11-06", "2027-01-05"]]);
+    expect((await api.etatsFinanciers.livreInventaire({ exercice: 2027 })).du).toBe("2026-11-06");
     v = await api.finPeriode.apercuCloture({ exercice: 2027 });
     expect([v.liquidation, v.provisoire, v.soldes.find((x) => x.compte === "87")!.montant]).toEqual([true, true, (300000 - 100000) + (50000 - 400000)]);
     await expect(api.finPeriode.cloturer({ exercice: 2027 })).rejects.toThrow("Période terminée");

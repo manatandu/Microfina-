@@ -347,7 +347,7 @@ function surveillerNormes(au: string) {
 // La comptabilisation passe les écritures en attente de la Banque (opérations validées S52, S53, S56 ; chèques encaissés S59 ; emprunts S61), puis ferme
 // la journée : ses écritures deviennent définitives (T13). Registre S111-1 à S111-5. ----------
 const VIREMENTS_INTERNES = "591";
-const VIREMENT_BANQUE_BANQUE = "592";   // PCCI, compte 59 : virements de banque à banque, compte d'attente soldé dans l'écriture (registre T193)
+const VIREMENT_BANQUE_BANQUE = "592";   // PCCI, compte 59 : virements de banque à banque, compte d'attente soldé dans l'écriture (registre T338)
 type EnAttente = { source: "operation_banque" | "cheque_client" | "emprunt" | "remboursement_emprunt" | "operation_comptable" | "facture" | "reglement"; id: number; type: string; libelle: string; journal: string; date: string;
   lignes: { compte: string; sens: "D" | "C"; devise: Devise; montant: number; contrat?: string; budget?: number }[]; o?: OperationBanque; valeur?: string };
 /** Évènement comptable de l'écriture en attente, comme le serveur (comptabilisation.py, operations_compta.py, factures_fournisseurs.py) */
@@ -5117,6 +5117,31 @@ const creancesRadiees = {
 // 30 jours, le compte est inclus dans les crédits douteux (Instr. BCC 003, art. 7, al. 2 ; tout versement compte, registre T84) ; son solde débiteur est viré
 // au compte 39 (PCCI, fiche du compte 33) et provisionné au taux de sa tranche (art. 12) ; le compte 39 est crédité du montant remboursé. ----------
 const COMPTE_RETARD: Record<number, string> = { 2: "3900", 3: "3901", 4: "3902", 5: "3903", 6: "3904", 7: "3904" };   // PCCI 390
+/** Soldes de la créance née de la mise en jeu, par sous-compte du 390 (PCCI, compte 39), en devise et en CDF. Comme engagements.soldes_creance */
+function soldesCreance(ref: string, d?: string) {
+  const g = new Map<string, { compte: string; devise: Devise; sd: number; sc: number }>();
+  for (const e of E.ecritures) { if (d && dateEcr(e) > d) continue; for (const l of e.lignes) {
+    if (l.contrat !== `engagement:${ref}` || !l.compte.startsWith("390")) continue;
+    const k = `${l.compte}|${l.devise}`, x = g.get(k) ?? { compte: l.compte, devise: l.devise, sd: 0, sc: 0 };
+    x.sd += l.sens === "D" ? l.montant : -l.montant; x.sc += l.sens === "D" ? l.montantCdf : -l.montantCdf; g.set(k, x);
+  } }
+  return [...g.values()].filter((x) => x.sd || x.sc).sort((a, b) => a.compte.localeCompare(b.compte));
+}
+/** Sous-compte du 390 où se trouve la créance de l'engagement ; 3900 quand il n'y en a pas. Comme engagements.compte_creance */
+const compteCreance = (ref: string) => soldesCreance(ref).find((x) => x.sd > 0)?.compte ?? "3900";
+/** V048-2 : à la clôture, la créance née de la mise en jeu passe au sous-compte 390x de son ancienneté depuis la mise en jeu (PCCI, compte 39 ;
+ *  registre T348). Comme engagements.reclassement_creances */
+function reclassementCreances(d: string): Ligne[] {
+  const lg: Ligne[] = [];
+  for (const e of E.engagementsSignature) {
+    if ((e.creance ?? 0) <= (e.creanceRemboursee ?? 0) || !e.creanceLe || e.creanceLe > d) continue;
+    const jours = Math.round((Date.parse(`${d}T00:00:00Z`) - Date.parse(`${e.creanceLe}T00:00:00Z`)) / 86400000);
+    const cible = COMPTE_RETARD[Math.max(degreDe(jours, d)[0], 2)]!, k = `engagement:${e.reference}`;
+    for (const r of soldesCreance(e.reference, d)) if (!r.compte.startsWith(cible))
+      lg.push({ compte: cible, contrat: k, sens: "D", devise: r.devise, montant: r.sd, montantCdf: r.sc }, { compte: r.compte, contrat: k, sens: "C", devise: r.devise, montant: r.sd, montantCdf: r.sc });
+  }
+  return lg;
+}
 type DecouvertDouteux = NonNullable<Etat["decouvertsDouteux"]>[number];
 /** Comptes courants à la date, avec leur solde (débiteur si positif) et la date de leur dernier versement. Comme decouverts.comptes_courants */
 function comptesCourants(d: string, tid?: number) {
@@ -5319,7 +5344,7 @@ const engagements = {
       nonCouvert = paye - garantie - surEpargne;
       if (garantie) lg.push(ln(cg!.pcci, "D", garantie, `depot:${cg!.id}`));
       if (surEpargne) lg.push(ln(ce!.pcci, "D", surEpargne, `depot:${ce!.id}`));
-      if (nonCouvert) lg.push(ln("3900", "D", nonCouvert, k));
+      if (nonCouvert) lg.push(ln(compteCreance(e.reference), "D", nonCouvert, k));
       lg.push(ln(cb.compte, "C", paye));
       sortie = paye;
       if (bl && garantie) { Object.assign(bl, { fin: j, levePar: u.id, motifLevee: `Mise en jeu de l'engagement ${e.reference}` });
@@ -5330,6 +5355,7 @@ const engagements = {
     lg.push(ln("090", "D", sortie, k), ln(compte, "C", sortie, k));
     poster({ evenement: "fin_engagement", journal: "OD", journeeId: jourDeblocage().id, libelle: `${MOTIFS_FIN[motif]}, engagement ${e.reference}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
     const fini = motif !== "mise_en_jeu" || paye === reste;
+    if (nonCouvert > 0 && (e.creance ?? 0) === (e.creanceRemboursee ?? 0)) e.creanceLe = j;   // date de la mise en jeu : ancienneté de la créance (PCCI, compte 39)
     Object.assign(e, { utilise: (e.utilise ?? 0) + paye, creance: (e.creance ?? 0) + nonCouvert, ...(fini ? { clotureLe: j, motifFin: motif } : {}) });
     enregistrer(); return vueEngagement(e);
   },
@@ -5349,7 +5375,7 @@ const engagements = {
     const dv = e.devise, m = p.montant!;
     poster({ evenement: "remboursement_credit", journal: "OD", journeeId: jourDeblocage().id, libelle: `Remboursement de la créance, engagement ${e.reference}`, piece: piece("OD"),
       saisiPar: u.id, validePar: u.id, lignes: [{ compte: k.pcci, contrat: `depot:${k.id}`, sens: "D", devise: dv, montant: m, montantCdf: cdf(m, dv) },
-        { compte: "3900", contrat: `engagement:${e.reference}`, sens: "C", devise: dv, montant: m, montantCdf: cdf(m, dv) }] });
+        { compte: compteCreance(e.reference), contrat: `engagement:${e.reference}`, sens: "C", devise: dv, montant: m, montantCdf: cdf(m, dv) }] });
     e.creanceRemboursee = (e.creanceRemboursee ?? 0) + m;
     enregistrer(); return vueEngagement(e);
   },
@@ -9851,11 +9877,11 @@ function dateArrete(p: { date?: string }) {
   return d;
 }
 /** Écriture de clôture (réévaluation ou soldes de gestion), datée de la dernière journée de la période même comptabilisée ; équilibrée en CDF */
-function ecrireCloture(journeeId: number, libelle: string, type: "reevaluation" | "vidage", lignes: Ligne[]) {
+function ecrireCloture(journeeId: number, libelle: string, type: "reevaluation" | "vidage" | "normale", lignes: Ligne[]) {
   if (lignes.reduce((s, x) => s + (x.sens === "D" ? x.montantCdf : -x.montantCdf), 0) !== 0) throw new ErreurMetier("Écriture déséquilibrée en CDF (PCCI § 3.2).");
   const j = E.journees.find((x) => x.id === journeeId)!, id = prochain(E.ecritures), u = exiger();
-  E.ecritures.push(Object.freeze({ id, numero: numeroEcriture("OD", j.date), journal: "OD", evenement: type === "reevaluation" ? "reevaluation" : "cloture_exercice", journeeId, libelle, piece: pieceJournee("OD", j), saisiPar: u.id, validePar: u.id,
-    type, lignes: Object.freeze(lignes.map((x) => Object.freeze({ ...x, compte: compteEcriture(E, x.compte, x.contrat, x.devise) ?? x.compte }))) }));   // lot 10 (T168)
+  E.ecritures.push(Object.freeze({ id, numero: numeroEcriture("OD", j.date), journal: "OD", evenement: type === "reevaluation" ? "reevaluation" : type === "normale" ? "provision_credit" : "cloture_exercice", journeeId, libelle, piece: pieceJournee("OD", j), saisiPar: u.id, validePar: u.id,
+    ...(type === "normale" ? {} : { type }), lignes: Object.freeze(lignes.map((x) => Object.freeze({ ...x, compte: compteEcriture(E, x.compte, x.contrat, x.devise) ?? x.compte }))) }));   // lot 10 (T168)
 }
 const derniereJournee = (a: number, m: number | null) => E.journees.filter((j) => j.date >= `${a}-${String(m ?? 1).padStart(2, "0")}-01` && j.date <= finMois(a, m ?? 12)).sort((x, y) => y.date.localeCompare(x.date))[0];
 const COMPTES_POSITION = ["472", "473", "474"];   // PCCI § 7.1 : position de change, contre-valeur, ajustement devises
@@ -9934,8 +9960,11 @@ function lignesActualisationFin(pos: ReturnType<typeof positionsHorsBilanFin>): 
 }
 function reevaluerFin(a: number, m: number | null) {
   const j = derniereJournee(a, m); if (!j) return 0;
-  const d = finMois(a, m ?? 12), lg = lignesReevaluation(positionsFin(d), d);
+  const d = finMois(a, m ?? 12);
   let n = 0;
+  const rc = reclassementCreances(d);                    // V048-2 : créance de la mise en jeu au 390x de son ancienneté (PCCI, compte 39)
+  if (rc.length) { ecrireCloture(j.id, `Reclassement des créances sur engagements par signature au ${frDate(d)}`, "normale", rc); n++; }
+  const lg = lignesReevaluation(positionsFin(d), d);
   if (lg.length) { ecrireCloture(j.id, `Réévaluation des comptes en devises au ${frDate(d)}`, "reevaluation", lg); n++; }
   const hb = lignesActualisationFin(positionsHorsBilanFin(d));
   if (hb.length) { ecrireCloture(j.id, `Actualisation du hors bilan au ${frDate(d)}`, "reevaluation", hb); n++; }
@@ -10085,12 +10114,12 @@ function controlesFin(a: number, m: number | null) {
     if (solde > 0 && (!dernier || (Date.parse(fin) - Date.parse(dernier)) / 86400000 > 30)) deb.push(`${k.numero} (dernier versement : ${dernier ? frDate(dernier) : "aucun"})`);
   }
   ajouter("Comptes courants débiteurs sans versement depuis plus de 30 jours", deb.length === 0, `À classer en crédits douteux (Instr. BCC 003, art. 7, al. 2) : ${deb.join(", ")}`);
-  // B25 : une caution (ou une hypothèque, registre T347) reçue reste engagée au plus pour le capital restant dû du crédit à la clôture, sinon la clôture est
-  // refusée (PCCI § 7.3.1.2, al. 4)
+  // B25 : une caution (ou une hypothèque, registre T347) reçue reste engagée au plus pour ce que le débiteur doit encore à la clôture, sinon la clôture est
+  // refusée (PCCI § 7.3.1.2, al. 4). Ce qui reste dû : capital restant dû d'un crédit débloqué, reste suivi au 0612 d'un crédit passé en perte, rien sinon
   const parCredit = new Map<string, number>();
   for (const g of E.garanties) if ((g.type === "caution" || g.type === "hypotheque") && g.montant > g.libere) { const k = `${g.creditId}:${g.type}`; parCredit.set(k, (parCredit.get(k) ?? 0) + g.montant - g.libere); }
   const trop = [...new Set([...parCredit].map(([k, reste]) => ({ c: E.credits.find((x) => x.id === Number(k.split(":")[0]))!, reste }))
-    .filter(({ c, reste }) => c.statut !== "debloque" || reste > etatCredit(c, fin).capitalRestant).map(({ c }) => c.numero))].sort();
+    .filter(({ c, reste }) => reste > (c.statut === "debloque" ? etatCredit(c, fin).capitalRestant : c.statut === "passe_en_perte" ? resteRadie(c) : 0)).map(({ c }) => c.numero))].sort();
   ajouter("Cautions et hypothèques reçues au plus égales au restant dû", trop.length === 0, `À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : ${trop.join(", ")}`, true);
   const incidentsOuverts = (E.incidents ?? []).filter((x) => !x.regulariseLe).length;   // B17 : Instr. BCC 008, art. 49
   ajouter("Incidents et dépassements régularisés", incidentsOuverts === 0, `${incidentsOuverts} incident(s) ou dépassement(s) à traiter (Administration > Sécurité > Incidents et dépassements)`);
@@ -10691,7 +10720,9 @@ const etatsFinanciers = {
     return { agences: [{ id: E.agence.id, nom: E.agence.nom }], exercices: [...E.exercices].map((x) => x.annee).sort((a, b) => b - a), typesBilan: liste(TYPES_BILAN_EF), typesResultat: liste(TYPES_EF), typesHorsBilan: liste(TYPES_HB),
       annexes: ME.annexes.map(({ code, libelle }) => ({ code, libelle })), periodicites: liste(PERIODICITES_EF), mois: MOIS_JC,
       // Onglet « Réseau » : pour la faîtière, et pour l'institution qui a déclaré sa faîtière (Info société ; registre T235)
-      reseau: estFaitiere() || !!(E.institution.faitiereAffiliation ?? "") };
+      reseau: estFaitiere() || !!(E.institution.faitiereAffiliation ?? ""),
+      // V045-2 : la liasse commence au début de l'exercice compté, le lendemain de la cessation pendant la liquidation (PCCI § 2.2, al. 1)
+      cessationLe: E.institution.cessationLe ?? "" };
   },
   /** Livre d'inventaire d'un exercice (PCCI § 3.3) : bilan, compte de résultat, soldes des comptes de bilan au 31 décembre et inventaire des immobilisations
    *  (PCCI, classe 2) ; écritures définitives sans les écritures de clôture ; numéroté et daté (PCCI chap. 3, § 8). Comme etats_financiers.livre_inventaire (registre T244) */
@@ -10701,7 +10732,7 @@ const etatsFinanciers = {
     if (!/^\d+$/.test(ex)) throw new ErreurMetier("À remplir : Exercice.");
     const an = Number(ex), e = E.exercices.find((x) => x.annee === an);
     if (!e) throw new ErreurMetier("Exercice inconnu.");
-    const du = `${an}-01-01`, au = `${an}-12-31`, base = { du, au, exercice: an, type: "developpe", sansVidage: true }, noms = intitulesComptes();
+    const au = `${an}-12-31`, du = debutGestion(an, au), base = { du, au, exercice: an, type: "developpe", sansVidage: true }, noms = intitulesComptes();   // V045-2 : début de l'exercice compté
     const comptes = [...soldesEf(au, an, false).s].filter(([c]) => "12345".includes(c[0]!)).sort(([a], [b]) => a.localeCompare(b))
       .map(([c, v]) => ({ compte: c, intitule: noms.get(c) ?? "", debit: Math.max(v, 0), credit: Math.max(-v, 0) }));
     const immobilisations = (E.immoBiens ?? []).filter((b) => b.actif && b.dateAcquisition <= au && !(E.immoSorties ?? []).some((o) => o.bienId === b.id && o.date <= au))
@@ -11235,7 +11266,7 @@ const etatsCompta = {
     for (const m of mouvementsDefinitifs(au, !!p.vidage)) {
       if (t !== "global" && m.compte[0] !== t.at(-1)) continue;
       if (prefixe && !m.compte.startsWith(prefixe)) continue;
-      if ("67".includes(m.compte[0]!) && Number(m.date.slice(0, 4)) !== ex) continue;
+      if ("67".includes(m.compte[0]!) && m.date < debut) continue;   // V045-2 : comptes de gestion depuis le début de l'exercice compté (T349), comme etats_compta
       const aux = analytique ? m.auxiliaire : "", k = `${m.compte}\u0000${aux}`;
       const c = comptes.get(k) ?? { compte: m.compte, intitule: m.intitule, auxiliaire: aux, soldeInitial: 0, lignes: [], debit: 0, credit: 0, soldeFinal: 0 }; comptes.set(k, c);
       if (enOuverture(m, du, debut)) c.soldeInitial += m.sens === "D" ? m.montantCdf : -m.montantCdf;
@@ -11261,7 +11292,7 @@ const etatsCompta = {
     const nom = (cle: string) => { for (let n = cle.length; n > 0; n--) { const x = noms.get(cle.slice(0, n)); if (x) return x; } return ""; };
     for (const m of mouvementsDefinitifs(au, !p.sansVidage)) {
       const n = m.compte;
-      if ("67".includes(n[0]!) && Number(m.date.slice(0, 4)) !== ex) continue;
+      if ("67".includes(n[0]!) && m.date < debut) continue;   // V045-2 : comptes de gestion depuis le début de l'exercice compté (T349), comme etats_compta
       if ((de && n.padEnd(8, "0") < de.padEnd(8, "0")) || (a && n.padEnd(8, "0").slice(0, a.padEnd(8, "0").length) > a.padEnd(8, "0"))) continue;
       const cle = groupee && niveau ? n.slice(0, niveau) : n, aux = analytique ? m.auxiliaire : "", k = `${cle}\u0000${aux}`;
       const x = g.get(k) ?? [cle, aux, 0, 0, 0]; g.set(k, x);

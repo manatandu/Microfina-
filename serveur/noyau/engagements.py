@@ -30,6 +30,37 @@ TYPES = {"financement": ("Engagement de financement", "0001"), "aval": ("Aval", 
 COMMISSION_TERME = {1: "7152", 2: "7151", 3: "7150"}    # PCCI, compte 715 : commissions sur crédits à court, moyen, long terme (terme : registre S21-2)
 
 
+def soldes_creance(ref: str, d: date | None = None) -> list[dict]:
+    """Soldes de la créance née de la mise en jeu, par sous-compte du 390 (PCCI, compte 39), en devise et en CDF"""
+    return [r for r in lignes("""select c.numero, trim(l.devise) as devise, sum(case l.sens when 'D' then l.montant_devise else -l.montant_devise end)::bigint as sd,
+                                        sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end)::bigint as sc
+                                 from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte c on c.id = l.compte_id
+                                 where l.contrat_ref = %s and c.numero like '390%%' and (%s::date is null or e.date_valeur <= %s)
+                                 group by 1, 2 order by 1, 2""", (f"engagement:{ref}", d, d)) if r["sd"] or r["sc"]]
+
+
+def compte_creance(ref: str) -> str:
+    """Sous-compte du 390 où se trouve la créance de l'engagement ; 3900 quand il n'y en a pas"""
+    return next((r["numero"] for r in soldes_creance(ref) if r["sd"] > 0), "3900")
+
+
+def reclassement_creances(u, d: date) -> list[dict]:
+    """V048-2 : à la clôture, la créance née de la mise en jeu passe au sous-compte 390x de son ancienneté depuis la mise en jeu, comme les crédits et
+    les découverts (PCCI, compte 39 : « 3900 De 1 à 30 jours ; 3901 De 31 à 60 jours ; 3902 De 61 à 90 jours ; 3903 De 91 à 180 jours ; 3904 De 181 et
+    plus » ; registre T348). Lignes en devise et en CDF au livre, sans écart de change."""
+    from .modeles_credit import RETARD
+    from .remboursements import degre_de
+    lg = []
+    for e in lignes("""select reference, creance_le from engagement_signature where institution_id = %s and creance > creance_remboursee
+                       and creance_le is not null and creance_le <= %s order by id""", (u["institution_id"], d)):
+        cible, k = RETARD[max(degre_de((d - e["creance_le"]).days, d)[0], 2)][0], f"engagement:{e['reference']}"
+        for r in soldes_creance(e["reference"], d):
+            if not r["numero"].startswith(cible):
+                lg += [{"compte": cible, "contrat": k, "sens": "D", "devise": r["devise"], "montant": r["sd"], "cdf": r["sc"]},
+                       {"compte": r["numero"], "contrat": k, "sens": "C", "devise": r["devise"], "montant": r["sd"], "cdf": r["sc"]}]
+    return lg
+
+
 def jour(u) -> date:
     j = journee_courante(u)
     if not j or j["statut"] != "ouverte":
@@ -233,7 +264,7 @@ def finir(u, eid: int, p) -> dict:
         if sur_epargne:
             lg.append({"compte": ce["pcci"], "contrat": f"depot:{ce['id']}", "sens": "D", "devise": dv, "montant": sur_epargne})
         if non_couvert:
-            lg.append({"compte": "3900", "contrat": k, "sens": "D", "devise": dv, "montant": non_couvert})
+            lg.append({"compte": compte_creance(e["reference"]), "contrat": k, "sens": "D", "devise": dv, "montant": non_couvert})
         lg.append({"compte": cb["compte"], "sens": "C", "devise": dv, "montant": paye})
         sortie = paye
         if bl and garantie:
@@ -250,8 +281,9 @@ def finir(u, eid: int, p) -> dict:
     poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=f"{MOTIFS[motif]}, engagement {e['reference']}", piece=nouvelle_piece(u, "OD", j),
            evenement="fin_engagement", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=lg)
     fini = motif != "mise_en_jeu" or paye == reste
-    executer("update engagement_signature set utilise = utilise + %s, creance = creance + %s, cloture_le = %s, motif_fin = %s, cloture_par = %s where id = %s",
-             (paye, non_couvert, j if fini else None, motif if fini else None, u["id"] if fini else None, eid))
+    executer("""update engagement_signature set utilise = utilise + %s, creance = creance + %s, cloture_le = %s, motif_fin = %s, cloture_par = %s,
+                creance_le = case when %s > 0 and creance = creance_remboursee then %s else creance_le end where id = %s""",
+             (paye, non_couvert, j if fini else None, motif if fini else None, u["id"] if fini else None, non_couvert, j, eid))
     return vue(une("select * from engagement_signature where id = %s", (eid,)))
 
 
@@ -284,6 +316,6 @@ def rembourser_creance(u, eid: int, p) -> dict:
     poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=f"Remboursement de la créance, engagement {e['reference']}", piece=nouvelle_piece(u, "OD", j),
            evenement="remboursement_credit", cle=str(uuid.uuid4()), valide_par=u["id"],
            lignes_ecr=[{"compte": k["pcci"], "contrat": f"depot:{k['id']}", "sens": "D", "devise": dv, "montant": m},
-                       {"compte": "3900", "contrat": f"engagement:{e['reference']}", "sens": "C", "devise": dv, "montant": m}])
+                       {"compte": compte_creance(e["reference"]), "contrat": f"engagement:{e['reference']}", "sens": "C", "devise": dv, "montant": m}])
     executer("update engagement_signature set creance_remboursee = creance_remboursee + %s where id = %s", (m, e["id"]))
     return vue(une("select * from engagement_signature where id = %s", (e["id"],)))

@@ -483,7 +483,7 @@ export interface Etat {
     duree: number; montant: number; devise: Devise; pourcentage: string; forfait: number; frais: number; garantie: number; compteEpargneId: number; compteGarantiId: number;
     compteBancaireId: number | null; observation: string; blocageId: number | null; ecritureId: number; saisiPar: number;
     utilise?: number; clotureLe?: string; motifFin?: "echeance" | "mainlevee" | "mise_en_jeu" | ""; consultationCrLe?: string; consultationCrRef?: string; accordBccRef?: string;
-    accordConseilRef?: string; accordFaitiereRef?: string; creance?: number; creanceRemboursee?: number }[];   // S100 ; T275, T321 ; Instr. BCC 51, art. 8 ; Instr. BCC 0011, art. 8 ; créance de la mise en jeu au 3900 (T348)
+    accordConseilRef?: string; accordFaitiereRef?: string; creance?: number; creanceRemboursee?: number; creanceLe?: string }[];   // S100 ; T275, T321 ; Instr. BCC 51, art. 8 ; Instr. BCC 0011, art. 8 ; créance de la mise en jeu au 3900 (T348)
   prorogations: { id: number; creditId: number; date: string; demandeLe: string; mois: number; motif: string; echeancierInitial: { rang: number; date: string; capital: number; interet: number }[]; par: number }[];   // E27
   contentieux: { id: number; creditId: number; type: "amiable" | "judiciaire"; ouvertLe: string; reference: string; observation: string; closLe: string; issue: string; ouvertPar: number }[];   // E27
   demarchesRecouvrement: { id: number; creditId: number; natureId: number; date: string; issue: string; par: number }[];   // plan d'allègement, point 6.17

@@ -565,6 +565,12 @@ def reevaluer(u, annee: int, mois: int | None) -> int:
     if not j:
         return 0
     d, n = fin_de(annee, mois), 0
+    from .engagements import reclassement_creances
+    rc = reclassement_creances(u, d)                         # V048-2 : créance de la mise en jeu au 390x de son ancienneté (PCCI, compte 39)
+    if rc:
+        ecrire(u, j["id"], j["date_comptable"], f"Reclassement des créances sur engagements par signature au {d.strftime('%d/%m/%Y')}", "normale",
+               "provision_credit", rc)
+        n += 1
     lg = lignes_reevaluation(u, positions(u, d), d)
     if lg:
         ecrire(u, j["id"], j["date_comptable"], f"Réévaluation des comptes en devises au {d.strftime('%d/%m/%Y')}", "reevaluation", "reevaluation", lg)
@@ -696,13 +702,16 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
     ajouter("Comptes courants débiteurs sans versement depuis plus de 30 jours", not deb,
             "À classer en crédits douteux (Instr. BCC 003, art. 7, al. 2) : " + ", ".join(deb))
     # B25 : les engagements de garantie reçus « sont corrigés lors des clôtures successives » en fonction des sommes restant dues (PCCI § 7.3.1.2, al. 4) :
-    # une caution (ou une hypothèque, registre T347) qui reste engagée au-delà du capital restant dû du crédit bloque la clôture ; elle se ramène par Libérer (S94)
+    # une caution (ou une hypothèque, registre T347) qui reste engagée au-delà de ce que le débiteur doit encore bloque la clôture ; elle se ramène par
+    # Libérer (S94). Ce qui reste dû : le capital restant dû d'un crédit débloqué, le reste suivi au 0612 d'un crédit passé en perte, rien pour un autre
     from .remboursements import etat as etat_credit
+    from .provisions import reste_radie
     trop = set()
     for g in lignes("""select g.credit_id, g.type, sum(g.montant - g.libere) as reste from garantie g join credit c on c.id = g.credit_id
                        where c.institution_id = %s and g.type in ('caution', 'hypotheque') and g.montant > g.libere group by 1, 2""", (i,)):
         c = une("select * from credit where id = %s", (g["credit_id"],))
-        if c["statut"] != "debloque" or int(g["reste"]) > etat_credit(c, fin)["capitalRestant"]:
+        du = (etat_credit(c, fin)["capitalRestant"] if c["statut"] == "debloque" else reste_radie(c) if c["statut"] == "passe_en_perte" else 0)
+        if int(g["reste"]) > du:
             trop.add(c["numero"])
     ajouter("Cautions et hypothèques reçues au plus égales au restant dû", not trop,
             "À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : " + ", ".join(sorted(trop)), True)
