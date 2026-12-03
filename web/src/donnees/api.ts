@@ -10152,7 +10152,7 @@ const etatsFinanciers = {
 };
 
 // ---------- SN01 : normes prudentielles (confrontation du 21/11/2026, A2, B5, B6). Mêmes règles que serveur/noyau/normes.py :
-// Instr. BCC 002, art. 3 à 43 ; Instr. BCC 0010, art. 4 ; loi 002/2002, art. 59 (2°, 4° à 6°) et 60. Le 3° (liquidité de 80 %) n'a pas d'éléments définis : non calculé. ----------
+// Instr. BCC 002, art. 3 à 43 ; Instr. BCC 0010, art. 2 et 4 ; loi 002/2002, art. 59 (2°, 4° à 6°) et 60. Le 3° (liquidité de 80 %) n'a pas d'éléments définis : non calculé. ----------
 const CAPITAL_MINIMUM_USD: Record<string, number> = { entreprise_microcredit: 250000, societe_microfinance: 700000 };   // Instr. BCC 0010, art. 4
 const CONNEXES = ["721", "722", "723", "727", "7289", "741", "748"];   // Instr. BCC 002, art. 39
 type LigneNorme = { code: string; libelle: string; reference: string; numerateur: number; denominateur: number; ratio: number | null; norme: number;
@@ -10177,7 +10177,11 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
   const coopec = profil === "coopec" || profil === "faitiere", emc = profil === "entreprise_microcredit";
   const fp = fondsPropresNormes(s, resultat, decote), fpp = fp.prudentiels, depots = creditNormes(s, ["33", "34", "35", "36", "373"]);
   const out: LigneNorme[] = [];
-  if (!coopec) out.push(ligneNorme("capital", "Fonds propres de base / capital minimum", "Instr. BCC 002, art. 3 et 6 ; Instr. BCC 0010, art. 4", fp.base, Math.round((CAPITAL_MINIMUM_USD[profil] ?? 0) * usd * 100), 100, "min"));
+  if (!coopec) {
+    const mini = Math.round((CAPITAL_MINIMUM_USD[profil] ?? 0) * usd * 100);
+    out.push(ligneNorme("capital_libere", "Capital social libéré / capital minimum", "Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3", creditNormes(s, ["100"]), mini, 100, "min"));
+    out.push(ligneNorme("capital", "Fonds propres de base / capital minimum", "Instr. BCC 002, art. 6 ; Instr. BCC 0010, art. 4", fp.base, mini, 100, "min"));
+  }
   const deduits = ["20", "252", "2510", "255"], provisions = ["28", "29", "38", "48", "58"];
   let pondere = 0;
   for (const [k, v] of s) if ("2345".includes(k[0]!) && !deduits.some((p) => k.startsWith(p)) && (v > 0 || provisions.some((p) => k.startsWith(p))))

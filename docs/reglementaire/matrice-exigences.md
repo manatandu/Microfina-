@@ -64,10 +64,11 @@ Statut : **lu** = article lu et reporté ici ; **à lire** = texte identifié, d
 
 ## Normes prudentielles (Instr. 002)
 
-Aucune de ces normes n'est encore calculée par le logiciel : les fonds propres prudentiels sont saisis à la main pour les plafonds de crédit (confrontation du 21/11/2026, B5 et B6).
+Les normes se calculent sur la balance dans l'écran Normes prudentielles (SN01, registre T75) ; les plafonds de crédit lisent les fonds propres prudentiels qui en sortent (registre T272).
 
 | Réf. | Exigence | Module | Statut |
 |---|---|---|---|
+| Instr. 0010, art. 2 et 4 ; Instr. 002, art. 3 et 6 | IMF : capital social libéré (compte 100) et fonds propres de base au moins égaux au capital minimum | Prudentiel (SN01, T316) | en place |
 | Art. 7 à 11 | Fonds propres de base et complémentaires, avec leurs comptes | Prudentiel | lu |
 | Art. 12 à 15 | Solvabilité ≥ 10 % (hors entreprises de micro-crédit), pondérations 0, 20, 25, 100 % | Prudentiel | lu |
 | Art. 16 à 18 | Liquidité immédiate ≥ 20 % : (56 + 57) / (330 + 331 + 332) | Prudentiel | lu |

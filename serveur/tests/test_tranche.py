@@ -6614,6 +6614,23 @@ def test_normes_prudentielles_calcul():
     assert (co["numerateur"], co["norme"]) == (25_000_000, 10)                                    # B15 : art. 29, al. 2
 
 
+def test_normes_capital_social_libere():
+    """Conformité C1 (V029-1, V031-1) : une IMF dispose à tout moment d'un capital social libéré au moins égal au capital minimum (Instr. BCC 0010, art. 2 et 4 ;
+    Instr. BCC 002, art. 3). Le capital libéré se lit au compte 100 (PCCI 1000) ; les fonds propres de base gardent leur ligne (art. 6)"""
+    from noyau.normes import calculer
+    mini = 250000 * 2800 * 100
+    s = {"1000": -50_000_000, "1110": -mini, "5700": mini + 50_000_000}
+    x = {n["code"]: n for n in calculer("entreprise_microcredit", s, 0, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}
+    assert (x["capital_libere"]["numerateur"], x["capital_libere"]["denominateur"], x["capital_libere"]["respect"]) == (50_000_000, mini, False)
+    assert (x["capital"]["numerateur"], x["capital"]["respect"]) == (mini + 50_000_000, True)
+    assert x["capital_libere"]["reference"] == "Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3" and x["capital"]["reference"] == "Instr. BCC 002, art. 6 ; Instr. BCC 0010, art. 4"
+    s["1000"] = -mini
+    assert {n["code"]: n for n in calculer("entreprise_microcredit", s, 0, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}["capital_libere"]["respect"] is True
+    sm = {n["code"]: n for n in calculer("societe_microfinance", s, 0, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}["capital_libere"]
+    assert (sm["denominateur"], sm["respect"]) == (700000 * 2800 * 100, False)
+    assert "capital_libere" not in {n["code"] for n in calculer("coopec", s, 0, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}   # art. 4 : une COOPEC, des parts sociales
+
+
 def test_une_seule_signature(clients, journee):
     """B16 (confrontation du 21/11/2026) : le client et la structure qu'il contrôle font une seule signature (Instr. BCC 002, art. 28, al. 3)"""
     from noyau.bd import executer, une

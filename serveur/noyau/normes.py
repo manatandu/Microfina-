@@ -1,7 +1,8 @@
 """SN01 : Comptabilité > Normes prudentielles (confrontation du 21/11/2026, A2, B5 et B6). Les normes se calculent sur la balance définitive à la date,
 en CDF, avec les comptes que nomme l'Instruction BCC 002 relative aux normes prudentielles des COOPEC et des IMF :
 - fonds propres de base, complémentaires et prudentiels (art. 7 à 11) ;
-- capital minimum (art. 3, 4 et 6 ; Instr. BCC 0010, art. 4 : 250 000 USD pour une entreprise de microcrédit, 700 000 USD pour une société de microfinance) ;
+- capital minimum (art. 3, 4 et 6 ; Instr. BCC 0010, art. 2 et 4 : 250 000 USD pour une entreprise de microcrédit, 700 000 USD pour une société de microfinance) :
+  le capital social libéré (compte 100, PCCI 1000 : capital souscrit et libéré) et les fonds propres de base au moins égaux au minimum ;
 - solvabilité, 10 % au moins, sauf entreprise de microcrédit (art. 12 à 15) ; liquidité immédiate, 20 % au moins, sauf entreprise de microcrédit (art. 16 à 18) ;
 - risques d'une COOPEC, au plus le double des dépôts (art. 22 à 24 ; loi 002/2002, art. 59, 5°) ; apparentés (art. 25 et 26 ; loi 002/2002, art. 59, 4°) ;
   un seul client (art. 28 et 29 ; loi 002/2002, art. 59, 6°) ; participations (art. 30) ;
@@ -60,7 +61,8 @@ def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: 
     out = []
     if not coopec:
         mini = CAPITAL_MINIMUM_USD.get(profil, 0) * usd
-        out.append(ligne("capital", "Fonds propres de base / capital minimum", "Instr. BCC 002, art. 3 et 6 ; Instr. BCC 0010, art. 4", fp["base"], round(mini * 100), 100, "min"))
+        out.append(ligne("capital_libere", "Capital social libéré / capital minimum", "Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3", c(s, "100"), round(mini * 100), 100, "min"))
+        out.append(ligne("capital", "Fonds propres de base / capital minimum", "Instr. BCC 002, art. 6 ; Instr. BCC 0010, art. 4", fp["base"], round(mini * 100), 100, "min"))
     # Solvabilité : actifs pondérés (art. 14 et 15), hors éléments déduits des fonds propres (art. 8 et 9)
     deduits = ("20", "252", "2510", "255")
     actif = {k: v for k, v in s.items() if k[0] in "2345" and not k.startswith(deduits) and (v > 0 or k.startswith(("28", "29", "38", "48", "58")))}

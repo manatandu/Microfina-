@@ -4659,6 +4659,25 @@ describe("journée de guichet", () => {
     await connecter("engalula");
     await expect(api.normes.etat({ date: j })).rejects.toThrow();
   });
+  it("capital social libéré d'une IMF au moins égal au capital minimum (Conformité C1, V029-1, V031-1 ; Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3), comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    await connecter("plumbala");
+    _etat().institution.profil = "societe_microfinance";
+    const plan = await api.comptes.enregistrer({ parent: "1000", suite: "0001", libelle: "Capital souscrit et libéré", ouvert: true, saisissable: true });
+    expect(plan.comptes.some((c) => c.numero === "10000001")).toBe(true);
+    const od = (await api.operationsCompta.lire()).journaux.find((x) => x.code === "OD")!.id;
+    let e = null;
+    for (const [n, sens] of [["46100000", "debit"], ["10000001", "credit"]] as const)
+      e = await api.operationsCompta.ecritureAjouter({ journalId: od, periode: "11/2026", jour: 5, libelle: "Libération du capital", compte: n, [sens]: 50_000_000 });
+    await viserValider(e!.id!);
+    await comptabiliserJournee(j.id, s.id);
+    const x = Object.fromEntries((await api.normes.etat({ date: "2026-11-05" })).normes.map((z) => [z.code, z]));
+    expect([x.capital_libere!.numerateur, x.capital_libere!.denominateur, x.capital_libere!.respect]).toEqual([50_000_000, x.capital!.denominateur, false]);
+    expect([x.capital_libere!.reference, x.capital!.reference]).toEqual(["Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3", "Instr. BCC 002, art. 6 ; Instr. BCC 0010, art. 4"]);
+    expect(x.capital!.numerateur).toBeGreaterThan(x.capital_libere!.numerateur);   // les fonds propres de base gardent leur ligne (art. 6)
+    _etat().institution.profil = "coopec";
+    expect((await api.normes.etat({ date: "2026-11-05" })).normes.some((z) => z.code === "capital_libere")).toBe(false);
+  });
   it("consolidation du réseau par la faîtière (loi 002/2002, art. 65 ; Instr. BCC 0011, art. 47 ; PCCI § 10.3 ; registre T235)", async () => {
     const { j, s } = await journeeOuverte();
     const co = api.consolidation, jour = { au: "2026-11-05" };
