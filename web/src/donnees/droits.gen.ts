@@ -137,6 +137,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "conformite.analyserAtypique": [
 "SC01"
 ],
+"conformite.approuverAdmission": [
+"SC01"
+],
 "conformite.declarer": [
 "SC01"
 ],

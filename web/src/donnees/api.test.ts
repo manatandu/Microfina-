@@ -26,6 +26,14 @@ const adm = new Proxy(api, { get: (o, k) => new Proxy((o as unknown as Record<st
   get: (m, f) => async (...a: unknown[]) => { const avant = _etat().session; await connecter("gmbuyi"); try { return await m[f as string]!(...a); } finally { _etat().session = avant; } } }) }) as typeof api;
 let n = 0;
 const cle = () => `cle-${++n}`;
+/** Profil de risque évalué avant le visa (Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1), posé s'il manque, comme la conformité l'aurait fait.
+ *  Les essais de la règle elle-même appellent api.tiers.viser. Comme serveur/tests/test_tranche.py (profiler). */
+function viserClient(id: number, v?: Parameters<typeof api.tiers.viser>[1]) {
+  const e = _etat(), t = e.tiers.find((x) => x.id === id);
+  if (t && !e.profilsRisque.some((x) => x.tiersId === id))
+    e.profilsRisque.push({ id: Math.max(0, ...e.profilsRisque.map((x) => x.id)) + 1, tiersId: id, niveau: "faible", motif: "Essai", evalueLe: t.dateDemande || "2026-11-05", evaluePar: t.creePar });
+  return api.tiers.viser(id, v);
+}
 /** Plan d'allègement, point 7.2 (registre T138) : la saisie attend dans « Opérations en attente » ; visée par le chef, validée par une troisième personne
  *  (le droit S114 donné au profil de l'agent de crédit par l'administrateur sécurité) ; rend ce que l'opération a produit, la session d'avant revenue */
 async function parLaFile<T>(o: { id: number; differee: true; statut: string }): Promise<T> {
@@ -341,7 +349,7 @@ describe("journée de guichet", () => {
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Mbala", postnom: "Kanku", prenom: "Pierre", naissance: "1970-04-02",
       pieceType: "Passeport", pieceNumero: "OP-778899", pieceExpire: "2031-01-01", adresse: "Gombe", personneExposee: true });
     await connecter("jpmukendi");
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("autorisation de la conformité");
+    await expect(viserClient(t.id)).rejects.toThrow("autorisation de la conformité");
     await connecter("rngoy");
     expect((await api.conformite.ppe()).map((x) => [x.client, x.fonction])).toEqual([["Mbala Kanku Pierre", ""]]);
     await expect(api.conformite.enregistrerPpe(t.id, { fonction: "Député provincial" })).rejects.toThrow("Origine du patrimoine");
@@ -359,7 +367,7 @@ describe("journée de guichet", () => {
     expect((await api.conformite.enregistrerPpe(t.id, { autoriser: true })).autorisePar).toBe("Claire Ilunga");
     expect((await api.conformite.informerPpe(t.id, { date: "2026-11-05", reference: "CENAREF-PPE-07" })).informeLe).toBe("2026-11-05");
     await connecter("jpmukendi");
-    expect((await api.tiers.viser(t.id)).statut).toBe("actif");
+    expect((await viserClient(t.id)).statut).toBe("actif");
     // Instr. BCC 52, art. 26 : la liste des clients PPE déclarée à la CIP (sous-registre LBC/FT), datée de l'autorisation du dossier, sans délai fixé, comme le serveur
     _etat().dossiersPpe.find((x) => x.tiersId === t.id)!.autoriseLe = "2026-11-05";
     await journeeOuverte(); await connecter("jpmukendi");
@@ -387,6 +395,47 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     await expect(api.conformite.profils()).rejects.toThrow("Droit manquant");
     await expect(api.conformite.evaluerProfil(k.tiersId, { niveau: "faible", motif: "x", donneesRevues: true })).rejects.toThrow("Droit manquant");
+  });
+
+  it("profil de risque avant le visa ; client à risque élevé admis sur approbation (Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1)", async () => {
+    await journeeOuverte(); await connecter("bkasongo");
+    const nouveau = async (nom: string, numero: string, x = {}) => (await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom,
+      pieceType: "Passeport", pieceNumero: numero, ...x })).id;
+    const evaluer = (id: number, niveau: string) => api.conformite.evaluerProfil(id, { niveau, motif: "Essai", donneesRevues: true });
+    const a = await nouveau("Faible", "PR-1"), b = await nouveau("Eleve", "PR-2"), c = await nouveau("Expose", "PR-3", { personneExposee: true });
+    // sans profil : refusé ; le client à viser figure dans les revues échues, à évaluer
+    await connecter("jpmukendi");
+    await expect(api.tiers.viser(a)).rejects.toThrow("Profil de risque : à évaluer avant le visa");
+    await connecter("rngoy");
+    expect((await api.conformite.profils()).filter((x) => x.tiersId === a).map((x) => [x.niveau, x.statutClient, x.echue])).toEqual([["", "a_viser", true]]);
+    // Faible : visa accepté ; l'approbation ne vaut que pour un profil Élevé
+    await evaluer(a, "faible");
+    await expect(api.conformite.approuverAdmission(a)).rejects.toThrow("niveau Élevé");
+    await connecter("jpmukendi");
+    expect((await api.tiers.viser(a)).statut).toBe("actif");
+    // Élevé : visa refusé ; l'évaluateur n'approuve pas lui-même ; sans le droit SC01, refusé ; une seconde personne de la conformité approuve ; le visa passe
+    await connecter("rngoy"); await evaluer(b, "eleve");
+    await connecter("jpmukendi");
+    await expect(api.tiers.viser(b)).rejects.toThrow("Risque élevé : l'admission attend l'approbation");
+    await connecter("rngoy");
+    await expect(api.conformite.approuverAdmission(b)).rejects.toThrow("Quatre yeux");
+    await connecter("plumbala");
+    await expect(api.conformite.approuverAdmission(b)).rejects.toThrow("Droit manquant");
+    _etat().utilisateurs.push({ id: 9, login: "cilunga", profilId: 12, nom: "Claire Ilunga", roles: ["conformite"], agenceId: 1 });
+    await connecter("cilunga");
+    const v = await api.conformite.approuverAdmission(b);
+    expect([v.niveauLibelle, v.admissionApprouveePar, v.admissionApprouveeLe]).toEqual(["Élevé", "Claire Ilunga", "2026-11-05"]);
+    await expect(api.conformite.approuverAdmission(b)).rejects.toThrow("déjà approuvée");
+    await connecter("jpmukendi");
+    expect((await api.tiers.viser(b)).statut).toBe("actif");
+    await connecter("cilunga");
+    await expect(api.conformite.approuverAdmission(b)).rejects.toThrow("pas en attente de visa");
+    // personne exposée autorisée par la conformité (art. 64) : profil Élevé, visa sans autre approbation
+    await connecter("rngoy"); await evaluer(c, "eleve");
+    await api.conformite.enregistrerPpe(c, { fonction: "Député provincial", originePatrimoine: "Indemnités", categorie: "nationale", qualite: "Membre du Parlement national ou Assemblée provinciale" });
+    await connecter("cilunga"); await api.conformite.enregistrerPpe(c, { autoriser: true });
+    await connecter("jpmukendi");
+    expect((await api.tiers.viser(c)).statut).toBe("actif");
   });
 
   it("opérations atypiques (écart E09) : critères de l'institution, analyse, déclaration à la CENAREF, rapport", async () => {
@@ -443,7 +492,7 @@ describe("journée de guichet", () => {
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Personne", prenom: "Inconnue", pieceType: "Passeport", pieceNumero: "ZZ1" },
       { copiePiece: PNG, justificatifAdresse: PNG });
     await connecter("jpmukendi");
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("liste de gel");
+    await expect(viserClient(t.id)).rejects.toThrow("liste de gel");
     await connecter("rngoy");
     const autre = (await api.conformite.listesGel()).correspondances.find((x) => x.tiersId === t.id)!;
     await expect(api.conformite.examinerCorrespondance(autre.id, { decision: "ecartee" })).rejects.toThrow("Observation");
@@ -562,21 +611,21 @@ describe("journée de guichet", () => {
       const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom, prenom: "Junior", naissance, pieceType: "Passeport", pieceNumero: piece, pieceExpire: "2031-01-01", adresse: "Matete" });
       await connecter("jpmukendi"); return t; };
     const m = await enroler("Ilunga", "2010-03-01", "OP-100001");
-    await expect(api.tiers.viser(m.id)).rejects.toThrow("ne peut être admis comme membre");
-    const v = await api.tiers.viser(m.id, { emancipationReference: "TPE Matete RC 112/2026" });
+    await expect(viserClient(m.id)).rejects.toThrow("ne peut être admis comme membre");
+    const v = await viserClient(m.id, { emancipationReference: "TPE Matete RC 112/2026" });
     expect([v.statut, v.emancipationReference]).toEqual(["actif", "TPE Matete RC 112/2026"]);
     const d = await enroler("Kabeya", "2008-11-05", "OP-100002");
-    expect((await api.tiers.viser(d.id)).statut).toBe("actif");
+    expect((await viserClient(d.id)).statut).toBe("actif");
     const g = graine(); _remplacer({ ...g, institution: { ...g.institution, profil: "societe_microfinance" } });
     await journeeOuverte();
     const k = await enroler("Mbuyi", "2012-06-01", "OP-100003");
-    await expect(api.tiers.viser(k.id)).rejects.toThrow("représentant légal");
+    await expect(viserClient(k.id)).rejects.toThrow("représentant légal");
     // le représentant légal, identifié comme un client, avec les copies de sa pièce et de l'acte qui fonde son pouvoir (Instr. BCC 15, art. 12, al. 2, 16 et 29)
     const pere = { ...REP, nom: "Mbuyi", postnom: "", prenom: "Jean", qualite: "Père", pieceType: "Passeport", pieceNumero: "OP-200300" };
-    await expect(api.tiers.viser(k.id, { representantLegal: { ...pere, copiePouvoir: "" } })).rejects.toThrow("Représentant légal : copie du pouvoir de représentation à charger");
-    await expect(api.tiers.viser(k.id, { representantLegal: { ...pere, copiePiece: undefined } })).rejects.toThrow("Représentant légal : copie de la pièce d'identité à charger");
-    await expect(api.tiers.viser(k.id, { representantLegal: { ...pere, qualite: "" } })).rejects.toThrow("qualité ou pouvoir");
-    const w = await api.tiers.viser(k.id, { representantLegal: pere });
+    await expect(viserClient(k.id, { representantLegal: { ...pere, copiePouvoir: "" } })).rejects.toThrow("Représentant légal : copie du pouvoir de représentation à charger");
+    await expect(viserClient(k.id, { representantLegal: { ...pere, copiePiece: undefined } })).rejects.toThrow("Représentant légal : copie de la pièce d'identité à charger");
+    await expect(viserClient(k.id, { representantLegal: { ...pere, qualite: "" } })).rejects.toThrow("qualité ou pouvoir");
+    const w = await viserClient(k.id, { representantLegal: pere });
     expect([w.statut, w.representantLegal]).toEqual(["actif", "Mbuyi Jean, Père"]);
   });
 
@@ -588,11 +637,11 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     const m = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Tshibola", prenom: "Junior", naissance: "2011-05-01", pieceType: "Passeport", pieceNumero: "OP-100009", pieceExpire: "2031-01-01", adresse: "Matete" });
     await connecter("jpmukendi");
-    await expect(api.tiers.viser(m.id, { auxiliaire: true })).rejects.toThrow("statuts le prévoient");
+    await expect(viserClient(m.id, { auxiliaire: true })).rejects.toThrow("statuts le prévoient");
     const s = await api.societe.lire();
     await api.societe.enregistrer({ ...s.institution, membresAuxiliaires: "Statuts, art. 12" });
-    await expect(api.tiers.viser(m.id, { auxiliaire: true })).rejects.toThrow("représentant légal");
-    const v = await api.tiers.viser(m.id, { auxiliaire: true, representantLegal: { ...REP, nom: "Tshibola", postnom: "", prenom: "Marie", qualite: "Mère", pieceType: "Carte d'électeur", pieceNumero: "1-0412-0555" } });
+    await expect(viserClient(m.id, { auxiliaire: true })).rejects.toThrow("représentant légal");
+    const v = await viserClient(m.id, { auxiliaire: true, representantLegal: { ...REP, nom: "Tshibola", postnom: "", prenom: "Marie", qualite: "Mère", pieceType: "Carte d'électeur", pieceNumero: "1-0412-0555" } });
     expect([v.statut, v.auxiliaire]).toEqual(["actif", true]);
     expect((await api.registreMembres.membres()).membres.find((x) => x.numero === v.numero)!.categorie).toBe("Auxiliaire");
   });
@@ -616,7 +665,7 @@ describe("journée de guichet", () => {
   it("adhésion avec un compte en USD (registre S73-1) : frais et parts en CDF, premier dépôt en USD, un billetage par devise", async () => {
     await journeeOuverte(); await connecter("bkasongo");
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-USD", nom: "Kabongo", prenom: "Ruth", pieceType: "Passeport", pieceNumero: "OP-300001", pieceExpire: "2031-01-01", adresse: "Matete" });
-    await connecter("jpmukendi"); await api.tiers.viser(t.id);
+    await connecter("jpmukendi"); await viserClient(t.id);
     await connecter("engalula");
     const prevu = await api.tiers.compteAdhesion(t.id);   // le numéro affiché avant l'adhésion : celui du compte USD, pas « -02 » (registre S73-6)
     const corps = { cle: cle(), tiersId: t.id, parts: 1, depot: 10000, coupures: { 1000: 4 } };
@@ -649,8 +698,8 @@ describe("journée de guichet", () => {
     await connecter("jpmukendi");
     const i = await api.societe.lire();
     await api.societe.enregistrer({ ...i.institution, delegationAdmission: "" });
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("décision du Conseil d'Administration");
-    const v = await api.tiers.viser(t.id, { admissionLe: "2026-11-04", admissionReference: "PV CA n° 12/2026" });
+    await expect(viserClient(t.id)).rejects.toThrow("décision du Conseil d'Administration");
+    const v = await viserClient(t.id, { admissionLe: "2026-11-04", admissionReference: "PV CA n° 12/2026" });
     expect([v.statut, v.admissionLe, v.admissionReference]).toEqual(["actif", "2026-11-04", "PV CA n° 12/2026"]);
   });
 
@@ -662,7 +711,7 @@ describe("journée de guichet", () => {
     await connecter("engalula");   // la caissière n'a pas les Centrales de la BCC
     await expect(api.conformite.cip("2026-01-01", "2026-12-31")).rejects.toThrow("Droit manquant");
     await connecter("jpmukendi");
-    await api.tiers.viser(t.id);
+    await viserClient(t.id);
     const l = await api.conformite.cip("2026-11-01", "2026-11-30", "a_declarer");
     const nc = l.find((e) => e.type === "nouveau_client" && e.tiersId === t.id)!;
     expect([nc.date, nc.echeance, nc.icu]).toEqual(["2026-11-05", "2026-11-09", ""]);   // jeudi 5 novembre : échéance le lundi 9
@@ -722,11 +771,11 @@ describe("journée de guichet", () => {
     const t = await creerOrigine({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Lusamba", postnom: "Kitenge", prenom: "Paul", naissance: "1985-02-03",
       pieceType: "Carte d'électeur", pieceNumero: "1-0412-0555", pieceExpire: "2031-01-01", adresse: "Matete" });
     await connecter("jpmukendi");
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("copie de la pièce d'identité, justificatif d'adresse");
+    await expect(viserClient(t.id)).rejects.toThrow("copie de la pièce d'identité, justificatif d'adresse");
     await api.tiers.changerSpecimen(t.id, { copiePiece: COPIE_PIECE });
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("Manquant : justificatif d'adresse");
+    await expect(viserClient(t.id)).rejects.toThrow("Manquant : justificatif d'adresse");
     await api.tiers.changerSpecimen(t.id, { justificatifAdresse: COPIE_PIECE });
-    expect((await api.tiers.viser(t.id)).statut).toBe("actif");
+    expect((await viserClient(t.id)).statut).toBe("actif");
   });
 
   it("plaintes (écart E07 ; Instr. BCC 39) : référence unique, réponse sous 45 jours, réparation si fondée, rapport trimestriel", async () => {
@@ -887,7 +936,7 @@ describe("journée de guichet", () => {
       [{ ...sig, pieceNumero: "OP8" }, { ...sig, nom: "Mbuyi", pieceNumero: "OP7" }], {}, { ...sig, nom: "Kalala", pieceNumero: "DG1" });
     await api.tiers.changerSpecimen(e.id, { copiePiece: PNG, justificatifAdresse: PNG });   // statuts et registre (loi 22/068, art. 34)
     await api.tiers.changerSpecimen(g.id, { copiePiece: PNG, justificatifAdresse: PNG });
-    await connecter("jpmukendi"); await api.tiers.viser(e.id); await api.tiers.viser(g.id); await connecter("bkasongo");
+    await connecter("jpmukendi"); await viserClient(e.id); await viserClient(g.id); await connecter("bkasongo");
     const garde = (r: Representant) => ({ ...r, photo: undefined, signature: undefined, copiePiece: undefined, copiePouvoir: undefined,
       existant: { photo: r.photo, specimen: r.specimen, copiePiece: r.copiePiece, copiePouvoir: r.copiePouvoir } });
     const nouveau = { ...REP, nom: "Kabila", postnom: "", prenom: "Rose", pieceType: "Carte d'électeur", pieceNumero: "9-0412-0001", pieceExpire: "2031-01-01" };
@@ -941,18 +990,18 @@ describe("journée de guichet", () => {
     // Loi 22/068, art. 53 : « le client ou un bénéficiaire effectif du client » ; une personne exposée parmi les bénéficiaires effectifs
     // d'une entreprise exige l'autorisation de la conformité avant le visa (confrontation du 21/11/2026, E3)
     await journeeOuverte(); await connecter("jpmukendi");
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("copie des statuts");   // loi 22/068, art. 34 (E1)
+    await expect(viserClient(t.id)).rejects.toThrow("copie des statuts");   // loi 22/068, art. 34 (E1)
     await api.tiers.changerSpecimen(t.id, { copiePiece: PNG, justificatifAdresse: PNG });
     _etat().tiers.find((x) => x.id === 1)!.personneExposee = true;
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("bénéficiaires effectifs");
+    await expect(viserClient(t.id)).rejects.toThrow("bénéficiaires effectifs");
     await connecter("rngoy");
     expect((await api.conformite.ppe()).some((x) => x.tiersId === t.id && x.exposee)).toBe(true);
     await connecter("jpmukendi");
     _etat().tiers.find((x) => x.id === 1)!.personneExposee = false;
     _etat().tiers.find((x) => x.id === t.id)!.dirigeant!.personneExposee = true;   // E3 : le dirigeant exposé (art. 34 bis, 3° et art. 53)
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("conformité");
+    await expect(viserClient(t.id)).rejects.toThrow("conformité");
     _etat().tiers.find((x) => x.id === t.id)!.dirigeant!.personneExposee = false;
-    expect((await api.tiers.viser(t.id)).statut).not.toBe("a_viser");
+    expect((await viserClient(t.id)).statut).not.toBe("a_viser");
   });
 
   it("enrôlement d'un groupe (S39) : type de groupe de la p. 47, nombres d'hommes et de femmes, membres", async () => {
@@ -982,19 +1031,19 @@ describe("journée de guichet", () => {
       dirigeant: { nom: "Kalala", copiePouvoir: true } });
     // copie des statuts et de l'acte avant le visa, comme une personne morale (loi 22/068, art. 34, al. 1 ; Instr. BCC 15, art. 17 a et 29)
     await journeeOuverte(); await connecter("jpmukendi");
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("copie des statuts");
+    await expect(viserClient(t.id)).rejects.toThrow("copie des statuts");
     await api.tiers.changerSpecimen(t.id, { copiePiece: PNG, justificatifAdresse: PNG });
     _etat().tiers.find((x) => x.id === t.id)!.dirigeant!.personneExposee = true;   // dirigeant exposé : la conformité d'abord (art. 34 bis, 3° et 53 ; Instr. BCC 15, art. 64)
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("conformité");
+    await expect(viserClient(t.id)).rejects.toThrow("conformité");
     _etat().tiers.find((x) => x.id === t.id)!.dirigeant!.personneExposee = false;
-    expect((await api.tiers.viser(t.id)).statut).not.toBe("a_viser");
+    expect((await viserClient(t.id)).statut).not.toBe("a_viser");
     // groupement sans personnalité juridique : rien de cela n'est exigé
     await connecter("bkasongo");
     const g = await api.tiers.creerGroupe({ ...enrolementVide("2026-11-05"), ...IDENTITE, origineFonds: "", typeClient: "", formeJuridique: "Groupement sans personnalité juridique",
       produitCode: "EAV-CDF", nom: "Grp Kinsaku", adresse: "Matete", nbFemmes: 3 }, [{ ...mb, qualite: "", copiePouvoir: undefined }]);
     expect(g).toMatchObject({ typeClient: "Groupement solidaire", dirigeant: null });
     await connecter("jpmukendi");
-    expect((await api.tiers.viser(g.id)).statut).not.toBe("a_viser");
+    expect((await viserClient(g.id)).statut).not.toBe("a_viser");
   });
 
   it("fiche du groupe (S39) : type de groupe de S14f, forme juridique et listes de S14, catégorie de groupe de S14j", async () => {
@@ -1013,13 +1062,13 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     await journeeOuverte(); await connecter("bkasongo");
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Tshala", pieceType: "Passeport", pieceNumero: "OP2", premierDepot: 200000 });
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("Droit manquant");
+    await expect(viserClient(t.id)).rejects.toThrow("Droit manquant");
     await connecter("jpmukendi");
-    await expect(api.tiers.viser(t.id, { dateVisa: "2026-11-01" })).rejects.toThrow("précède");
-    await expect(api.tiers.viser(t.id, { dateVisa: "2026-11-06" })).rejects.toThrow("dépasser");
-    await expect(api.tiers.viser(t.id, { intitule: " " })).rejects.toThrow("intitulé");
-    expect(await api.tiers.viser(t.id, { dateVisa: "2026-11-05", intitule: "TSHALA", premierDepot: 300000 })).toMatchObject({ statut: "actif", dateVisa: "2026-11-05", intitule: "TSHALA", premierDepot: 300000 });
-    await expect(api.tiers.viser(t.id)).rejects.toThrow("pas en attente");
+    await expect(viserClient(t.id, { dateVisa: "2026-11-01" })).rejects.toThrow("précède");
+    await expect(viserClient(t.id, { dateVisa: "2026-11-06" })).rejects.toThrow("dépasser");
+    await expect(viserClient(t.id, { intitule: " " })).rejects.toThrow("intitulé");
+    expect(await viserClient(t.id, { dateVisa: "2026-11-05", intitule: "TSHALA", premierDepot: 300000 })).toMatchObject({ statut: "actif", dateVisa: "2026-11-05", intitule: "TSHALA", premierDepot: 300000 });
+    await expect(viserClient(t.id)).rejects.toThrow("pas en attente");
   });
 
   it("paramétrage des frais (S16) : Instr. BCC 37, doublons, modification, suppression, frais liés au visa", async () => {
@@ -1235,7 +1284,7 @@ describe("journée de guichet", () => {
     const e = await api.tiers.creerEntreprise(base, { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9" }, []);
     await api.tiers.changerSpecimen(e.id, { copiePiece: PNG, justificatifAdresse: PNG });
     await expect(api.tiers.declarerCessation(e.id, { date: "2026-11-04", reference: "J 45" })).rejects.toThrow("Droit manquant");
-    await connecter("jpmukendi"); await api.tiers.viser(e.id);
+    await connecter("jpmukendi"); await viserClient(e.id);
     const motif = "Cessation d'activité ou liquidation", msg = "Cessation d'activité ou liquidation : une personne morale dont la cessation est déclarée (date et référence de l'acte).";
     expect((await api.referentiel.contexte()).motifsDepart).toContain(motif);
     await expect(api.tiers.resilier(e.id, { motif })).rejects.toThrow(msg);
@@ -1681,7 +1730,7 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Tshala", prenom: "Marie", naissance: "1990-02-01", pieceType: "Passeport", pieceNumero: "OC1", pieceExpire: "2031-01-01", adresse: "Matete" });
     await connecter("bkasongo");
-    await api.tiers.viser(t.id).catch(() => undefined);
+    await viserClient(t.id).catch(() => undefined);
     const g = (await api.comptesEpargne.produits()).find((x) => x.code === "G")!;
     await expect(api.comptesEpargne.ouvrir({ cle: cle(), tiersId: 1 })).rejects.toThrow("Produit Epargne");
     await expect(api.comptesEpargne.apercu(t.id, g.id)).rejects.toThrow(/visé|adhéré/);
@@ -2002,7 +2051,7 @@ describe("journée de guichet", () => {
     const comptes = (await api.banqueOperations.lire()).comptes, cdf = comptes.find((x) => x.devise === "CDF")!.id, usd = comptes.find((x) => x.devise === "USD")!.id;
     const base = { date: "2026-11-05", tiersId: t.id, parts: 2, depot: 50000, compteBancaireId: cdf };
     await expect(api.banqueOperations.enregistrerAdhesion({ ...base, cle: cle() })).rejects.toThrow("visa");
-    await connecter("jpmukendi"); await api.tiers.viser(t.id); await connecter("plumbala");
+    await connecter("jpmukendi"); await viserClient(t.id); await connecter("plumbala");
     await expect(api.banqueOperations.enregistrerAdhesion({ ...base, cle: cle(), parts: 0 })).rejects.toThrow("Au moins une part");
     await expect(api.banqueOperations.enregistrerAdhesion({ ...base, cle: cle(), depot: -1 })).rejects.toThrow("Premier dépôt invalide");
     await expect(api.banqueOperations.enregistrerAdhesion({ ...base, cle: cle(), compteBancaireId: usd })).rejects.toThrow("en CDF");
@@ -2042,7 +2091,7 @@ describe("journée de guichet", () => {
     const { j } = await journeeOuverte();
     const coupures: Comptage = { 5000: 2, 1000: 2 };
     await expect(api.guichet.adhesion({ cle: cle(), tiersId: t.id, parts: 1, depot: 800000, coupures })).rejects.toThrow("visa");
-    await connecter("jpmukendi"); await api.tiers.viser(t.id); await connecter("engalula");
+    await connecter("jpmukendi"); await viserClient(t.id); await connecter("engalula");
     // Frais d'adhésion (S16) : compte absent du plan, puis compte du plan
     await connecter("jpmukendi");
     const f = await api.parametrage.creerFrais({ typeOperation: "ADHESION", libelle: "Droit d'entrée", fondement: "droit_adhesion" });
@@ -2065,7 +2114,7 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     const t = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Ilunga", postnom: "Kasa", prenom: "Rose", naissance: "1991-03-01", pieceType: "Carte d'électeur", pieceNumero: "1-0412-0888", pieceExpire: "2031-01-01", adresse: "Matete" });
     await journeeOuverte();
-    await connecter("jpmukendi"); await api.tiers.viser(t.id); await connecter("engalula");
+    await connecter("jpmukendi"); await viserClient(t.id); await connecter("engalula");
     await expect(api.guichet.adhesion({ cle: cle(), tiersId: t.id, parts: 2, depot: 0, coupures: {} })).rejects.toThrow("Pas de parts sociales");
     await api.guichet.adhesion({ cle: cle(), tiersId: t.id, parts: 0, depot: 500000, coupures: { 5000: 1 } });
     expect(await api.tiers.parts(t.id)).toBe(0);

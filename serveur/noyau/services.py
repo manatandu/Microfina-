@@ -1391,8 +1391,9 @@ def viser_tiers(u: dict, tid: int, d: dict | None = None) -> dict:
     depot = d.get("premierDepot", t["premier_depot"] or 0)
     if not isinstance(depot, int) or isinstance(depot, bool) or depot < 0:
         raise ErreurMetier("Premier dépôt invalide.")
-    from .conformite import exiger_autorisation_ppe
+    from .conformite import exiger_autorisation_ppe, exiger_profil_admission
     exiger_autorisation_ppe(tid)                                     # écart E02 : Instr. BCC 15, art. 64
+    exiger_profil_admission(tid)                                     # Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1
     from .gel import exiger_correspondances_examinees
     exiger_correspondances_examinees(tid)                            # A13 : listes de gel (loi 22/068, art. 158 bis)
     # Écart E03 (décision du porteur, 15/11/2026) : pas de visa d'une personne physique sans copie de sa pièce d'identité (Instr. BCC 15, art. 12 et 29)

@@ -7,7 +7,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import Client
 
-from tests.test_tranche import FICHE, H, vider_journal_securite
+from tests.test_tranche import FICHE, H, profiler, vider_journal_securite
 
 pytestmark = pytest.mark.django_db(transaction=False)
 INSTALLATION = {"nom": "Institution d'essai", "sigle": "IE", "type": "coopec", "agence_code": "01", "agence_nom": "Siège", "exercice": 2026,
@@ -109,6 +109,7 @@ def test_de_l_installation_au_premier_depot(settings, monkeypatch):
     # L'agent enrôle, le chef vise, le caissier encaisse l'adhésion et le premier dépôt
     r = agent.post("/api/tiers", {**FICHE, "nom": "Premier", "pieceType": "Passeport", "pieceNumero": "IE-1"}, **H); assert r.status_code == 200, r.content
     t = r.json()
+    profiler(t["id"])                                                                            # profil de risque évalué avant le visa (Instr. BCC 15, art. 33, al. 2)
     assert "art. 22" in chef.post(f"/api/tiers/{t['id']}/visa", **H).json()["message"]      # admission par le Conseil d'administration (loi 002/2002)
     r = chef.post(f"/api/tiers/{t['id']}/visa", {"admissionLe": "2026-11-04", "admissionReference": "PV CA n° 1/2026"}, **H); assert r.status_code == 200, r.content
     r = caisse.post("/api/caisses", {"guichetId": g1}, **H); assert r.status_code == 200, r.content

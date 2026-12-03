@@ -303,7 +303,9 @@ def vue_profil(t: dict, jour: str) -> dict:
     return {"tiersId": t["id"], "membre": t["numero"], "client": titulaire(t["id"]), "exposee": ppe_active(t["id"]),
             "niveau": p.get("niveau") or "", "niveauLibelle": NIVEAUX.get(p.get("niveau") or "", ""), "motif": p.get("motif") or "",
             "evalueLe": p["evalue_le"].isoformat() if p else "", "evaluePar": nom_utilisateur(p["evalue_par"]) if p else "",
-            "prochaineRevue": prochaine, "echue": not p or prochaine <= jour, "signaux": signaux_profil(t["id"], jour)}
+            "prochaineRevue": prochaine, "echue": not p or prochaine <= jour, "signaux": signaux_profil(t["id"], jour), "statutClient": t["statut"],
+            "admissionApprouveePar": nom_utilisateur(p["admission_approuvee_par"]) if p.get("admission_approuvee_par") else "",
+            "admissionApprouveeLe": p["admission_approuvee_le"].isoformat() if p.get("admission_approuvee_le") else ""}
 
 
 def signaux_profil(tid: int, jour: str) -> list[str]:
@@ -321,18 +323,21 @@ def signaux_profil(tid: int, jour: str) -> list[str]:
 
 
 def profils_lister(u: dict, filtre: str = "echues") -> list[dict]:
-    """Clients en relation (visés) ; « échues » : jamais évalués, ou dernière évaluation de six mois ou plus"""
+    """Clients à viser ou en relation ; « échues » : jamais évalués, ou dernière évaluation de six mois ou plus.
+    Le client à viser y figure : son profil est évalué avant le visa (Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1)"""
     exiger(u)
     jour = _jour(u)
     ag, pa = clause(u, "t.agence_id")                              # ses membres (registre T213)
     # Essai en charge (registre T230) : la liste se lit par ensembles ; la fiche d'un seul membre garde vue_profil
-    membres = f"t.institution_id = %s and t.statut in ('actif', 'modifie_a_revalider'){ag}"
+    membres = f"t.institution_id = %s and t.statut in ('a_viser', 'actif', 'modifie_a_revalider'){ag}"
     params = (u["institution_id"], *pa)
-    tous = lignes(f"""select t.id, t.numero, t.personne_exposee, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom, coalesce(p.bp, m.bp, '') <> '' as bp,
+    tous = lignes(f"""select t.id, t.numero, t.statut, t.personne_exposee, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom, coalesce(p.bp, m.bp, '') <> '' as bp,
                              (select d.fin_fonction from dossier_ppe d where d.tiers_id = t.id limit 1) as fin_fonction
                       from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id where {membres} order by t.numero""", params)
-    dernier = {r["tiers_id"]: r for r in lignes(f"""select distinct on (r.tiers_id) r.*, (r.evalue_le + interval '6 months')::date::text as prochaine, x.nom as evaluateur
+    dernier = {r["tiers_id"]: r for r in lignes(f"""select distinct on (r.tiers_id) r.*, (r.evalue_le + interval '6 months')::date::text as prochaine, x.nom as evaluateur,
+                                                          y.nom as approbateur
                                                    from profil_risque r join tiers t on t.id = r.tiers_id left join utilisateur x on x.id = r.evalue_par
+                                                   left join utilisateur y on y.id = r.admission_approuvee_par
                                                    where {membres} order by r.tiers_id, r.evalue_le desc, r.id desc""", params)}
     limite = date.fromisoformat(jour).replace(year=date.fromisoformat(jour).year - 3)      # exposition tombée 36 mois après la fin de la fonction
     exposee = lambda r: bool(r["personne_exposee"]) and not (r["fin_fonction"] and r["fin_fonction"] < limite)
@@ -357,7 +362,9 @@ def profils_lister(u: dict, filtre: str = "echues") -> list[dict]:
         vues.append({"tiersId": t["id"], "membre": t["numero"], "client": " ".join(x for x in (t["nom"], t["postnom"], t["prenom"]) if x),
                      "exposee": t["id"] in exposes or t["id"] in lies, "niveau": pr["niveau"] if pr else "", "niveauLibelle": NIVEAUX.get(pr["niveau"], "") if pr else "",
                      "motif": (pr["motif"] or "") if pr else "", "evalueLe": pr["evalue_le"].isoformat() if pr else "", "evaluePar": (pr["evaluateur"] or "") if pr else "",
-                     "prochaineRevue": pr["prochaine"] if pr else "", "echue": not pr or pr["prochaine"] <= jour, "signaux": signaux})
+                     "prochaineRevue": pr["prochaine"] if pr else "", "echue": not pr or pr["prochaine"] <= jour, "signaux": signaux, "statutClient": t["statut"],
+                     "admissionApprouveePar": (pr["approbateur"] or "") if pr else "",
+                     "admissionApprouveeLe": pr["admission_approuvee_le"].isoformat() if pr and pr["admission_approuvee_le"] else ""})
     return [v for v in vues if v["echue"]] if filtre == "echues" else vues
 
 
@@ -365,8 +372,8 @@ def profil_evaluer(u: dict, tid: int, d: dict) -> dict:
     exiger(u)
     d = d if isinstance(d, dict) else {}
     t = une("select id, numero, statut from tiers where id = %s and institution_id = %s for update", (tid, u["institution_id"]))
-    if not t or t["statut"] not in ("actif", "modifie_a_revalider"):
-        raise ErreurMetier("Client introuvable ou pas encore visé.")
+    if not t or t["statut"] not in ("a_viser", "actif", "modifie_a_revalider"):      # à viser : évalué avant le visa (Instr. BCC 15, art. 33, al. 2)
+        raise ErreurMetier("Client introuvable.")
     niveau, motif = str(d.get("niveau") or ""), str(d.get("motif") or "").strip()
     manque = [n for v, n in ((niveau in NIVEAUX, "Niveau de risque"), (motif, "Motif")) if not v]
     if manque:
@@ -379,3 +386,34 @@ def profil_evaluer(u: dict, tid: int, d: dict) -> dict:
     executer("insert into profil_risque (tiers_id, niveau, motif, donnees_revues, evalue_le, evalue_par) values (%s, %s, %s, true, %s, %s)",
              (tid, niveau, motif, jour, u["id"]))
     return vue_profil(t, jour)
+
+
+def profil_approuver(u: dict, tid: int) -> dict:
+    """Admission d'un nouveau client à risque élevé : approbation au niveau hiérarchique approprié (Instr. BCC 15, art. 33, al. 2),
+    par une autre personne que celle qui a évalué (Instr. BCC 008, art. 66). Mêmes règles que web/src/donnees/api.ts (profilsRisque.approuver)."""
+    exiger(u)
+    t = une("select id, numero, statut from tiers where id = %s and institution_id = %s for update", (tid, u["institution_id"]))
+    if not t or t["statut"] != "a_viser":
+        raise ErreurMetier("Ce client n'est pas en attente de visa.")
+    p = une("select * from profil_risque where tiers_id = %s order by evalue_le desc, id desc limit 1", (tid,))
+    if not p or p["niveau"] != "eleve":
+        raise ErreurMetier("Approbation de l'admission : seulement pour un client dont le profil en cours est de niveau Élevé (Instr. BCC 15, art. 33, al. 2).")
+    if p["admission_approuvee_par"]:
+        raise ErreurMetier("Admission déjà approuvée.")
+    if p["evalue_par"] == u["id"]:
+        raise ErreurMetier("Quatre yeux : l'approbation vient d'une autre personne que celle qui a évalué (Instr. BCC 008, art. 66).")
+    jour = _jour(u)
+    executer("update profil_risque set admission_approuvee_par = %s, admission_approuvee_le = %s where id = %s", (u["id"], jour, p["id"]))
+    return vue_profil(t, jour)
+
+
+def exiger_profil_admission(tid: int) -> None:
+    """Appelé par le visa (S40) : le profil de risque est évalué avant l'entrée en relation (loi 22/068, art. 47, al. 1) ; au niveau Élevé,
+    l'admission est approuvée (Instr. BCC 15, art. 33, al. 2), sauf la personne exposée déjà autorisée par la conformité (art. 64)"""
+    p = une("select niveau, admission_approuvee_par from profil_risque where tiers_id = %s order by evalue_le desc, id desc limit 1", (tid,))
+    if not p:
+        raise ErreurMetier("Profil de risque : à évaluer avant le visa (Conformité > Lutte anti-blanchiment, onglet Vigilance, Profils de risque ; "
+                           "Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47).")
+    if p["niveau"] == "eleve" and not p["admission_approuvee_par"] and not ppe_active(tid):
+        raise ErreurMetier("Risque élevé : l'admission attend l'approbation (Conformité > Lutte anti-blanchiment, onglet Vigilance, Profils de risque, "
+                           "bouton Approuver l'admission ; Instr. BCC 15, art. 33, al. 2).")

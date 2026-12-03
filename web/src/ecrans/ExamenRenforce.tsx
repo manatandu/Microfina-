@@ -252,7 +252,7 @@ function PersonnesExposees({ jour }: { jour: string }) {
 
 type Profil = Awaited<ReturnType<typeof api.conformite.profils>>[number];
 const NIVEAUX = [["", ""], ["faible", "Faible"], ["moyen", "Moyen"], ["eleve", "Élevé"]] as const;
-/** Écart E08 : profil de risque de chaque client visé, évalué chaque semestre (Instr. BCC 15, art. 28), données d'identification revues (art. 27 et 51).
+/** Écart E08 : profil de risque de chaque client, évalué avant le visa (Instr. BCC 15, art. 33, al. 2) puis chaque semestre (Instr. BCC 15, art. 28), données d'identification revues (art. 27 et 51).
  *  La personne politiquement exposée est en niveau Élevé (art. 41). Chaque évaluation est gardée. */
 function ProfilsRisque() {
   const [filtre, setFiltre] = useState<"echues" | "tous">("echues");
@@ -267,6 +267,11 @@ function ProfilsRisque() {
   const fermer = () => { setChoisi(null); setRelu((v) => v + 1); };
   const evaluer = () => choisi && setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
     try { setChoisi(await api.conformite.evaluerProfil(choisi.tiersId, f)); setF({ ...f, motif: "", donneesRevues: false }); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+    catch (x) { setBoite({ type: "erreur", message: message(x) }); }
+  } });
+  // Instr. BCC 15, art. 33, al. 2 : admission du nouveau client à risque élevé approuvée par une autre personne que l'évaluateur (Instr. BCC 008, art. 66)
+  const approuver = () => choisi && setBoite({ type: "confirmation", message: "Voulez-vous vraiment approuver l'admission de ce client ?", oui: async () => {
+    try { setChoisi(await api.conformite.approuverAdmission(choisi.tiersId)); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
     catch (x) { setBoite({ type: "erreur", message: message(x) }); }
   } });
   return (
@@ -292,6 +297,7 @@ function ProfilsRisque() {
       <Fiche titre={choisi ? `Profil de risque : ${choisi.client}` : ""} ouverte={!!choisi} fermer={fermer}>
         {choisi && <Formulaire className="pile" envoyer={evaluer}>
           {choisi.evalueLe && <p>Niveau en cours : <strong>{choisi.niveauLibelle}</strong>, évalué le <span className="chiffres">{fr(choisi.evalueLe)}</span> par {choisi.evaluePar}. Motif : {choisi.motif}</p>}
+          {choisi.admissionApprouveePar && <p>Admission approuvée par {choisi.admissionApprouveePar} le <span className="chiffres">{fr(choisi.admissionApprouveeLe)}</span></p>}
           <fieldset className="pile cadre-champs">
             <legend>Évaluation</legend>
             <Champ libelle="Niveau de risque : *">{(p) => <select {...p} className="saisie" value={f.niveau} onChange={(e) => setF({ ...f, niveau: e.target.value })}>{NIVEAUX.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}</Champ>
@@ -300,6 +306,7 @@ function ProfilsRisque() {
           </fieldset>
           <div className="actions-onglets">
             <button className="bouton" type="submit">Enregistrer</button>
+            {choisi.statutClient === "a_viser" && choisi.niveau === "eleve" && !choisi.admissionApprouveePar && <button className="bouton" type="button" onClick={approuver}>Approuver l'admission</button>}
             <button className="bouton secondaire" type="button" onClick={fermer}>Fermer</button>
           </div>
         </Formulaire>}

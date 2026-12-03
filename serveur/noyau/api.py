@@ -3299,6 +3299,11 @@ def conformite_profil_evaluer(request, tid: int, corps: dict = Body(...)):
     return conf.profil_evaluer(u(request), tid, corps)
 
 
+@api.post("/conformite/profils/{tid}/approbation")
+def conformite_profil_approuver(request, tid: int):
+    return conf.profil_approuver(u(request), tid)
+
+
 @api.get("/conformite/examens/{eid}/rapport")
 def conformite_rapport(request, eid: int):
     return conf.rapport(u(request), eid)

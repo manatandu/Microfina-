@@ -538,6 +538,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       rapportAtypiques: (du: string, au: string) => get(`/conformite/atypiques/rapport?du=${du}&au=${au}`),
       profils: (filtre = "echues") => get(`/conformite/profils?filtre=${filtre}`),
       evaluerProfil: (tid: number, d: object) => post(`/conformite/profils/${tid}`, d),
+      approuverAdmission: (tid: number) => post(`/conformite/profils/${tid}/approbation`, {}),
       cip: (du: string, au: string, statut = "") => get(`/conformite/cip?du=${du}&au=${au}&statut=${statut}`),
       declarerCip: (d: object) => post("/conformite/cip/declarations", d),
       noterConsultationCip: (d: object) => post("/conformite/cip/consultations", d),

@@ -1,10 +1,11 @@
 """La tranche verticale par HTTP, comme les écrans l'appelleront. Mêmes scénarios que web/src/donnees/api.test.ts."""
 import json
+import re
 import uuid
 
 import pytest
 from django.core.management import call_command
-from django.test import Client
+from django.test import Client as ClientHttp
 
 pytestmark = pytest.mark.django_db(transaction=False)
 H = {"HTTP_X_LIKELEMBA": "1", "content_type": "application/json"}
@@ -32,6 +33,23 @@ def sans_donnees_demo():
     for t in ("paie_grille_salariale", "paie_rubrique", "paie_grille", "paie_categorie", "paie_classe", "paie_echelon", "paie_grande_famille", "paie_grande_rubrique",
               "paie_type_grille", "paie_type_retenue", "immo_famille", "immo_type", "immo_utilisation", "immo_categorie", "immo_localisation", "taxe"):
         executer(f"delete from {t}")
+
+
+def profiler(tid: int, niveau: str = "faible"):
+    """Profil de risque évalué avant le visa (Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1), posé s'il manque, comme la conformité l'aurait fait"""
+    from noyau.bd import executer
+    executer("""insert into profil_risque (tiers_id, niveau, motif, donnees_revues, evalue_le, evalue_par)
+                select t.id, %s, 'Essai', true, coalesce(t.date_demande, current_date), t.cree_par from tiers t
+                where t.id = %s and not exists (select 1 from profil_risque r where r.tiers_id = t.id)""", (niveau, tid))
+
+
+class Client(ClientHttp):
+    """Chaque visa d'un client trouve son profil de risque déjà évalué (profiler). Les essais de la règle elle-même passent profil=False."""
+    def post(self, path, data=None, *a, profil=True, **k):
+        m = re.fullmatch(r"/api/tiers/(\d+)/visa", path)
+        if m and profil:
+            profiler(int(m.group(1)))
+        return super().post(path, data, *a, **k)
 
 
 def connecter(c: Client, login: str):
@@ -567,6 +585,45 @@ def test_visa_client(clients, journee):
     v = r.json()
     assert (v["statut"], v["dateVisa"], v["intitule"], v["premierDepot"]) == ("actif", "2026-11-05", "TSHALA", 300000)
     assert "pas en attente" in refus({})
+
+
+def test_profil_avant_visa(clients, journee):
+    """Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1 : le profil de risque est évalué avant le visa ; au niveau Élevé, l'admission est approuvée
+    par une autre personne que l'évaluateur (Instr. BCC 008, art. 66) ; la personne exposée déjà autorisée par la conformité (art. 64) n'attend pas d'autre approbation"""
+    from noyau.bd import executer
+    agent, chef, conf, compta = clients["agent"], clients["chef"], clients["conf"], clients["compta"]
+    nouveau = lambda nom, numero, **x: agent.post("/api/tiers", {**FICHE, "nom": nom, "pieceType": "Passeport", "pieceNumero": numero, **x}, **H).json()
+    viser = lambda t: chef.post(f"/api/tiers/{t['id']}/visa", {}, profil=False, **H)
+    evaluer = lambda t, niveau: conf.post(f"/api/conformite/profils/{t['id']}", {"niveau": niveau, "motif": "Essai", "donneesRevues": True}, **H)
+    approuver = lambda c, t: c.post(f"/api/conformite/profils/{t['id']}/approbation", {}, **H)
+    # sans profil : refusé ; le client à viser figure dans les revues échues, à évaluer
+    a = nouveau("Faible", "PR-1")
+    r = viser(a); assert r.status_code == 422 and "Profil de risque : à évaluer avant le visa" in r.json()["message"], r.content
+    x = next(x for x in conf.get("/api/conformite/profils", **H).json() if x["tiersId"] == a["id"])
+    assert (x["niveau"], x["statutClient"], x["echue"]) == ("", "a_viser", True)
+    # Faible : visa accepté ; l'approbation ne vaut que pour un profil Élevé
+    assert evaluer(a, "faible").status_code == 200
+    assert "niveau Élevé" in approuver(conf, a).json()["message"]
+    assert viser(a).json()["statut"] == "actif"
+    # Élevé : visa refusé ; l'évaluateur n'approuve pas lui-même ; sans le droit SC01 : 403 ; un autre titulaire de SC01 approuve ; le visa passe
+    b = nouveau("Eleve", "PR-2")
+    assert evaluer(b, "eleve").status_code == 200
+    r = viser(b); assert r.status_code == 422 and "Risque élevé : l'admission attend l'approbation" in r.json()["message"], r.content
+    assert "Quatre yeux" in approuver(conf, b).json()["message"]
+    assert approuver(compta, b).status_code == 403
+    executer("insert into profil_droit (profil_id, droit_code) select id, 'SC01' from profil where code = 'comptable'")
+    v = approuver(compta, b).json()
+    assert (v["niveauLibelle"], v["admissionApprouveePar"], v["admissionApprouveeLe"]) == ("Élevé", "Patrick Lumbala", "2026-11-05"), v
+    assert "déjà approuvée" in approuver(compta, b).json()["message"]
+    assert viser(b).json()["statut"] == "actif"
+    assert "pas en attente de visa" in approuver(compta, b).json()["message"]
+    # personne exposée autorisée par la conformité (art. 64) : profil Élevé, visa sans autre approbation
+    c = nouveau("Expose", "PR-3", personneExposee=True)
+    assert evaluer(c, "eleve").status_code == 200
+    assert conf.post(f"/api/conformite/ppe/{c['id']}", {"fonction": "Député provincial", "originePatrimoine": "Indemnités", "categorie": "nationale",
+                                                         "qualite": "Membre du Parlement national ou Assemblée provinciale"}, **H).status_code == 200
+    assert compta.post(f"/api/conformite/ppe/{c['id']}", {"autoriser": True}, **H).json()["autorisePar"]
+    assert viser(c).json()["statut"] == "actif"
 
 
 def test_mise_a_jour_client(clients, journee):

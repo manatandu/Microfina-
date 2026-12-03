@@ -474,6 +474,15 @@ const OUT = process.argv[2];
   await p.locator('fieldset', { hasText: 'Copie du registre' }).locator('input[type=file]').setInputFiles({ name: 'registre.png', mimeType: 'image/png', buffer: copie });
   await p.getByRole('img', { name: 'Aperçu : Copie des statuts' }).waitFor(); await etape('06a3-copie-statuts');
   await p.getByRole('button', { name: 'Valider les Modifications' }).click(); await ok();
+  // Profil de risque évalué par la conformité avant le visa (Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1)
+  await login('Ruth Ngoy'); await aller('/clients/sc01'); await p.getByRole('tab', { name: 'Vigilance' }).click(); await p.getByLabel('Liste :').selectOption('profils');
+  for (const nom of ['Tshala', 'Mamans', 'Boulangerie']) {
+    await p.getByRole('row').filter({ hasText: nom }).first().click(); const fp = p.getByRole('dialog', { name: /^Profil de risque : / });
+    await fp.getByLabel('Niveau de risque : *').selectOption('faible'); await fp.getByLabel('Motif : *').fill('Activité connue, opérations régulières');
+    await fp.getByLabel("Données d'identification revues").check(); await fp.getByRole('button', { name: 'Enregistrer' }).click(); await oui();
+    await fp.getByText(/Niveau en cours : Faible/).waitFor(); await fp.getByRole('button', { name: 'Fermer' }).click();
+  }
+  await login('J.-P. Mukendi');
   // Membres à viser (plan d'allègement, point 3.6) : une file ; un nouveau membre s'y vise, son contrat s'imprime, ses frais d'adhésion se modifient
   await aller('/clients/s40'); const file = p.getByRole('table', { name: 'Ce qui attend' });
   for (const [i, nom] of ['Tshala', 'Mamans', 'Boulangerie'].entries()) {

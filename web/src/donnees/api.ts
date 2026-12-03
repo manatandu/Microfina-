@@ -1036,6 +1036,7 @@ const tiers = {
     const depot = v.premierDepot ?? t.premierDepot;
     if (!Number.isInteger(depot) || depot < 0) throw new ErreurMetier("Premier dépôt invalide.");
     exigerAutorisationPpe(t.id);   // écart E02 : Instr. BCC 15, art. 64
+    exigerProfilAdmission(t.id);   // Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1
     exigerCorrespondancesExaminees(t.id);   // A13 : listes de gel (loi 22/068, art. 158 bis)
     // Écart E03 (décision du porteur, 15/11/2026) : pas de visa d'une personne physique sans copie de sa pièce d'identité (Instr. BCC 15, art. 12 et 29)
     if (t.type === "physique") {   // art. 12 al. 2 et 3 : pièce et preuve de l'adresse ; art. 10 : avant d'entrer en relation ; art. 29 : copies gardées
@@ -5891,13 +5892,23 @@ const ppe = {
 // Écart E08 : profil de risque (Instr. BCC 15, art. 28 : évalué chaque semestre ; art. 27 et 51 : données revues ; art. 41 : PPE). Mêmes règles que noyau/conformite.py.
 const NIVEAUX_RISQUE: Record<string, string> = { faible: "Faible", moyen: "Moyen", eleve: "Élevé" };
 const jourConformite = () => journees.courante()?.date ?? aujourdhui();
+const profilEnCours = (tid: number) => E.profilsRisque.filter((x) => x.tiersId === tid).sort((a, b) => b.evalueLe.localeCompare(a.evalueLe) || b.id - a.id)[0];
 const vueProfil = (t: Tiers, jour: string) => {
-  const p = E.profilsRisque.filter((x) => x.tiersId === t.id).sort((a, b) => b.evalueLe.localeCompare(a.evalueLe) || b.id - a.id)[0];
+  const p = profilEnCours(t.id);
   const prochaine = p ? ajouterMois(p.evalueLe, 6) : "";
   return { tiersId: t.id, membre: t.numero, client: titulaire(t), exposee: ppeActive(t.id), niveau: p?.niveau ?? "", niveauLibelle: NIVEAUX_RISQUE[p?.niveau ?? ""] ?? "",
     motif: p?.motif ?? "", evalueLe: p?.evalueLe ?? "", evaluePar: E.utilisateurs.find((u) => u.id === p?.evaluePar)?.nom ?? "", prochaineRevue: prochaine, echue: !p || prochaine <= jour,
-    signaux: signauxProfil(t, jour) };
+    signaux: signauxProfil(t, jour), statutClient: t.statut, admissionApprouveePar: E.utilisateurs.find((u) => u.id === p?.admissionApprouveePar)?.nom ?? "",
+    admissionApprouveeLe: p?.admissionApprouveeLe ?? "" };
 };
+/** Visa (S40) : profil évalué avant l'entrée en relation (loi 22/068, art. 47, al. 1) ; niveau Élevé, admission approuvée (Instr. BCC 15, art. 33, al. 2),
+ *  sauf la personne exposée déjà autorisée par la conformité (art. 64). Comme le serveur (exiger_profil_admission). */
+function exigerProfilAdmission(tid: number) {
+  const p = profilEnCours(tid);
+  if (!p) throw new ErreurMetier("Profil de risque : à évaluer avant le visa (Conformité > Lutte anti-blanchiment, onglet Vigilance, Profils de risque ; Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47).");
+  if (p.niveau === "eleve" && !p.admissionApprouveePar && !ppeActive(tid))
+    throw new ErreurMetier("Risque élevé : l'admission attend l'approbation (Conformité > Lutte anti-blanchiment, onglet Vigilance, Profils de risque, bouton Approuver l'admission ; Instr. BCC 15, art. 33, al. 2).");
+}
 /** A10 : vigilance renforcée (Instr. BCC 15, art. 39) : boîte postale ; adresse changée plusieurs fois en douze mois. Comme le serveur (signaux_profil). */
 function signauxProfil(t: Tiers, jour: string) {
   const s: string[] = [];
@@ -5910,13 +5921,13 @@ function signauxProfil(t: Tiers, jour: string) {
 const profilsRisque = {
   lister(filtre = "echues") {
     lectureAdmin(["SC01"]); const jour = jourConformite();
-    const vues = E.tiers.filter((t) => t.statut === "actif" || t.statut === "modifie_a_revalider").sort((a, b) => a.numero.localeCompare(b.numero)).map((t) => vueProfil(t, jour));
+    const vues = E.tiers.filter((t) => t.statut === "a_viser" || t.statut === "actif" || t.statut === "modifie_a_revalider").sort((a, b) => a.numero.localeCompare(b.numero)).map((t) => vueProfil(t, jour));
     return filtre === "echues" ? vues.filter((v) => v.echue) : vues;
   },
   evaluer(tid: number, d: { niveau?: string; motif?: string; donneesRevues?: boolean }) {
     const u = exiger();
     const t = E.tiers.find((x) => x.id === tid);
-    if (!t || (t.statut !== "actif" && t.statut !== "modifie_a_revalider")) throw new ErreurMetier("Client introuvable ou pas encore visé.");
+    if (!t || (t.statut !== "a_viser" && t.statut !== "actif" && t.statut !== "modifie_a_revalider")) throw new ErreurMetier("Client introuvable.");   // à viser : évalué avant le visa (art. 33, al. 2)
     const niveau = d.niveau ?? "", motif = (d.motif ?? "").trim();
     const manque = ([[niveau in NIVEAUX_RISQUE, "Niveau de risque"], [motif, "Motif"]] as const).filter(([v]) => !v).map(([, n]) => n);
     if (manque.length) throw new ErreurMetier(`À remplir (Instr. BCC 15, art. 28) : ${manque.join(", ")}.`);
@@ -5925,6 +5936,18 @@ const profilsRisque = {
     const jour = jourConformite();
     E.profilsRisque.push({ id: Math.max(0, ...E.profilsRisque.map((x) => x.id)) + 1, tiersId: tid, niveau: niveau as "faible" | "moyen" | "eleve", motif, evalueLe: jour, evaluePar: u.id });
     enregistrer(); return vueProfil(t, jour);
+  },
+  /** Admission d'un nouveau client à risque élevé : approbation (Instr. BCC 15, art. 33, al. 2) par une autre personne que l'évaluateur (Instr. BCC 008, art. 66) */
+  approuver(tid: number) {
+    const u = exiger();
+    const t = E.tiers.find((x) => x.id === tid);
+    if (!t || t.statut !== "a_viser") throw new ErreurMetier("Ce client n'est pas en attente de visa.");
+    const p = profilEnCours(tid);
+    if (!p || p.niveau !== "eleve") throw new ErreurMetier("Approbation de l'admission : seulement pour un client dont le profil en cours est de niveau Élevé (Instr. BCC 15, art. 33, al. 2).");
+    if (p.admissionApprouveePar) throw new ErreurMetier("Admission déjà approuvée.");
+    if (p.evaluePar === u.id) throw new ErreurMetier("Quatre yeux : l'approbation vient d'une autre personne que celle qui a évalué (Instr. BCC 008, art. 66).");
+    const jour = jourConformite();
+    Object.assign(p, { admissionApprouveePar: u.id, admissionApprouveeLe: jour }); enregistrer(); return vueProfil(t, jour);
   },
 };
 // Écart E16 : retenues à reverser (arrêté 008/2025, art. 2 : au plus tard le 15 du mois suivant ; loi 23/053, art. 120). Mêmes règles que noyau/retenues.py.
@@ -7027,6 +7050,7 @@ const conformite = {
   rapportAtypiques: (du: string, au: string) => { lectureAdmin(["SC01"]); return atypiques.rapport(du, au); },
   profils: (filtre = "echues") => profilsRisque.lister(filtre),
   evaluerProfil: (tid: number, d: Parameters<typeof profilsRisque.evaluer>[1]) => profilsRisque.evaluer(tid, d),
+  approuverAdmission: (tid: number) => profilsRisque.approuver(tid),
   cip: (du: string, au: string, statut = "") => cip.evenements(du, au, statut),
   declarerCip: (d: Parameters<typeof cip.declarer>[0]) => cip.declarer(d),
   noterConsultationCip: (d: Parameters<typeof cip.noterConsultation>[0]) => cip.noterConsultation(d),
@@ -7461,6 +7485,9 @@ export function preparerDemo() {
     for (const [nom, prenom, sexe, naissance] of [["Mbuyamba", "Thérèse", "F", "1990-03-14"], ["Ngoyi", "Fabrice", "M", "1985-07-02"]] as const)
       tiers.creerProspect({ nom, prenom, sexe, naissance, lieuNaissance: "Kinshasa", profession: "Commerçant", pays: "République démocratique du Congo", ville: "Kinshasa",
         quartier: "Matete", rue: "", email: "", bp: "", telephoneFixe: "", telephone: "" });
+    // Profil de risque évalué par la conformité avant le visa (Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1)
+    comme("rngoy");
+    for (const id of [...ids, ...entreprises, ...groupes]) profilsRisque.evaluer(id, { niveau: "faible", motif: "Activité connue, opérations régulières", donneesRevues: true });
     // Visa du chef d'agence (S40)
     comme("jpmukendi");
     for (const id of [...ids, ...entreprises, ...groupes]) tiers.viser(id, { dateVisa: "2026-11-05" });
