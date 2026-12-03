@@ -5429,6 +5429,42 @@ describe("journée de guichet", () => {
     const r = await api.creancesRadiees.rentree(cid, { compteId: k.id, montant: 500000, ordreClient: "Ordre écrit" });
     expect(r[0]!.reste).toBe(1500000);
   });
+  it("plafond des personnes apparentées dépassé : noté, refusé ou couvert par la BCC (V038-3 ; Instr. BCC 008, art. 43 et 49)", async () => {
+    const did = await demandeVerifiee();
+    await connecter("jpmukendi");
+    _etat().tiers.find((t) => t.id === 1)!.apparente = "administrateur";
+    arreterFondsPropres("2026-10-31", 400000000);   // 20 % = 800 000 CDF, sous le crédit de 1 000 000 CDF
+    await expect(api.dossiers.approuver(did, { montantApprouve: 100000000, ...DECISION, accordConseilRef: "CA/2026/9", accordBccRef: "BCC/2026/77" })).rejects.toThrow("art. 25");
+    const note = (_etat().incidents ?? []).filter((x) => x.description.startsWith("Plafond des personnes apparentées dépassé, client 0412-000318 : 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25)"));
+    expect(note.map((x) => [x.description.endsWith(". Référence BCC : BCC/2026/77"), x.devise, x.montant! >= 100000000, x.origine])).toEqual([[true, "CDF", true, "automatique"]]);
+    _etat().tiers.find((t) => t.id === 1)!.apparente = null;
+    arreterFondsPropres("2026-10-31", 100000000000);
+    expect((await api.dossiers.approuver(did, { montantApprouve: 100000000, ...DECISION })).statut).toBe("mise_en_place");
+    expect((_etat().incidents ?? []).filter((x) => x.description.startsWith("Plafond des personnes apparentées"))).toHaveLength(1);
+  });
+
+  it("normes prudentielles surveillées à la fermeture de la journée (V038-3 ; Instr. BCC 008, art. 49) : une alerte par norme non respectée, sans doublon", async () => {
+    const { j, s } = await journeeOuverte();
+    const E = _etat();
+    E.institution.profil = "societe_microfinance";   // capital libéré loin des 700 000 USD (Instr. BCC 0010, art. 4)
+    for (const d of ["CDF", "USD"] as const) await api.caisses.saisirBilletage(s.id, d, await api.caisses.theorique(s.id, d));
+    await connecter("jpmukendi");
+    for (const b of await api.caisses.aValider()) await api.caisses.validerBilletage(b.id);
+    expect((await api.journees.fermer(j.id)).statut).toBe("fermee");
+    await connecter("plumbala");
+    const ko = (await api.normes.etat({ date: "2026-11-05" })).normes.filter((n) => n.applicable && n.respect === false).map((n) => `Norme prudentielle non respectée : ${n.libelle} (${n.reference})`);
+    const ouverts = () => (E.incidents ?? []).filter((x) => x.description.startsWith("Norme prudentielle non respectée : ") && !x.regulariseLe).map((x) => x.description);
+    expect(ko).toContain("Norme prudentielle non respectée : Capital social libéré / capital minimum (Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3)");
+    expect(ouverts().sort()).toEqual([...ko].sort());
+    await connecter("jpmukendi");
+    const j2 = await api.journees.ouvrir("2026-11-06");
+    expect((await api.journees.fermer(j2.id)).statut).toBe("fermee");
+    expect(ouverts().sort()).toEqual([...ko].sort());   // encore ouvertes : pas de doublon
+    const j3 = await api.journees.ouvrir("2026-11-09");
+    E.coursListe = [];                                   // calcul impossible : la journée se ferme quand même
+    expect((await api.journees.fermer(j3.id)).statut).toBe("fermee");
+  });
+
   it("incidents et dépassements (B17 ; Instr. BCC 008, art. 43 et 49) : déclaration, traitement tracé, régularisation", async () => {
     await journeeOuverte(); await connecter("jpmukendi");
     await expect(api.incidents.declarer({ type: "incident_operationnel", description: " " })).rejects.toThrow("Description");

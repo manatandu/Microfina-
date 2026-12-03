@@ -170,7 +170,7 @@ OBJETS_AUDIT = {
     "profil": "Profil", "profil_droit": "Droit d'un profil", "utilisateur": "Utilisateur", "utilisateur_profil": "Profil d'un utilisateur",
     "delegation": "Délégation", "banque": "Banque", "compte_bancaire": "Compte bancaire", "type_procuration": "Type de procuration",
     "paie_bareme": "Barème de paie", "paie_rubrique": "Rubrique de paie", "immo_categorie": "Catégorie d'immobilisation",
-    "immo_coefficient": "Coefficient d'amortissement"}
+    "immo_coefficient": "Coefficient d'amortissement", "incident": "Incident ou dépassement"}
 ACTIONS_AUDIT = {"ajout": "Ajout", "modification": "Modification", "suppression": "Suppression"}
 _NOMS = ("libelle", "nom", "designation", "code", "numero", "droit_code", "login", "devise", "cle")
 

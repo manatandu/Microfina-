@@ -447,6 +447,11 @@ def fermer_journee(u: dict, jid: int) -> dict:
     from .comptabilisation import passer
     passer(u, j)                       # écritures laissées en attente par la Banque, avec leur N° de pièce (registre S111-4)
     executer("update journee_comptable set statut = 'fermee', fermee_par = %s, fermee_le = now() where id = %s", (u["id"], jid))
+    from .normes import surveiller
+    try:
+        surveiller(u, j["date_comptable"])     # normes prudentielles à la date de la journée fermée (Instr. BCC 008, art. 49 ; registre T272)
+    except ErreurMetier:
+        pass                                   # un calcul impossible (cours manquant, par exemple) ne bloque pas la fermeture
     return vue_journee(une("select * from journee_comptable where id = %s", (jid,)))
 
 

@@ -8190,6 +8190,10 @@ def test_incidents_et_depassements(clients, journee):
     r = chef.post(route, {"traitement": "Encours ramené sous le plafond", "regularise": True}, **H).json()
     y = next(z for z in r["incidents"] if z["id"] == x["id"])
     assert (y["traitement"], y["regulariseLe"]) == ("Encours ramené sous le plafond", "2026-11-05")
+    # V038-3 : le traitement va au journal d'audit, avant et après (Instr. BCC 008, art. 49 : « en assurant leur traçabilité »)
+    au = lignes_bd("""select avant->>'traitement' as a, apres->>'traitement' as t, apres->>'regularise_le' as r from journal_audit
+                      where objet = 'incident' and objet_id = %s and action = 'modification'""", (str(x["id"]),))
+    assert au == [(None, "Encours ramené sous le plafond", "2026-11-05")]
     assert "déjà régularisé" in chef.post(route, {"traitement": "x"}, **H).json()["message"]
     assert clients["caisse"].get("/api/conformite/incidents", **H).status_code == 403
     # Incident de paiement (loi 18/019, art. 79, 1° ; Instr. BCC 52, art. 11 et 18) : client, compte, instrument, motif ; donneur d'ordre informé sous deux jours ouvrables
@@ -8212,6 +8216,43 @@ def test_incidents_et_depassements(clients, journee):
     r = chef.post(route, {"traitement": "Ordre annulé", "regularise": True}, **H).json()
     y = next(z for z in r["incidents"] if z["id"] == p["id"])
     assert (y["donneurInformeLe"], y["donneurInformeMoyen"], y["regulariseLe"], y["enRetard"]) == ("2026-11-05", "Lettre recommandée", "2026-11-05", False)
+
+
+def test_surveillance_des_limites(clients, journee, monkeypatch):
+    """V038-3 : les limites se surveillent de manière automatisée et leurs dépassements donnent une alerte (Instr. BCC 008, art. 43 et 49 ; T272) :
+    le plafond des personnes apparentées dépassé se note, refusé ou couvert par la BCC ; à la fermeture de chaque journée, chaque norme prudentielle
+    applicable non respectée se note une fois tant qu'elle reste ouverte ; un calcul impossible ne bloque pas la fermeture"""
+    from noyau import normes
+    from noyau.bd import ErreurMetier, executer
+    chef = clients["chef"]
+    _, did, k = demande_verifiee(clients)
+    executer("update tiers set apparente = 'administrateur' where id = %s", (k,))
+    arreter_fonds_propres("2026-10-31", 400000000)            # 20 % = 800 000 CDF, sous le crédit de 1 000 000 CDF
+    a = {"montantApprouve": 100000000, **DECISION, "accordConseilRef": "CA/2026/9", "accordBccRef": "BCC/2026/77"}
+    assert "art. 25" in chef.post(f"/api/credit/dossiers/{did}/approbation", a, **H).json()["message"]
+    note = lignes_bd("select description, montant, devise from incident where description like %s", ("Plafond des personnes apparentées dépassé, client 0412-000318 :%BCC/2026/77",))
+    assert len(note) == 1 and note[0][0].startswith("Plafond des personnes apparentées dépassé, client 0412-000318 : 20 % des fonds propres prudentiels "
+                                                    "(Instr. BCC 002, art. 25)") and note[0][0].endswith(". Référence BCC : BCC/2026/77")
+    assert note[0][1] >= 100000000 and note[0][2].strip() == "CDF"
+    # fermeture de la journée : les normes non respectées à sa date se notent. Société de microfinance : son capital libéré (compte 100) est loin
+    # des 700 000 USD (Instr. BCC 0010, art. 4)
+    executer("update institution set profil = 'societe_microfinance'")
+    comptabiliser_journee(clients, journee)
+    ko = [f"Norme prudentielle non respectée : {n['libelle']} ({n['reference']})" for n in
+          clients["compta"].get("/api/comptabilite/normes-prudentielles?date=2026-11-05", **H).json()["normes"] if n["applicable"] and n["respect"] is False]
+    ouverts = lambda: [r[0] for r in lignes_bd("select description from incident where description like %s and regularise_le is null", ("Norme prudentielle non respectée : %",))]
+    assert "Norme prudentielle non respectée : Capital social libéré / capital minimum (Instr. BCC 0010, art. 2 et 4 ; Instr. BCC 002, art. 3)" in ko
+    assert all(ouverts().count(x) == 1 for x in ko)
+    # seconde fermeture : pas de doublon tant que l'incident reste ouvert
+    j2 = chef.post("/api/journees", {"date": "2026-11-06"}, **H).json()
+    assert chef.post(f"/api/journees/{j2['id']}/fermeture", **H).json()["statut"] == "fermee"
+    assert all(ouverts().count(x) == 1 for x in ko)
+    # un calcul impossible ne bloque pas la fermeture
+    def impossible(u, p):
+        raise ErreurMetier("Cours du jour manquant.")
+    monkeypatch.setattr(normes, "etat", impossible)
+    j3 = chef.post("/api/journees", {"date": "2026-11-09"}, **H).json()
+    assert chef.post(f"/api/journees/{j3['id']}/fermeture", **H).json()["statut"] == "fermee"
 
 
 # ---------- Plan d'allègement, lot 10 : les comptes de l'institution reçoivent les écritures ----------

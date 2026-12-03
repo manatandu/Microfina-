@@ -249,3 +249,13 @@ def etat(u, p) -> dict:
                  fusion=e["fusion"], etrangers=e["etrangers"])
     return {"date": au.isoformat(), "profil": profil, **x, "assuranceTresorerie": {"couverte": assuree, "assureur": (pol or {}).get("assureur") or "",
                                                                                 "police": (pol or {}).get("police") or "", "echeance": (pol or {}).get("echeance") or ""}}
+
+
+def surveiller(u, au: date) -> None:
+    """Les limites d'exposition se surveillent de manière automatisée ; un dépassement donne une alerte, son traitement est tracé (Instr. BCC 008, art. 43
+    et 49 ; registre T272) : à la fermeture de chaque journée, chaque norme applicable qui n'est pas respectée à cette date se note dans « Incidents et
+    dépassements » ; une norme encore ouverte ne se note pas deux fois"""
+    from .incidents import noter
+    for n in etat(u, {"date": au.isoformat()})["normes"]:
+        if n["applicable"] and n["respect"] is False:
+            noter(u, f"Norme prudentielle non respectée : {n['libelle']} ({n['reference']})")

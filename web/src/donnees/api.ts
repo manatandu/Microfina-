@@ -315,9 +315,19 @@ const journees = {
     if (bloquants.length) throw new ErreurMetier(`Fermeture impossible : ${bloquants.map((c) => c.titre.toLowerCase()).join(" ; ")}.`);
     const j = E.journees.find((x) => x.id === id)!;
     passerEnAttente(j);                // écritures laissées en attente par la Banque, avec leur N° de pièce (registre S111-4)
-    j.statut = "fermee"; j.fermeePar = E.session ?? undefined; j.fermeeLe = new Date().toISOString(); enregistrer(); return j;
+    j.statut = "fermee"; j.fermeePar = E.session ?? undefined; j.fermeeLe = new Date().toISOString();
+    surveillerNormes(j.date);          // normes prudentielles à la date de la journée fermée (Instr. BCC 008, art. 49 ; registre T272)
+    enregistrer(); return j;
   },
 };
+/** Les limites d'exposition se surveillent de manière automatisée ; un dépassement donne une alerte, son traitement est tracé (Instr. BCC 008, art. 43 et 49 ;
+ *  registre T272) : chaque norme applicable qui n'est pas respectée à la date se note dans « Incidents et dépassements », une seule fois tant qu'elle reste
+ *  ouverte ; un calcul impossible ne bloque pas la fermeture. Comme normes.surveiller */
+function surveillerNormes(au: string) {
+  try {
+    for (const n of etatNormes({ date: au }).normes) if (n.applicable && n.respect === false) noterIncident(`Norme prudentielle non respectée : ${n.libelle} (${n.reference})`);
+  } catch (e) { if (!(e instanceof ErreurMetier)) throw e; }
+}
 
 // ---------- S111 : Comptabilité > Comptabilisation (manuel p. 130 et 155). Mêmes règles que serveur/noyau/comptabilisation.py.
 // La comptabilisation passe les écritures en attente de la Banque (opérations validées S52, S53, S56 ; chèques encaissés S59 ; emprunts S61), puis ferme
@@ -3692,8 +3702,12 @@ function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: s
   const hors = (lien: Tiers["apparente"]) => !coopec && lien === "filiale_ec";
   if (apparente && !hors(E.tiers.find((y) => y.id === tid)?.apparente)) {
     const tot = encoursDossier(E.tiers.filter((y) => y.apparente && !hors(y.apparente)).map((y) => y.id)) + mCdf;
-    if (tot * 5 > fp.montant) throw new ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).");
-    if (coopec && tot * 5 > depotsMembres() && !bcc) throw new ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.");
+    const fonds = tot * 5 > fp.montant, depots = coopec && tot * 5 > depotsMembres();
+    const regles = [...(fonds ? ["20 % des fonds propres prudentiels (Instr. BCC 002, art. 25)"] : []), ...(depots ? ["20 % des dépôts des membres (loi 002/2002, art. 59, 4°)"] : [])];
+    // dépassement noté, qu'il soit refusé ou couvert par la BCC (Instr. BCC 008, art. 43 et 49). Comme le serveur
+    if (regles.length) noterIncident(`Plafond des personnes apparentées dépassé, client ${E.tiers.find((y) => y.id === tid)?.numero ?? ""} : ${regles.join(" ; ")}${bcc ? `. Référence BCC : ${bcc}` : ""}`, tot, "CDF");
+    if (fonds) throw new ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).");
+    if (depots && !bcc) throw new ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.");
   }
 }
 /** Instr. BCC 19, art. 23 : ni nouveau crédit ni renouvellement au commissaire aux comptes client à partir de la signature du mandat, ni crédit dans
