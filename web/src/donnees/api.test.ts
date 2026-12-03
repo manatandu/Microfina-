@@ -3009,6 +3009,18 @@ describe("journée de guichet", () => {
     expect([c.credit.numero, c.credit.statut, c.retenues.net]).toEqual(["0412/L001/00001", "debloque", 99000000]);
   });
 
+  it("V019-1 : frais du crédit figés à la mise en place, ceux du TEG ; une modification du produit ensuite ne les change pas (Instr. BCC 38, art. 3, al. 2 ; registre T351), comme le serveur", async () => {
+    const cid = await creditVise();
+    await connecter("jpmukendi");
+    const pid = _etat().credits.find((x) => x.id === cid)!.produitId;
+    await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, frais: [{ typeFrais: "Frais de dossier", nature: "Taux", valeur: 3, compte: "71520000" }] }, pid);
+    await connecter("bkasongo");
+    expect((await api.simulationCredit.simuler({ produitId: pid, montant: 100000000, duree: 12 })).frais).toBe(3000000);   // nouveau tarif
+    await connecter("engalula");
+    const d = await api.deblocage.detail(cid);
+    expect(d.retenues.frais).toEqual([{ libelle: "Frais de dossier", compte: "71520000", montant: 1000000 }]);   // pas 3 000 000
+    expect(d.retenues.net).toBe(99000000);
+  });
   it("fonds de solidarité mis en commun (plan d'allègement, point 10.4 ; registre T143) : au compte 172 de l'institution, sans compte du membre ni blocage, comme le serveur", async () => {
     await connecter("jpmukendi");
     const P = { ...PRODUIT_CREDIT, solidariteNature: "Taux", solidariteValeur: 1, solidariteDestination: "commun" };

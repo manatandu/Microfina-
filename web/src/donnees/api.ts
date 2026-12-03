@@ -3547,7 +3547,9 @@ const simulationCredit = {
       const l = { rang: k + 1, date: dateRangPlan(deblocage, code, nd + 1 + k), capitalDebut: reste, capital: c, interet: i + part[k]!, echeance: c + i + part[k]!, capitalFin: reste - c };
       reste -= c; return l;
     });
-    const frais = ((p.frais ?? []) as FraisProduit[]).reduce((s, f) => s + chargeCredit(f.nature, f.valeur, d.montant), 0);
+    // Lignes de frais du produit, figées sur le crédit à sa mise en place (Instr. BCC 38, art. 3, al. 2 ; registre T351)
+    const fraisLignes = ((p.frais ?? []) as FraisProduit[]).map((f) => ({ libelle: f.typeFrais, compte: f.compte, montant: chargeCredit(f.nature, f.valeur, d.montant) }));
+    const frais = fraisLignes.reduce((s, f) => s + f.montant, 0);
     const assurance = p.typeAssuranceId ? chargeCredit(p.assuranceNature, p.assuranceValeur, d.montant) : 0;
     const epargne = chargeCredit(p.epargneNature, p.epargneValeur, d.montant);
     const flux = [-(d.montant - frais - assurance - epargne), ...Array<number>(nd + n).fill(0)];
@@ -3558,7 +3560,7 @@ const simulationCredit = {
     return { produit: String(p.nom), devise: dv, periodicite: code, libellePeriodicite: per.libelle, modeCalcul: String(p.modeCalcul), modeDiffere: String(p.modeDiffere),
       tauxInteret: String(nb("tauxInteret")), tauxDiffere: String(nb("tauxDiffere")), montant: d.montant, duree: d.duree, differe, nombreTraites: n, dateDeblocage: deblocage,
       dateEffet: deblocage, dateDebut: dateRangPlan(deblocage, code, nd + 1), dateFin: echeancier[n - 1]!.date, echeanceConstante: a, echeanceMensuelle: Math.round(echeancier[0]!.echeance * den / 12),
-      totalInteret: echeancier.reduce((s, l) => s + l.interet, 0), interetDiffere, frais, assurance, epargneObligatoire: epargne,
+      totalInteret: echeancier.reduce((s, l) => s + l.interet, 0), interetDiffere, frais, fraisLignes, assurance, epargneObligatoire: epargne,
       tegR: t === null ? null : deux(t * den * 100), tegA: t === null ? null : deux(((1 + t) ** den - 1) * 100), tauxRegle: !!p.tauxRegle, echeancier };
   },
 };
@@ -3939,7 +3941,7 @@ function creerCreditDemande(x: DemandeCredit) {
     agentId: x.saisiPar, ligneBudgetId: lb?.id ?? null, ligneFinancement: lb ? `${String(lb.numero ?? "")} ${String(lb.libelle ?? "")}` : "", bailleur: "", structure: STRUCTURES[0]!,
     compteEpargneId: s.epargneObligatoire ? x.compteEpargneId ?? null : null, compteSolidariteId: fonds && p.solidariteDestination !== "commun" ? x.compteSolidariteId ?? null : null, epargneObligatoire: s.epargneObligatoire,
     fondsSolidarite: fonds, frais: s.frais, assurance: s.assurance, assureurId: p.typeAssuranceId ? x.assureurId ?? null : null, objetId: x.objetId!, usagePrecis: x.usagePrecis ?? "",
-    tegR: s.tegR, tegA: s.tegA, parts: x.parts, statut: "mis_en_place", misEnPlacePar: x.saisiPar, misEnPlaceLe: jourDossier(), debloqueLe: "",
+    tegR: s.tegR, tegA: s.tegA, parts: x.parts, fraisDetail: s.fraisLignes, statut: "mis_en_place", misEnPlacePar: x.saisiPar, misEnPlaceLe: jourDossier(), debloqueLe: "",
     echeancier: s.echeancier.map((l) => ({ rang: l.rang, date: l.date, capital: l.capital, interet: l.interet })) };
   E.credits.push(c); x.statut = "mise_en_place";
   E.visasCredit.push({ creditId: c.id, niveau: "responsable_credit", avis: "accepte", par: x.controlePar!, le: x.controleLe || jourDossier(), motif: "", referencePv: "", membres: [] },
@@ -4016,7 +4018,7 @@ const miseEnPlace = {
       ligneBudgetId: lb?.id ?? null, ligneFinancement: lb ? `${String(lb.numero ?? "")} ${String(lb.libelle ?? "")}` : "", bailleur: "", structure,
       compteEpargneId: s.epargneObligatoire ? d.compteEpargneId! : null, compteSolidariteId: a.fondsSolidarite && !a.fondsCommun ? d.compteSolidariteId! : null, epargneObligatoire: s.epargneObligatoire,
       fondsSolidarite: a.fondsSolidarite, frais: s.frais, assurance: s.assurance, assureurId: assureur, objetId: d.objetId!, usagePrecis: String(d.usagePrecis ?? "").trim().slice(0, 200), tegR: s.tegR, tegA: s.tegA, parts: x.parts,
-      statut: "mis_en_place", misEnPlacePar: u.id, misEnPlaceLe: jourDossier(), debloqueLe: "",
+      fraisDetail: s.fraisLignes, statut: "mis_en_place", misEnPlacePar: u.id, misEnPlaceLe: jourDossier(), debloqueLe: "",
       echeancier: s.echeancier.map((l) => ({ rang: l.rang, date: l.date, capital: l.capital, interet: l.interet })) };
     E.credits.push(c); x.statut = "mise_en_place"; enregistrer(); return vueCredit(c);
   },
@@ -4553,7 +4555,9 @@ function separerCredit(uid: number, tache: TacheCredit, demandeId: number | null
   for (const k of Object.keys(t) as TacheCredit[])
     if (k !== tache && t[k].includes(uid)) throw new ErreurMetier(`Séparation des tâches (Instr. BCC 008, art. 66) : vous avez déjà fait ${TACHES_CREDIT[k]} de ce crédit ; ${TACHES_CREDIT[tache]} revient à un autre utilisateur.`);
 }
-const fraisDuCredit = (c: CreditPret) => ((E.produitsCredit.find((p) => p.id === c.produitId)?.frais ?? []) as FraisProduit[])
+/** Lignes de frais figées sur le crédit à sa mise en place, celles qui ont servi au TEG (Instr. BCC 38, art. 3, al. 2 ; registre T351), comme le serveur
+ *  (deblocage.frais_du). Un crédit enregistré avant, dans le navigateur, reprend celles du produit, comme la reprise de la base (migration 0257). */
+const fraisDuCredit = (c: CreditPret) => c.fraisDetail ?? ((E.produitsCredit.find((p) => p.id === c.produitId)?.frais ?? []) as FraisProduit[])
   .map((f) => ({ libelle: f.typeFrais, compte: f.compte, montant: chargeCredit(f.nature, f.valeur, c.montant) }));
 const retenuesCredit = (c: CreditPret) => { const frais = fraisDuCredit(c);
   const total = frais.reduce((s, x) => s + x.montant, 0) + c.assurance + c.fondsSolidarite;   // épargne obligatoire déposée, non retenue (Instr. BCC 40, art. 10 ; T136)

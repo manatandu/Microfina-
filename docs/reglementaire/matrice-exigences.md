@@ -324,6 +324,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Réf. | Exigence | Module | Mise en œuvre | Statut |
 |---|---|---|---|---|
 | Instr. BCC 37, art. 2 et 3, annexe, point 1 ; loi 002/2002, art. 22, 2° et 5° | Ouverture de compte gratuite sans condition ; à l'adhésion, seuls la part sociale et le droit d'adhésion d'une coopérative | S16 Frais, S41 Frais liés, S73 et S56 Adhésion | frais.controler_frais et frais_lies ; contrainte frais_adhesion_gratuite (migration 0256) ; api.ts, controlerFrais et fraisLies (registre T350) | lu le 03/12/2026, en place |
+| Instr. BCC 38, art. 3, al. 2 | TEG calculé au plus tard à la signature du contrat, sur les éléments connus et certains à cette date | Crédit (S89, S75, S54, S105) | Lignes de frais figées sur le crédit à la mise en place (colonne frais_detail, migration 0257) ; déblocage, écriture et contrat les reprennent (registre T351) | Conforme |
 
 ## Sources retenues (21/11/2026)
 

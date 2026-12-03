@@ -101,7 +101,10 @@ def simuler(u, d) -> dict:
         lignes.append({"rang": k + 1, "date": date_rang(deblocage, code, nd + 1 + k).isoformat(), "capitalDebut": reste, "capital": c,
                        "interet": i + part_differe[k], "echeance": c + i + part_differe[k], "capitalFin": reste - c})
         reste -= c
-    frais = sum(charge(f["nature"], f["valeur"], montant) for f in lire("select nature, valeur from produit_credit_frais where produit_id = %s", (p["id"],)))
+    # Lignes de frais du produit, figées sur le crédit à sa mise en place (Instr. BCC 38, art. 3, al. 2 ; registre T351)
+    frais_lignes = [{"libelle": f["type_frais"], "compte": f["compte"], "montant": charge(f["nature"], f["valeur"], montant)}
+                    for f in lire("select type_frais, compte, nature, valeur from produit_credit_frais where produit_id = %s order by id", (p["id"],))]
+    frais = sum(f["montant"] for f in frais_lignes)
     assurance = charge(p["assurance_nature"], p["assurance_valeur"], montant) if p["type_assurance_id"] else 0
     epargne = charge(p["epargne_nature"], p["epargne_valeur"], montant)
     flux = [-(montant - frais - assurance - epargne)] + [0] * (nd + n)
@@ -118,6 +121,6 @@ def simuler(u, d) -> dict:
             "montant": montant, "duree": duree, "differe": differe, "nombreTraites": n, "dateDeblocage": deblocage.isoformat(),
             "dateEffet": deblocage.isoformat(), "dateDebut": premiere.isoformat(), "dateFin": lignes[-1]["date"],
             "echeanceConstante": a, "echeanceMensuelle": arrondi(Decimal(lignes[0]["echeance"]) * den / 12), "totalInteret": sum(l["interet"] for l in lignes), "interetDiffere": interet_differe,
-            "frais": frais, "assurance": assurance, "epargneObligatoire": epargne, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
+            "frais": frais, "fraisLignes": frais_lignes, "assurance": assurance, "epargneObligatoire": epargne, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
             "echeancier": lignes}
 

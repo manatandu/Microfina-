@@ -2280,6 +2280,21 @@ def test_deblocage_caisse(clients, journee):
     assert c["credit"]["numero"] == "0412/L001/00001" and c["retenues"]["net"] == 99000000 and c["penaliteAnticipation"] <= 50
 
 
+def test_frais_credit_figes(clients, journee):
+    """V019-1 : les frais retenus au déblocage sont ceux du produit le jour de la mise en place, qui ont servi au TEG ; une modification
+    du produit ensuite ne les change pas (Instr. BCC 38, art. 3, al. 2 ; registre T351)"""
+    chef, caisse, agent = clients["chef"], clients["caisse"], clients["agent"]
+    cid = credit_vise(clients)
+    pid = ident("select produit_id from credit where id = %s", (cid,))
+    trois = {**PRODUIT, "frais": [{"typeFrais": "Frais de dossier", "nature": "Taux", "valeur": 3, "compte": "71520000"}]}
+    assert chef.post(f"/api/produits-credit/{pid}", trois, **H).status_code == 200
+    assert agent.post("/api/credit/simulation", {"produitId": pid, "montant": 100000000, "duree": 12}, **H).json()["frais"] == 3000000   # nouveau tarif
+    d = caisse.get(f"/api/credit/deblocage/{cid}", **H).json()
+    assert d["retenues"]["frais"] == [{"libelle": "Frais de dossier", "compte": "71520000", "montant": 1000000}]                   # pas 3 000 000
+    assert d["retenues"]["net"] == 99000000
+    assert chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()["retenues"]["total"] == 1000000
+
+
 def par_la_file(clients, r):
     """Plan d'allègement, point 7.2 (registre T138) : la saisie attend dans « Opérations en attente » ; visée par le chef, validée par une troisième
     personne (le droit S114 donné au profil de l'agent de crédit, comme S57 dans test_visa_validation_banque) ; rend ce que l'opération a produit"""

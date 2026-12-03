@@ -80,10 +80,10 @@ def credit_vise(u, cid, agir: bool = False) -> dict:
 
 
 def frais_du(c: dict) -> list[dict]:
-    """Lignes de frais du produit (S23-6) : libellé, compte, montant pour ce prêt"""
-    from .simulation_credit import charge
-    return [{"libelle": f["type_frais"], "compte": f["compte"], "montant": charge(f["nature"], f["valeur"], c["montant"])}
-            for f in lignes("select * from produit_credit_frais where produit_id = %s order by id", (c["produit_id"],))]
+    """Lignes de frais du produit (S23-6) figées sur le crédit à sa mise en place, celles qui ont servi au TEG : libellé, compte, montant pour ce prêt
+    (Instr. BCC 38, art. 3, al. 2 ; registre T351)"""
+    from .services import json_lu
+    return json_lu(c["frais_detail"]) or []
 
 
 def retenues(c: dict) -> dict:
