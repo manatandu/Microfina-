@@ -116,6 +116,15 @@ def enregistrer(u, p) -> dict:
     cr_ref = p["consultationCrRef"].strip() if isinstance(p.get("consultationCrRef"), str) else ""
     if cr > j or not cr_ref:
         raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).")
+    try:                                                                  # consentement écrit de l'emprunteur, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280)
+        cons_le = date.fromisoformat(p.get("consentementLe") or "")
+    except (TypeError, ValueError):
+        raise ErreurMetier("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).")
+    cons_ref = p["consentementRef"].strip() if isinstance(p.get("consentementRef"), str) else ""
+    if not cons_ref:
+        raise ErreurMetier("À remplir : Consentement à la Centrale des risques, référence de la pièce signée (Instr. BCC 05, art. 13).")
+    if cons_le > j:
+        raise ErreurMetier("Consentement à la Centrale des risques : la date de signature ne peut pas être après la journée.")
     try:
         pct = Decimal(str(p.get("pourcentage") or "0").replace(",", "."))
     except InvalidOperation:
@@ -151,6 +160,8 @@ def enregistrer(u, p) -> dict:
     liste_rouge(tid)
     from .dossiers import controler_plafonds
     controler_plafonds(u, tid, round(m * cours(dv, j)), valeur("select apparente from tiers where id = %s", (tid,)), None)
+    executer("insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par) values (%s, %s, %s, null, %s, %s)",
+             (tid, cons_ref, cons_le.isoformat(), f"Engagement par signature {ref}", u["id"]))
     libelle, compte = TYPES[p["type"]]
     k = f"engagement:{ref}"
     lg = [{"compte": compte, "contrat": k, "sens": "D", "devise": dv, "montant": m}, {"compte": "090", "contrat": k, "sens": "C", "devise": dv, "montant": m}]

@@ -4738,7 +4738,7 @@ const engagements = {
   },
   enregistrer(p: { tiersId?: number | null; reference?: string; type?: string; description?: string; dateDebut?: string; montant?: number | null; duree?: number | null;
     pourcentage?: string; forfait?: number | null; garantie?: number | null; compteEpargneId?: number | null; compteGarantiId?: number | null; compteBancaireId?: number | null; observation?: string;
-    consultationCrLe?: string; consultationCrRef?: string }) {
+    consultationCrLe?: string; consultationCrRef?: string; consentementLe?: string; consentementRef?: string }) {
     const u = exiger(), j = jourDeblocage().date;
     const tid = p.tiersId ?? 0;
     if (!E.tiers.some((t) => t.id === tid)) throw new ErreurMetier("À remplir : N° Client.");
@@ -4755,6 +4755,10 @@ const engagements = {
     if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).");
     const crRef = typeof p.consultationCrRef === "string" ? p.consultationCrRef.trim() : "";
     if (cr > j || !crRef) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).");
+    const consLe = String(p.consentementLe ?? "").trim(), consRef = String(p.consentementRef ?? "").trim();   // consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280)
+    if (!DATE_ISO.test(consLe)) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).");
+    if (!consRef) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, référence de la pièce signée (Instr. BCC 05, art. 13).");
+    if (consLe > j) throw new ErreurMetier("Consentement à la Centrale des risques : la date de signature ne peut pas être après la journée.");
     const pct = Number(String(p.pourcentage || "0").replace(",", "."));
     if (Number.isNaN(pct)) throw new ErreurMetier("Pourcentage : un nombre.");
     if (pct < 0 || pct > 100) throw new ErreurMetier("Pourcentage : entre 0 et 100.");
@@ -4770,6 +4774,7 @@ const engagements = {
     if (E.gels.some((g) => g.tiersId === tid && !g.leveLe)) throw new ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).");
     controlerListeRouge(tid);
     controlerPlafonds(tid, Math.round(m * coursDe(dv, j)), !!E.tiers.find((t) => t.id === tid)!.apparente, "");
+    E.consentements.push({ id: prochain(E.consentements), tiersId: tid, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Engagement par signature ${ref}` });
     const [libelle, compte] = TYPES_ENGAGEMENT[type!]!, k = `engagement:${ref}`;
     const ln = (c: string, sens: "D" | "C", v: number, contrat = k): Ligne => ({ compte: c, contrat, sens, devise: dv, montant: v, montantCdf: cdf(v, dv) });
     const lg = [ln(compte, "D", m), ln("090", "C", m)];

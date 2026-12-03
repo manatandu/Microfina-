@@ -4353,13 +4353,18 @@ def test_engagement_signature(clients, journee):
     b = agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()
     ce = next(x for x in b["comptes"] if x["devise"] == "CDF")
     base = {"tiersId": k, "reference": "ES-001", "type": "caution", "description": "Caution de marché", "montant": 50000000, "duree": 6, "pourcentage": "1,5",
-            "forfait": 100000, "garantie": 200000, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101"}
+            "forfait": 100000, "garantie": 200000, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101",
+            "consentementLe": "2026-11-03", "consentementRef": "CS-2026-0101"}
     refus = lambda corps: agent.post("/api/credit/engagements", corps, **H).json()["message"]
     assert "Référence, Type engagement" in refus({**base, "reference": " ", "type": "x"})
     # Consultation préalable de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13 ; registre T275)
     assert refus({**base, "consultationCrLe": ""}) == "À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4)."
     assert "date (pas après la journée)" in refus({**base, "consultationCrLe": "2026-11-06"})
     assert "référence du rapport" in refus({**base, "consultationCrRef": " "})
+    # Consentement écrit de l'emprunteur (Instr. BCC 05, annexe I, art. 13, al. 2 ; registre T280)
+    assert refus({**base, "consentementLe": ""}) == "À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13)."
+    assert "référence de la pièce signée" in refus({**base, "consentementRef": ""})
+    assert "ne peut pas être après la journée" in refus({**base, "consentementLe": "2026-11-06"})
     assert "Fonds propres" in refus(base)
     arreter_fonds_propres("2026-10-31", 100000000)
     assert "Plafond par emprunteur" in refus(base)                      # 500 000 CDF > 5 % ou 10 % de 1 000 000 CDF
@@ -4370,6 +4375,8 @@ def test_engagement_signature(clients, journee):
     e = r.json()
     assert (e["frais"], e["dateFin"], e["typeLibelle"], e["piece"] != "") == (50000000 * 15 // 1000 + 100000, "2027-05-05", "Caution", True)
     assert (e["consultationCrLe"], e["consultationCrRef"]) == ("2026-11-04", "CR-2026-0101")
+    assert lignes_bd("select code, date_debut::text, date_fin, commentaire from consentement where tiers_id = %s and commentaire like 'Engagement%%'", (k,)) == \
+        [("CS-2026-0101", "2026-11-03", None, "Engagement par signature ES-001")]
     assert (solde("0012"), solde("090"), solde("727")) == (50000000, -50000000, -e["frais"])
     c2 = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["id"] == ce["id"])
     assert c2["disponible"] == ce["disponible"] - e["frais"] - 200000
@@ -4541,7 +4548,8 @@ def test_centrale_radiation(clients, journee):
     arreter_fonds_propres("2026-10-31", 100000000000)
     ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
     e = agent.post("/api/credit/engagements", {"tiersId": k, "reference": "ES-R1", "type": "caution", "description": "Caution", "montant": 1000000, "duree": 6,
-                                               "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-05", "consultationCrRef": "CR-R1"}, **H)
+                                               "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-05", "consultationCrRef": "CR-R1",
+                                               "consentementLe": "2026-11-05", "consentementRef": "CS-R1"}, **H)
     assert e.status_code == 200, e.content
     assert rad("2030-12-31") == []                                       # engagement en cours : pas de radiation
     with connection.cursor() as cur:                                     # engagement terminé un an après le solde : la radiation recule d'autant
