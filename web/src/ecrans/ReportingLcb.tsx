@@ -49,7 +49,7 @@ export default function ReportingLcb({ jour }: { jour: string }) {
               <tr key={l.code}>
                 <td className="chiffres">{l.code}</td>
                 <td>{l.rubrique ? <strong>{l.libelle}</strong> : l.libelle}</td>
-                <td className="montant">{l.rubrique ? null : l.calcule ? <span className="chiffres">{l.valeur}</span>
+                <td className="montant">{l.rubrique || l.grisee ? null : l.calcule ? <span className="chiffres">{l.valeur}</span>
                   : <input className="saisie montant court" aria-label={`${t.titre} ${l.code}`} value={valeur(t.cle, l.code, l.valeur)}
                       onChange={(e) => setSaisies({ ...saisies, [`${t.cle}:${l.code}`]: e.target.value })} />}</td>
               </tr>))}</tbody>

@@ -8064,3 +8064,17 @@ def test_reporting_lcb_toutes_operations(clients, journee):
     v = 1000 * usd
     assert ecart(m1, lire()) == {"LAB10": pytest.approx(v, abs=0.01), "LAB11": pytest.approx(v, abs=0.01), "LAB13": pytest.approx(2 * v, abs=0.01),
                                  "PLAB17": pytest.approx(v, abs=0.01), "PLAB18": pytest.approx(v, abs=0.01)}, ecart(m1, lire())
+
+
+def test_reporting_lcb_case_grisee(clients, journee):
+    """Annexe DSIF de l'Instr. BCC 15, Reporting LCB-FT mensuel, Produit, service et opérations : « la case VALEUR de LAB1 est grisée » ; elle ne se
+    remplit pas, les autres cases à saisir du tableau, oui (registre T315)"""
+    conf = clients["conf"]
+    r = conf.get("/api/conformite/reporting-mensuel?annee=2026&mois=11", **H).json()
+    p = {l["code"]: l for l in next(x for x in r["tableaux"] if x["cle"] == "produits")["lignes"]}
+    assert (p["LAB1"]["grisee"], p["LAB1"]["rubrique"], p["LAB1"]["valeur"]) == (True, False, "") and not p["LAB2"]["grisee"]
+    r = conf.post("/api/conformite/reporting-mensuel", {"annee": 2026, "mois": 11, "saisies": {"produits:LAB1": "12"}}, **H)
+    assert r.status_code == 422 and "Cellule inconnue : produits:LAB1." in r.json()["message"], r.content
+    r = conf.post("/api/conformite/reporting-mensuel", {"annee": 2026, "mois": 11, "saisies": {"produits:LAB2": "1"}}, **H).json()
+    p = {l["code"]: l["valeur"] for l in next(x for x in r["tableaux"] if x["cle"] == "produits")["lignes"]}
+    assert (p["LAB1"], p["LAB2"]) == ("", "1")

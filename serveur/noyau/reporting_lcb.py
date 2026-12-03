@@ -11,7 +11,8 @@ from .bd import ErreurMetier, executer, lignes, valeur
 
 # Les cinq tableaux de l'annexe, une seule copie lue aussi par le navigateur (web/src/donnees/api.ts)
 MODELE = json.loads((settings.RACINE_DEPOT / "replica" / "reporting-lcb.json").read_text(encoding="utf-8"))
-TABLEAUX = {t["cle"]: (t["titre"], [(l["code"], l["libelle"], l["rubrique"]) for l in t["lignes"]]) for t in MODELE["tableaux"]}
+# Une case grisée (Produits LAB1 : « la case VALEUR de LAB1 est grisée ») ne se remplit pas, comme une rubrique (registre T315)
+TABLEAUX = {t["cle"]: (t["titre"], [(l["code"], l["libelle"], l["rubrique"], l.get("grisee", False)) for l in t["lignes"]]) for t in MODELE["tableaux"]}
 # Opérations en espèces de la clientèle, au guichet : entrées (crédit) et sorties (débit)
 ENTREES = ("depot", "adhesion", "achat_parts", "remboursement_credit", "ed_encaissement")
 SORTIES = ("retrait", "retrait_parts", "deblocage_credit", "ed_decaissement")
@@ -123,8 +124,9 @@ def lire(u: dict, annee: int, mois: int) -> dict:
     return {"annee": annee, "mois": mois, "institution": valeur("select nom from institution where id = %s", (u["institution_id"],)),
             "du": date(annee, mois, 1).isoformat(), "au": date(annee, mois, monthrange(annee, mois)[1]).isoformat(),
             "agencesSansProvince": sans_province, "tableaux": [
-        {"cle": k, "titre": titre, "lignes": [{"code": c, "libelle": l, "rubrique": rub, "calcule": (k, c) in calc,
-                                               "valeur": "" if rub else nombre(calc[(k, c)]) if (k, c) in calc else saisies.get((k, c), "")} for c, l, rub in lignes_]}
+        {"cle": k, "titre": titre, "lignes": [{"code": c, "libelle": l, "rubrique": rub, "grisee": gr, "calcule": (k, c) in calc,
+                                               "valeur": "" if rub or gr else nombre(calc[(k, c)]) if (k, c) in calc else saisies.get((k, c), "")}
+                                              for c, l, rub, gr in lignes_]}
         for k, (titre, lignes_) in TABLEAUX.items()]}
 
 
@@ -139,7 +141,7 @@ def enregistrer(u: dict, d: dict) -> dict:
     calc = calculer(u, annee, mois)
     for cle, v in cellules.items():
         tableau, _, code = str(cle).partition(":")
-        if tableau not in TABLEAUX or not any(c == code and not rub for c, _, rub in TABLEAUX[tableau][1]):
+        if tableau not in TABLEAUX or not any(c == code and not rub and not gr for c, _, rub, gr in TABLEAUX[tableau][1]):
             raise ErreurMetier(f"Cellule inconnue : {cle}.")
         if (tableau, code) in calc:
             raise ErreurMetier(f"{tableau} {code} : cellule calculée par le logiciel.")

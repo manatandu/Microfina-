@@ -5284,4 +5284,15 @@ describe("reporting LCB-FT mensuel à la BCC (Instr. BCC 15, art. 95, b ; annexe
     _etat().tiers.find((t) => t.numero === "0412-000319")!.resident = false;
     expect(await lire()).toEqual([rdc - 1, nonResidents + 1]);
   });
+
+  it("Produits LAB1 : « la case VALEUR de LAB1 est grisée » ; elle ne se remplit pas, les autres cases à saisir, oui (registre T315)", async () => {
+    await connecter("rngoy");
+    const produits = (r: Awaited<ReturnType<typeof api.conformite.reportingMensuel>>) => r.tableaux.find((x) => x.cle === "produits")!.lignes;
+    const p = produits(await api.conformite.reportingMensuel(2026, 11));
+    expect(p.find((l) => l.code === "LAB1")).toMatchObject({ grisee: true, rubrique: false, valeur: "" });
+    expect(p.find((l) => l.code === "LAB2")!.grisee).toBe(false);
+    await expect(api.conformite.enregistrerReportingMensuel({ annee: 2026, mois: 11, saisies: { "produits:LAB1": "12" } })).rejects.toThrow("Cellule inconnue : produits:LAB1.");
+    const q = produits(await api.conformite.enregistrerReportingMensuel({ annee: 2026, mois: 11, saisies: { "produits:LAB2": "1" } }));
+    expect([q.find((l) => l.code === "LAB1")!.valeur, q.find((l) => l.code === "LAB2")!.valeur]).toEqual(["", "1"]);
+  });
 });

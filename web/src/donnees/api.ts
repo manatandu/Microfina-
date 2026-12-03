@@ -6262,8 +6262,9 @@ const reportingLcb = {
     // En-tête de chaque tableau de l'annexe : Institution, Exercice Comptable, Date de Début, Date de Fin (registre T311)
     const du = `${annee}-${String(mois).padStart(2, "0")}-01`, au = new Date(Date.UTC(annee, mois, 0)).toISOString().slice(0, 10);
     return { annee, mois, institution: E.institution.nom, du, au, agencesSansProvince: E.agence.province ? [] : [E.agence.nom], tableaux: MODELE_LCB.tableaux.map((t) => ({ cle: t.cle, titre: t.titre,
-      lignes: t.lignes.map((l) => { const k = `${t.cle}:${l.code}`; return { code: l.code, libelle: l.libelle, rubrique: l.rubrique, calcule: k in calc,
-        valeur: l.rubrique ? "" : k in calc ? nombre(calc[k]!) : saisies.get(k) ?? "" }; }) })) };
+      // une case grisée (Produits LAB1) ne se remplit pas, comme une rubrique (registre T315)
+      lignes: t.lignes.map((l) => { const k = `${t.cle}:${l.code}`, grisee = "grisee" in l && l.grisee === true; return { code: l.code, libelle: l.libelle, rubrique: l.rubrique, grisee, calcule: k in calc,
+        valeur: l.rubrique || grisee ? "" : k in calc ? nombre(calc[k]!) : saisies.get(k) ?? "" }; }) })) };
   },
   /** Cellules saisies du mois ; une cellule calculée ne se saisit pas */
   enregistrer(d: { annee: number; mois: number; saisies: Record<string, string> }) {
@@ -6273,7 +6274,7 @@ const reportingLcb = {
     for (const [cle, brut] of Object.entries(d.saisies ?? {})) {
       const [tableau, code] = cle.split(":") as [string, string];
       const t = MODELE_LCB.tableaux.find((x) => x.cle === tableau);
-      if (!t || !t.lignes.some((l) => l.code === code && !l.rubrique)) throw new ErreurMetier(`Cellule inconnue : ${cle}.`);
+      if (!t || !t.lignes.some((l) => l.code === code && !l.rubrique && !("grisee" in l && l.grisee === true))) throw new ErreurMetier(`Cellule inconnue : ${cle}.`);
       if (cle in calc) throw new ErreurMetier(`${tableau} ${code} : cellule calculée par le logiciel.`);
       const v = (brut ?? "").trim();
       E.reportingLcb = (E.reportingLcb ?? []).filter((x) => !(x.annee === d.annee && x.mois === d.mois && x.tableau === tableau && x.code === code));
