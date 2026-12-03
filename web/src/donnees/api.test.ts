@@ -5822,6 +5822,35 @@ describe("journée de guichet", () => {
     c.ligneBudgetId = null;
     expect((await etat()).risques!.numerateur).toBe(n0.risques!.numerateur);
   });
+  it("réserve légale : au moins 10 % du résultat net positif, suspendue au niveau du capital libéré, hors entreprise de micro-crédit (Conformité F3, V050-3 ; loi 22/069, art. 54), comme le serveur", async () => {
+    await connecter("jpmukendi");
+    const E = _etat(), j = await api.journees.ouvrir("2026-11-05");
+    const credit = (pref: string) => E.ecritures.flatMap((x) => x.lignes).filter((l) => l.compte.startsWith(pref)).reduce((s, l) => s + (l.sens === "C" ? l.montantCdf : -l.montantCdf), 0);
+    const ecr = (d: string, c: string, m: number) => _poster({ journal: "OD", journeeId: j.id, libelle: "Essai", piece: "ESSAI-RL", saisiPar: 1, validePar: 2,
+      lignes: [{ compte: d, sens: "D", devise: "CDF", montant: m, montantCdf: m }, { compte: c, sens: "C", devise: "CDF", montant: m, montantCdf: m }] });
+    expect([credit("130"), credit("131"), credit("121")]).toEqual([0, 0, 0]);
+    const r1110 = credit("1110");
+    ecr("461", "1030", r1110 + 5000000 - credit("10"));                 // capital libéré (parts sociales, PCCI 103) : 5 000 000 au-dessus de la réserve légale
+    ecr("461", "130", 1000000); ecr("121", "461", 600000);               // excédent ; report à nouveau déficitaire de 60 %
+    E.exercices.find((x) => x.annee === 2026)!.clotureLe = j.date;
+    await connecter("plumbala");
+    const apercu = () => api.finPeriode.apercuAffectation({ exercice: 2026 });
+    let a = await apercu();
+    expect([a.resultat, a.reserveLegale, a.imputation, a.base, a.reserveMinimum]).toEqual([1000000, 100000, 600000, 400000, 60000]);
+    ecr("121", "461", 350000); a = await apercu();                       // report de 95 % : l'imputation s'arrête au résultat moins la réserve légale
+    expect([a.reserveLegale, a.imputation, a.base, a.reserveMinimum]).toEqual([100000, 900000, 50000, 7500]);
+    ecr("461", "121", 350000);
+    ecr("461", "1110", 5000000); expect((await apercu()).reserveLegale).toBe(0);   // réserve légale au niveau du capital libéré : suspendue
+    ecr("1110", "461", 5000000);
+    const profil = E.institution.profil; E.institution.profil = "entreprise_microcredit";
+    expect((await apercu()).reserveLegale).toBe(0);                      // société financière : hors art. 54
+    E.institution.profil = profil;
+    const corps = { exercice: 2026, decisionReference: "AG du 15/03/2027, résolution 3", decisionLe: j.date };
+    await expect(api.finPeriode.affecter({ ...corps, montants: { reserveGenerale: 60000, reportANouveau: 340000 } }))
+      .rejects.toThrow("Réserve légale : au moins 10 % du résultat, soit 1 000,00 CDF (loi 22/069, art. 54).");
+    expect((await api.finPeriode.affecter({ ...corps, montants: { reserveGenerale: 100000, reportANouveau: 300000 } })).affectee).toBe(true);
+    expect([credit("130"), credit("1110") - r1110, credit("121")]).toEqual([0, 100000, 0]);
+  });
   it("consolidation du réseau par la faîtière (loi 002/2002, art. 65 ; Instr. BCC 0011, art. 47 ; PCCI § 10.3 ; registre T235)", async () => {
     const { j, s } = await journeeOuverte();
     const co = api.consolidation, jour = { au: "2026-11-05" };

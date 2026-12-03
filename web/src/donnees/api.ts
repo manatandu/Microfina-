@@ -10094,7 +10094,7 @@ const finPeriode = {
     e.ouvert = false; e.clotureLe = aujourdhui(); e.cloturePar = u.id; enregistrer();
     return { ...finPeriode.apercuCloture(p), ecritures: n };
   },
-  // ---------- A1 et B14 : affectation du résultat (loi 002/2002, art. 9, 6° et 59, 1° ; Instr. BCC 002, art. 19 à 21 ; PCCI, comptes 11, 12, 13, 44).
+  // ---------- A1 et B14 : affectation du résultat (loi 002/2002, art. 9, 6° et 59, 1° ; Instr. BCC 002, art. 19 à 21 ; loi 22/069, art. 54 ; PCCI, comptes 11, 12, 13, 44).
   // Mêmes règles que noyau/affectation.py. ----------
   apercuAffectation(p: { exercice?: unknown }) {
     lectureAdmin(["S127"]);
@@ -10102,9 +10102,11 @@ const finPeriode = {
     if (!e) throw new ErreurMetier("Exercice inconnu.");
     const credit = (pref: string) => E.ecritures.flatMap((x) => x.lignes).filter((l) => l.compte.startsWith(pref)).reduce((s, l) => s + (l.sens === "C" ? l.montantCdf : -l.montantCdf), 0);
     const resultat = credit("130") + credit("131"), ranDeficit = Math.max(0, -credit("121"));
-    const imputation = resultat > 0 ? Math.min(ranDeficit, resultat) : 0, base = resultat > 0 ? resultat - imputation : 0;
+    // loi 22/069, art. 54 : 10 % du résultat net positif, tant que la réserve légale (1110) n'atteint pas le capital libéré (compte 10) (registre T379)
+    const reserveLegale = resultat > 0 && E.institution.profil !== "entreprise_microcredit" && credit("1110") < credit("10") ? Math.ceil(resultat * 10 / 100) : 0;
+    const imputation = resultat > 0 ? Math.min(ranDeficit, resultat - reserveLegale) : 0, base = resultat > 0 ? resultat - Math.min(ranDeficit, resultat) : 0;
     const deja = (E.affectationsResultat ?? []).find((x) => x.exercice === ex);
-    return { exercice: ex, cloture: !!e.clotureLe, resultat, reportDeficitaire: ranDeficit, imputation, base, reserveMinimum: base > 0 ? Math.ceil(base * 15 / 100) : 0,
+    return { exercice: ex, cloture: !!e.clotureLe, resultat, reportDeficitaire: ranDeficit, imputation, base, reserveMinimum: base > 0 ? Math.ceil(base * 15 / 100) : 0, reserveLegale,
       affectee: !!deja, decisionReference: deja?.decisionReference ?? "", decisionLe: deja?.decisionLe ?? "", lignesAffectees: deja?.lignes ?? [],
       emplois: Object.entries(resultat >= 0 ? EMPLOIS_RESULTAT : IMPUTATIONS_RESULTAT).map(([cle, [compte, libelle]]) => ({ cle, compte, libelle })) };
   },
@@ -10128,6 +10130,8 @@ const finPeriode = {
     if (somme !== total) throw new ErreurMetier(`La répartition (${cdfTexte(somme)} CDF) doit faire le résultat à répartir (${cdfTexte(total)} CDF).`);
     if (a.resultat > 0 && (vus.find(([k]) => k === "reserveGenerale")?.[1] ?? 0) < a.reserveMinimum)
       throw new ErreurMetier(`Réserve générale : au moins 15 % de la base, soit ${cdfTexte(a.reserveMinimum)} CDF (loi 002/2002, art. 59, 1° ; Instr. BCC 002, art. 19 à 21).`);
+    if (a.resultat > 0 && (vus.find(([k]) => k === "reserveGenerale")?.[1] ?? 0) < a.reserveLegale)
+      throw new ErreurMetier(`Réserve légale : au moins 10 % du résultat, soit ${cdfTexte(a.reserveLegale)} CDF (loi 22/069, art. 54).`);
     const lg: Ligne[] = [];
     const ligne = (compte: string, sens: "D" | "C", m: number): Ligne => ({ compte, sens, devise: "CDF", montant: m, montantCdf: m });
     if (a.resultat > 0) {

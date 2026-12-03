@@ -190,14 +190,15 @@ function ClotureComptable({ ctx, jour }: { ctx: Ctx; jour: string }) {
 }
 
 /** A1 et B14 (confrontation du 21/11/2026) : affectation du résultat de l'exercice clôturé, sur décision de l'assemblée générale. Réserve générale d'au moins
- * 15 % des excédents nets, après imputation du report à nouveau déficitaire (loi 002/2002, art. 9, 6° et 59, 1° ; Instr. BCC 002, art. 19 à 21 ; registre S127-13). */
+ * 15 % des excédents nets, après imputation du report à nouveau déficitaire (loi 002/2002, art. 9, 6° et 59, 1° ; Instr. BCC 002, art. 19 à 21 ; registre S127-13), et réserve légale d'au moins 10 % du résultat
+ * (loi 22/069, art. 54 ; registre T379). */
 function AffectationResultat({ exercice: ex, jour }: { exercice: number | string; jour: string }) {
   const exercice = String(ex);
   const [a, setA] = useState<Affectation | null>(null);
   const [saisie, setSaisie] = useState<Record<string, string>>({});
   const [decision, setDecision] = useState({ reference: "", le: jour });
   const t = useTraitement();
-  useDonnees(async () => { try { const x = await api.finPeriode.apercuAffectation({ exercice }); setA(x); setSaisie(x.resultat > 0 && x.reserveMinimum ? { reserveGenerale: n(x.reserveMinimum) } : {}); }
+  useDonnees(async () => { try { const x = await api.finPeriode.apercuAffectation({ exercice }); setA(x); const r = Math.max(x.reserveMinimum, x.reserveLegale); setSaisie(x.resultat > 0 && r ? { reserveGenerale: n(r) } : {}); }
     catch (e) { t.erreur(e); } return null; }, [exercice]);
   const montants = Object.fromEntries(Object.entries(saisie).map(([k, v]) => [k, v.trim() ? lireMontant(v) ?? -1 : 0]));
   const reparti = Object.values(montants).reduce((s, v) => s + Math.max(0, v), 0);
@@ -208,7 +209,8 @@ function AffectationResultat({ exercice: ex, jour }: { exercice: number | string
         {a.resultat > 0 && <>
           <div className="info-ligne"><dt>Report à nouveau déficitaire imputé (121)</dt><dd className="chiffres">{n(a.imputation)} CDF</dd></div>
           <div className="info-ligne"><dt>Base de la réserve générale</dt><dd className="chiffres">{n(a.base)} CDF</dd></div>
-          <div className="info-ligne"><dt>Réserve générale, au moins 15 %</dt><dd className="chiffres">{n(a.reserveMinimum)} CDF</dd></div></>}
+          <div className="info-ligne"><dt>Réserve générale, au moins 15 %</dt><dd className="chiffres">{n(a.reserveMinimum)} CDF</dd></div>
+          {a.reserveLegale > 0 && <div className="info-ligne"><dt>Réserve légale, au moins 10 % du résultat</dt><dd className="chiffres">{n(a.reserveLegale)} CDF</dd></div>}</>}
         <div className="info-ligne"><dt>À répartir</dt><dd className="chiffres">{n(Math.abs(a.resultat) - a.imputation)} CDF ; réparti : {n(reparti)} CDF</dd></div>
       </dl>
       {!a.cloture ? <p className="aide" role="status">Clôturer d'abord l'exercice {a.exercice}.</p>

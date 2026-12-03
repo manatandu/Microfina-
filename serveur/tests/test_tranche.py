@@ -7382,10 +7382,11 @@ def test_calculs_et_clotures(clients, journee):
     total = abs(a["resultat"]) - a["imputation"]
     corps = {"exercice": 2026, "decisionReference": "AG ordinaire du 15/03/2027, résolution 3", "decisionLe": "2027-01-04"}
     if a["resultat"] > 0:
-        assert a["reserveMinimum"] == -(-a["base"] * 15 // 100)
+        assert a["reserveMinimum"] == -(-a["base"] * 15 // 100) and a["reserveLegale"] in (0, -(-a["resultat"] * 10 // 100))   # loi 22/069, art. 54 (T379)
         if a["reserveMinimum"]:
             assert "au moins 15 %" in msg(compta.post(f"{A}/cloture/affectation", {**corps, "montants": {"reportANouveau": total}}, **H))
-        montants = {"reserveGenerale": a["reserveMinimum"], "reportANouveau": total - a["reserveMinimum"]}
+        mini = max(a["reserveMinimum"], a["reserveLegale"])
+        montants = {"reserveGenerale": mini, "reportANouveau": total - mini}
     else:
         montants = {"reportANouveau": total}
     assert "assemblée générale" in msg(compta.post(f"{A}/cloture/affectation", {**corps, "decisionReference": "", "montants": montants}, **H))
@@ -7396,6 +7397,48 @@ def test_calculs_et_clotures(clients, journee):
     assert "déjà affecté" in msg(compta.post(f"{A}/cloture/affectation", {**corps, "montants": montants}, **H))
     assert balance_equilibree(compta)
 
+
+def test_reserve_legale(clients, journee):
+    """Conformité F3 (V050-3) : réserve légale d'au moins 10 % du résultat net positif, suspendue quand elle atteint le capital libéré, en plus des 15 %
+    de la réserve générale ; hors entreprise de micro-crédit (loi 22/069, art. 1er et 54 ; loi 002/2002, art. 59, 1° ; Instr. BCC 002, art. 19 ; T379)"""
+    from datetime import date
+    from noyau import fin_periode
+    from noyau.bd import executer, une
+    compta, A = clients["compta"], "/api/autres"
+    msg = lambda r: r.json()["message"]
+    u = une("select id, institution_id, agence_id from utilisateur where login = 'jpmukendi'")
+    ecr = lambda d, c, m: fin_periode.ecrire(u, journee[0]["id"], date(2026, 11, 5), "Essai", "normale", "cloture_exercice",
+                                             [{"compte": d, "sens": "D", "devise": "CDF", "montant": m, "cdf": m}, {"compte": c, "sens": "C", "devise": "CDF", "montant": m, "cdf": m}])
+    credit = lambda n: -solde_compte(n)
+    assert (credit("130"), credit("131"), credit("121")) == (0, 0, 0)
+    r1110 = credit("1110")
+    ecr("461", "1030", r1110 + 5_000_000 - credit("10"))                  # capital libéré (parts sociales, PCCI 103) : 5 000 000 au-dessus de la réserve légale
+    ecr("461", "130", 1_000_000)                                          # excédent de l'exercice
+    ecr("121", "461", 600_000)                                            # report à nouveau déficitaire : 60 % du résultat
+    executer("update exercice set cloture_le = now() where annee = 2026")
+    apercu = lambda: compta.get(f"{A}/cloture/affectation", {"exercice": 2026}, **H).json()
+    a = apercu()
+    assert (a["resultat"], a["reserveLegale"], a["imputation"], a["base"], a["reserveMinimum"]) == (1_000_000, 100_000, 600_000, 400_000, 60_000), a
+    # report de 95 % : l'imputation s'arrête au résultat moins la réserve légale
+    ecr("121", "461", 350_000)
+    a = apercu()
+    assert (a["reserveLegale"], a["imputation"], a["base"], a["reserveMinimum"]) == (100_000, 900_000, 50_000, 7_500), a
+    ecr("461", "121", 350_000)
+    # réserve légale au niveau du capital libéré : obligation suspendue
+    ecr("461", "1110", 5_000_000)
+    assert apercu()["reserveLegale"] == 0
+    ecr("1110", "461", 5_000_000)
+    # entreprise de micro-crédit : société financière, hors art. 54
+    profil = ident("select profil from institution")
+    executer("update institution set profil = 'entreprise_microcredit'")
+    assert apercu()["reserveLegale"] == 0
+    executer("update institution set profil = %s", (profil,))
+    corps = {"exercice": 2026, "decisionReference": "AG du 15/03/2027, résolution 3", "decisionLe": "2026-11-05"}
+    r = compta.post(f"{A}/cloture/affectation", {**corps, "montants": {"reserveGenerale": 60_000, "reportANouveau": 340_000}}, **H)
+    assert r.status_code == 422 and "Réserve légale : au moins 10 % du résultat, soit 1 000,00 CDF (loi 22/069, art. 54)." in msg(r), r.content
+    r = compta.post(f"{A}/cloture/affectation", {**corps, "montants": {"reserveGenerale": 100_000, "reportANouveau": 300_000}}, **H)
+    assert r.status_code == 200 and r.json()["affectee"], r.content
+    assert (credit("130"), credit("1110") - r1110, credit("121")) == (0, 100_000, 0)
 
 def test_liquidation(clients, journee, monkeypatch):
     """Conformité D1 (V045-2) : en cas de cessation d'activité, la durée des opérations de liquidation est comptée pour un seul exercice, sous réserve

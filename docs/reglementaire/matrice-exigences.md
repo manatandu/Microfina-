@@ -272,7 +272,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Loi 22/068, art. 47 ; Instr. 15, art. 17 b | Objet de la relation, origine des fonds | S37, S38, S39 | Deux champs à l'enrôlement (T52) | lu |
 | Loi 22/068, art. 33, al. 4 ; Instr. 15, art. 13, al. 2 | Pièce d'habilitation du professionnel | S37, S49, S40 | Référence et copie si une activité est déclarée (T53) | lu |
 | Instr. 15, art. 95, b et annexe DSIF | Reporting LCB-FT mensuel à la BCC | SC01 | Cinq tableaux LAB, calculés ou saisis (T54) ; en-tête de l'annexe à l'écran et à l'export (T311) ; clients : membres admis au plus tard le dernier jour du mois (T312) ; clients en RDC : les résidents (T313) ; montants des opérations de la clientèle : toutes les opérations du mois, au guichet et hors du guichet (T314) ; case VALEUR de Produits LAB1 grisée, sans saisie (T315) | lu |
-| Loi 002/2002, art. 59, 1° ; Instr. 002, art. 19 à 21 | Réserve générale de 15 % à l'affectation | S127 | Affectation du résultat (T55) | lu |
+| Loi 002/2002, art. 59, 1° ; Instr. 002, art. 19 à 21 ; loi 22/069, art. 54 | Réserve générale de 15 % à l'affectation ; réserve légale d'au moins 10 % du résultat, suspendue au niveau du capital libéré | S127 | Affectation du résultat (T55, T379) | lu |
 | Code civil, art. 544 ; AUSCOOP, art. 380 | Décès du titulaire | S48, S47, S74 | Procurations closes, ayant droit (T56) | lu |
 | Instr. 13, art. 7 | Mise à l'index : services suspendus | S63, S73 | Pas d'ouverture de compte (T57) | lu |
 | Loi 22/068, art. 57, 58, 61 | Donneur d'ordre et bénéficiaire du virement | S53, S116 | Champs exigés (T58) | lu |

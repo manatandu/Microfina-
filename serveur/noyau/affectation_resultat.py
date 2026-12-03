@@ -2,6 +2,8 @@
 - Loi 002/2002, art. 59, 1° : réserve générale d'au moins 15 % des excédents nets avant ristourne, après imputation de tout report à nouveau déficitaire
   (décision du porteur du 21/11/2026, registre S127-13) ; art. 9, 6° : le solde va aux membres au prorata de leurs opérations.
 - Instr. BCC 002, art. 19 à 21 : même prélèvement de 15 % avant distribution des dividendes ; jamais partagé ; obligatoire quel que soit son niveau.
+- Loi 22/069, art. 54 : réserve légale d'au moins 10 % du résultat net positif, suspendue quand le solde du compte de réserve légale atteint le capital
+  libéré ; s'ajoute aux 15 % ; hors entreprise de micro-crédit, société financière (art. 1er et titre VII) (registre T379).
 - PCCI, compte 13 (débité en cours de période du bénéfice de l'exercice précédent : distribué, mis en réserves, reporté) ; 111 (1110 réserve légale,
   1111 statutaires, 1112 facultatives) ; 12 (120 excédents non affectés, 121 déficits) ; 44 (440 comptes courants des associés).
 L'écriture se passe au journal OD, dans la journée ouverte. Mêmes règles que web/src/donnees/api.ts (finPeriode.affecter)."""
@@ -13,6 +15,7 @@ from psycopg.types.json import Jsonb
 from .bd import ErreurMetier, executer, lignes, une, valeur
 
 TAUX_RESERVE = Decimal("0.15")
+TAUX_LEGALE = Decimal("0.10")              # loi 22/069, art. 54
 # Emplois d'un excédent et imputations d'un déficit : clé de l'écran -> compte PCCI
 EMPLOIS = {"reserveGenerale": ("1110", "Réserve générale (réserve légale)"), "reservesStatutaires": ("1111", "Réserves statutaires et contractuelles"),
            "reservesFacultatives": ("1112", "Réserves facultatives"), "distribution": ("440", "Distribution aux membres ou associés (ristournes, dividendes)"),
@@ -29,7 +32,7 @@ def _solde(u, compte: str) -> int:
 
 
 def apercu(u, p: dict) -> dict:
-    from .services import exiger
+    from .services import exiger, profil_institution
     exiger(u)
     ex = int(p.get("exercice") or 0)
     e = une("select * from exercice where institution_id = %s and annee = %s", (u["institution_id"], ex))
@@ -38,17 +41,21 @@ def apercu(u, p: dict) -> dict:
     deja = une("select * from affectation_resultat where institution_id = %s and exercice = %s", (u["institution_id"], ex))
     resultat = _solde(u, "130") + _solde(u, "131")          # 130 créditeur (excédent), 131 débiteur (déficit)
     ran_deficit = max(0, -_solde(u, "121"))                  # report à nouveau déficitaire, solde débiteur du 121
-    imputation = min(ran_deficit, resultat) if resultat > 0 else 0
-    base = resultat - imputation if resultat > 0 else 0
+    # loi 22/069, art. 54 : 10 % du résultat net positif, tant que la réserve légale (1110) n'atteint pas le capital libéré (compte 10)
+    legale = (int((Decimal(resultat) * TAUX_LEGALE).to_integral_value(ROUND_CEILING))
+              if resultat > 0 and profil_institution(u) != "entreprise_microcredit" and _solde(u, "1110") < _solde(u, "10") else 0)
+    imputation = min(ran_deficit, resultat - legale) if resultat > 0 else 0
+    base = resultat - min(ran_deficit, resultat) if resultat > 0 else 0
     minimum = int((Decimal(base) * TAUX_RESERVE).to_integral_value(ROUND_CEILING)) if base > 0 else 0
     return {"exercice": ex, "cloture": bool(e["cloture_le"]), "resultat": resultat, "reportDeficitaire": ran_deficit, "imputation": imputation, "base": base,
-            "reserveMinimum": minimum, "affectee": bool(deja), "decisionReference": (deja or {}).get("decision_reference") or "",
+            "reserveMinimum": minimum, "reserveLegale": legale, "affectee": bool(deja), "decisionReference": (deja or {}).get("decision_reference") or "",
             "decisionLe": deja["decision_le"].isoformat() if deja else "", "lignesAffectees": (deja or {}).get("lignes") or [],
             "emplois": [{"cle": k, "compte": c, "libelle": l} for k, (c, l) in (EMPLOIS if resultat >= 0 else IMPUTATIONS).items()]}
 
 
 def affecter(u, p: dict) -> dict:
-    """Montants en centimes de CDF, par emploi ; la somme fait le résultat ; la réserve générale atteint au moins 15 % de la base"""
+    """Montants en centimes de CDF, par emploi ; la somme fait le résultat ; la réserve générale atteint au moins 15 % de la base
+    et 10 % du résultat (loi 22/069, art. 54)"""
     from .services import exiger, journee_courante
     from .fin_periode import ecrire
     exiger(u)
@@ -82,6 +89,9 @@ def affecter(u, p: dict) -> dict:
     if a["resultat"] > 0 and vus.get("reserveGenerale", 0) < a["reserveMinimum"]:
         raise ErreurMetier(f"Réserve générale : au moins 15 % de la base, soit {a['reserveMinimum'] / 100:,.2f} CDF (loi 002/2002, art. 59, 1° ; Instr. BCC 002, art. 19 à 21)."
                            .replace(",", " ").replace(".", ","))
+    if a["resultat"] > 0 and vus.get("reserveGenerale", 0) < a["reserveLegale"]:
+        montant = f"{a['reserveLegale'] / 100:,.2f}".replace(",", " ").replace(".", ",")
+        raise ErreurMetier(f"Réserve légale : au moins 10 % du résultat, soit {montant} CDF (loi 22/069, art. 54).")
     lg = []
     if a["resultat"] > 0:
         lg.append({"compte": "130", "sens": "D", "devise": "CDF", "montant": a["resultat"], "cdf": a["resultat"]})
