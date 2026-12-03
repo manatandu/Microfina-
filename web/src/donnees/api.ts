@@ -3927,7 +3927,7 @@ const dossiers = {
     enregistrer(); return vueDemande(x);
   },
   /** Vérification (plan d'allègement, point 6.1) : contrôle et visa du responsable crédit réunis ; montant ressaisi sans le voir, Centrale des risques
-   * (Instr. BCC 05, art. 4 et 13), avis. Comme dossiers.controler. */
+   * (Instr. BCC 05, annexe I, art. 4 et 13), avis. Comme dossiers.controler. */
   controler(id: number, d: Record<string, unknown>) {
     const u = exiger();
     const x = demandeAuStatut(id, "saisie");
@@ -3937,9 +3937,9 @@ const dossiers = {
     if (avis === "accepte") {
       if (entierDossier(d, "montant", "Montant") !== x.montant) throw new ErreurMetier("Le montant ressaisi ne correspond pas à la demande.");
       const cr = String(d.consultationCrLe ?? "");
-      if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).");
+      if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4).");
       const ref = typeof d.consultationCrRef === "string" ? d.consultationCrRef.trim() : "";
-      if (cr > jourDossier() || !ref) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).");
+      if (cr > jourDossier() || !ref) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, annexe I, art. 4 et 13).");
       Object.assign(x, { statut: "controlee", controlePar: u.id, controleLe: jourDossier(), consultationCrLe: cr, consultationCrRef: ref });
     } else Object.assign(x, { statut: "rejetee", controlePar: u.id, controleLe: jourDossier(), verificationMotif: motif, refusNiveau: "responsable_credit" });
     enregistrer(); return vueDemande(x);
@@ -4473,9 +4473,11 @@ const garanties = {
 // Un inscrit n'obtient ni demande, ni approbation, ni mise en place, ni déblocage (CR-9, T282) ; mise à l'index BCC : ses dirigeants aussi (Instr. BCC 13, art. 7). Registre S97. ----------
 const inscriptionRouge = (tid: number) => E.listeRouge.find((x) => x.tiersId === tid && !x.retireLe);
 type InscriptionRouge = Etat["listeRouge"][number];
-/** Fin du gel de trois mois qu'ouvre un plan de remboursement ou un arrangement conclu entre parties (Instr. BCC 13, art. 11, al. 3 ; registre T285) */
-const gelJusquau = (x: InscriptionRouge) => (x.referenceBcc && x.planConcluLe ? plusMois(x.planConcluLe, 3) : "");
-const gelee = (x: InscriptionRouge, j: string) => { const g = gelJusquau(x); return !!g && x.planConcluLe! <= j && j < g; };
+/** Tous les plans de remboursement ou arrangements notés, chacun gèle trois mois (Instr. BCC 13, art. 11, al. 3 ; registres T285 et T389) */
+const plansRouge = (x: InscriptionRouge) => (x.referenceBcc ? x.plans ?? (x.planConcluLe ? [x.planConcluLe] : []) : []);
+/** Dernier jour du gel qu'ouvre le dernier plan : la veille du même jour trois mois plus tard */
+const gelJusquau = (x: InscriptionRouge) => { const p = [...plansRouge(x)].sort().at(-1); return p ? plusJours(plusMois(p, 3), -1) : ""; };
+const gelee = (x: InscriptionRouge, j: string) => plansRouge(x).some((p) => p <= j && j < plusMois(p, 3));
 const jourRouge = () => journees.courante()?.date ?? aujourdhui();
 function bloquantRouge(tid: number) {
   const j = jourRouge(), i = inscriptionRouge(tid); if (i && !gelee(i, j)) return i;
@@ -4515,10 +4517,10 @@ const listeRouge = {
     lectureAdmin(["S97"]);
     return E.listeRouge.filter((x) => !x.retireLe).sort((a, b) => b.ajouteLe.localeCompare(a.ajouteLe) || b.id - a.id).map((x) => { const t = E.tiers.find((y) => y.id === x.tiersId)!;
       return { id: x.id, tiersId: x.tiersId, membre: t.numero, client: titulaire(t), date: x.ajouteLe, motif: x.motif, referenceBcc: x.referenceBcc, personnesVisees: x.personnesVisees ?? [],
-        requerantInstitution: x.requerantInstitution ?? false, requerant: x.requerant ?? "", leveeReference: x.leveeReference ?? "", leveeLe: x.leveeLe ?? "",
+        bccOffice: x.bccOffice ?? (!!x.referenceBcc && !x.requerantInstitution && !x.requerant), requerantInstitution: x.requerantInstitution ?? false, requerant: x.requerant ?? "", leveeReference: x.leveeReference ?? "", leveeLe: x.leveeLe ?? "",
         planConcluLe: x.planConcluLe ?? "", gelJusquau: gelJusquau(x) }; });
   },
-  ajouter(p: { tiersId?: number | null; motif?: string; referenceBcc?: string; personnesVisees?: { nom?: string; piece?: string }[]; requerantInstitution?: boolean; requerant?: string }) {
+  ajouter(p: { tiersId?: number | null; motif?: string; referenceBcc?: string; personnesVisees?: { nom?: string; piece?: string }[]; bccOffice?: boolean; requerantInstitution?: boolean; requerant?: string }) {
     const u = exiger();
     if (!p.tiersId || !E.tiers.some((t) => t.id === p.tiersId)) throw new ErreurMetier("À remplir : N° Client.");
     const motif = (p.motif ?? "").trim();
@@ -4527,11 +4529,13 @@ const listeRouge = {
     const visees = (p.personnesVisees ?? []).map((x) => ({ nom: (x.nom ?? "").trim(), piece: (x.piece ?? "").trim() })).filter((x) => x.nom || x.piece);
     if (visees.some((x) => !x.nom || !x.piece)) throw new ErreurMetier("Dirigeants et associés visés : un nom et un numéro de pièce par ligne.");
     if (visees.length && !(p.referenceBcc ?? "").trim()) throw new ErreurMetier("Dirigeants et associés visés : seulement pour une mise à l'index de la BCC (Réf. décision BCC).");
-    // Organisme requérant de la mise à l'index : à informer d'un crédit reçu en faveur de la personne (Instr. BCC 13, art. 8 ; registre T283)
-    const ref = (p.referenceBcc ?? "").trim(), reqInst = !!ref && p.requerantInstitution === true, requerant = ref && !reqInst ? (p.requerant ?? "").trim() : "";
-    if (ref && !reqInst && !requerant) throw new ErreurMetier("À remplir : Organisme requérant (Instr. BCC 13, art. 8).");
+    // Organisme requérant de la mise à l'index : à informer d'un crédit reçu en faveur de la personne (Instr. BCC 13, art. 8 ; registre T283). La BCC
+    // peut aussi mettre à l'index d'office, sans requérant (art. 1er, a ; registre T390)
+    const ref = (p.referenceBcc ?? "").trim(), office = !!ref && p.bccOffice === true, reqInst = !!ref && !office && p.requerantInstitution === true;
+    const requerant = ref && !office && !reqInst ? (p.requerant ?? "").trim() : "";
+    if (ref && !office && !reqInst && !requerant) throw new ErreurMetier("À remplir : Organisme requérant (Instr. BCC 13, art. 8).");
     E.listeRouge.push({ id: prochain(E.listeRouge), tiersId: p.tiersId, motif, personnesVisees: visees, referenceBcc: ref, ajouteLe: journees.courante()?.date ?? aujourdhui(),
-      ajoutePar: u.id, retireLe: "", retirePar: null, motifRetrait: "", requerantInstitution: reqInst, requerant });
+      ajoutePar: u.id, retireLe: "", retirePar: null, motifRetrait: "", bccOffice: office, requerantInstitution: reqInst, requerant });
     enregistrer(); return listeRouge.lister();
   },
   retirer(p: { tiersId?: number | null; motif?: string; leveeReference?: string; leveeLe?: string }) {
@@ -4548,8 +4552,8 @@ const listeRouge = {
     Object.assign(i, { retireLe: j, retirePar: u.id, motifRetrait: motif, leveeReference: ref, leveeLe: le });
     enregistrer(); return listeRouge.lister();
   },
-  /** Plan de remboursement ou arrangement particulier conclu entre parties : exécution gelée trois mois ; un nouveau plan remplace le précédent
-   *  (Instr. BCC 13, art. 11, al. 3 ; registre T285). Comme le serveur (liste_rouge.noter_plan) */
+  /** Plan de remboursement ou arrangement particulier conclu entre parties : exécution gelée trois mois ; chaque plan se garde, un nouveau plan n'efface pas
+   *  le gel du précédent (Instr. BCC 13, art. 11, al. 3 ; registres T285 et T389). Comme le serveur (liste_rouge.noter_plan) */
   noterPlan(p: { tiersId?: number | null; planConcluLe?: string }) {
     exiger();
     if (!p.tiersId || !E.tiers.some((t) => t.id === p.tiersId)) throw new ErreurMetier("À remplir : N° Client.");
@@ -4557,7 +4561,8 @@ const listeRouge = {
     if (!i?.referenceBcc) throw new ErreurMetier("Plan de remboursement : seulement pour une mise à l'index de la BCC.");
     const le = (p.planConcluLe ?? "").trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(le) || le > jourRouge() || le < i.ajouteLe) throw new ErreurMetier("À remplir : Plan ou arrangement conclu le (Instr. BCC 13, art. 11).");
-    i.planConcluLe = le;
+    i.plans = [...plansRouge(i), le];
+    i.planConcluLe = [...i.plans].sort().at(-1)!;
     enregistrer(); return listeRouge.lister();
   },
 };
@@ -5226,9 +5231,9 @@ const engagements = {
     const debut = p.dateDebut || j;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(debut)) throw new ErreurMetier("Date Début : une date.");
     const cr = String(p.consultationCrLe ?? "");                          // consultation préalable, comme le dossier de crédit (Instr. BCC 05, annexe I, art. 4 et 13 ; T275)
-    if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).");
+    if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4).");
     const crRef = typeof p.consultationCrRef === "string" ? p.consultationCrRef.trim() : "";
-    if (cr > j || !crRef) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).");
+    if (cr > j || !crRef) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, annexe I, art. 4 et 13).");
     const [consLe, consRef] = consentementLu(p, j);   // consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280 ; Instr. BCC 65, art. 16 et 17)
     const pct = Number(String(p.pourcentage || "0").replace(",", "."));
     if (Number.isNaN(pct)) throw new ErreurMetier("Pourcentage : un nombre.");
@@ -7125,6 +7130,8 @@ function radiationsCr(au: string) {
     if (!cs.every((c) => c.statut === "solde")) continue;
     const es = E.engagementsSignature.filter((e) => e.tiersId === tid);
     if (es.some((e) => !e.clotureLe)) continue;
+    // crédit autorisé (visa du service financier) pas encore débloqué : nouvel engagement, pas de radiation (art. 3, 6° ; registre T391)
+    if (E.credits.some((c) => c.tiersId === tid && !c.debloqueLe && E.visasCredit.some((v) => v.creditId === c.id && v.niveau === "service_financier" && v.avis === "accepte"))) continue;
     const rb = cs.flatMap((c) => E.remboursementsCredit.filter((r) => r.creditId === c.id).map((r) => r.date)).sort().at(-1);
     if (!rb) continue;
     const fin = [rb, ...es.map((e) => e.clotureLe || e.dateFin)].sort().at(-1)!;

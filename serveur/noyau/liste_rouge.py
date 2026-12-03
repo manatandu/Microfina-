@@ -5,8 +5,8 @@
 Effet (CR-9) : un client inscrit ne peut ni déposer une demande, ni être approuvé, ni recevoir une mise en place ni un déblocage. Une mise à l'index de la BCC s'inscrit
 avec la référence de la décision ; pour une personne morale, ses dirigeants sont touchés aussi (Instr. BCC 13, art. 7 a et b). Elle ne se retire que sur la
 décision de levée de la BCC (art. 11, al. 1 ; T284) ; un plan de remboursement ou un arrangement conclu entre parties en gèle l'exécution trois mois
-(art. 11, al. 3 ; T285)."""
-from datetime import date
+(art. 11, al. 3 ; T285, T389). La BCC peut mettre à l'index d'office, sans requérant (art. 1er, a ; T390)."""
+from datetime import date, timedelta
 
 from .bd import ErreurMetier, executer, lignes, une, valeur
 from psycopg.types.json import Jsonb
@@ -24,15 +24,23 @@ def inscription(tid: int) -> dict | None:
     return une("select * from liste_rouge where tiers_id = %s and retire_le is null", (tid,))
 
 
+def plans(x: dict) -> list[date]:
+    """Tous les plans de remboursement ou arrangements notés pour l'inscription, chacun gèle trois mois (registre T389)"""
+    return [r["conclu_le"] for r in lignes("select conclu_le from liste_rouge_plan where liste_rouge_id = %s order by conclu_le, id", (x["id"],))] if x else []
+
+
 def gel_jusquau(x: dict) -> date | None:
-    """Fin du gel de trois mois qu'ouvre un plan de remboursement ou un arrangement conclu entre parties (Instr. BCC 13, art. 11, al. 3 ; registre T285)"""
+    """Dernier jour du gel de trois mois qu'ouvre le dernier plan de remboursement ou arrangement conclu entre parties : la veille du même jour trois mois
+    plus tard (Instr. BCC 13, art. 11, al. 3 ; registres T285 et T389)"""
     from .engagements import plus_mois
-    return plus_mois(x["plan_conclu_le"], 3) if x and x["reference_bcc"] and x["plan_conclu_le"] else None
+    ps = plans(x) if x and x["reference_bcc"] else []
+    return plus_mois(max(ps), 3) - timedelta(days=1) if ps else None
 
 
 def gelee(x: dict, j: date) -> bool:
-    g = gel_jusquau(x)
-    return bool(g and x["plan_conclu_le"] <= j < g)
+    """Le jour j tombe dans le gel d'un des plans notés : du jour du plan à la veille du même jour trois mois plus tard"""
+    from .engagements import plus_mois
+    return bool(x and x["reference_bcc"]) and any(p <= j < plus_mois(p, 3) for p in plans(x))
 
 
 def bloquant(tid: int, j: date) -> dict | None:
@@ -82,7 +90,7 @@ def vue(x: dict) -> dict:
     g = gel_jusquau(x)
     return {"id": x["id"], "tiersId": x["tiers_id"], "membre": valeur("select numero from tiers where id = %s", (x["tiers_id"],)), "client": titulaire(x["tiers_id"]),
             "date": x["ajoute_le"].isoformat(), "motif": x["motif"], "referenceBcc": x["reference_bcc"] or "",
-            "personnesVisees": json_lu(x["personnes_visees"]) or [], "requerantInstitution": x["requerant_institution"], "requerant": x["requerant"] or "",
+            "personnesVisees": json_lu(x["personnes_visees"]) or [], "bccOffice": x["bcc_office"], "requerantInstitution": x["requerant_institution"], "requerant": x["requerant"] or "",
             "leveeReference": x["levee_reference"] or "", "leveeLe": x["levee_le"].isoformat() if x["levee_le"] else "",
             "planConcluLe": x["plan_conclu_le"].isoformat() if x["plan_conclu_le"] else "", "gelJusquau": g.isoformat() if g else ""}
 
@@ -128,13 +136,15 @@ def ajouter(u, p) -> list[dict]:
     visees = personnes_visees(p)
     if visees and not ref:
         raise ErreurMetier("Dirigeants et associés visés : seulement pour une mise à l'index de la BCC (Réf. décision BCC).")
-    # Organisme requérant de la mise à l'index : à informer d'un crédit reçu en faveur de la personne (Instr. BCC 13, art. 8 ; registre T283)
-    req_inst = bool(ref) and (p or {}).get("requerantInstitution") is True
-    requerant = texte(p, "requerant") if ref and not req_inst else ""
-    if ref and not req_inst and not requerant:
+    # Organisme requérant de la mise à l'index : à informer d'un crédit reçu en faveur de la personne (Instr. BCC 13, art. 8 ; registre T283). La BCC
+    # peut aussi mettre à l'index d'office, sans requérant (art. 1er, a ; registre T390)
+    office = bool(ref) and (p or {}).get("bccOffice") is True
+    req_inst = bool(ref) and not office and (p or {}).get("requerantInstitution") is True
+    requerant = texte(p, "requerant") if ref and not office and not req_inst else ""
+    if ref and not office and not req_inst and not requerant:
         raise ErreurMetier("À remplir : Organisme requérant (Instr. BCC 13, art. 8).")
-    executer("""insert into liste_rouge (institution_id, tiers_id, motif, reference_bcc, ajoute_le, ajoute_par, personnes_visees, requerant_institution, requerant)
-                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", (u["institution_id"], tid, motif, ref, jour(u), u["id"], Jsonb(visees), req_inst, requerant or None))
+    executer("""insert into liste_rouge (institution_id, tiers_id, motif, reference_bcc, ajoute_le, ajoute_par, personnes_visees, requerant_institution, requerant, bcc_office)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""", (u["institution_id"], tid, motif, ref, jour(u), u["id"], Jsonb(visees), req_inst, requerant or None, office))
     return lister(u)
 
 
@@ -165,7 +175,7 @@ def date_lue(p, k) -> date | None:
 
 def noter_plan(u, p) -> list[dict]:
     """Plan de remboursement ou arrangement particulier conclu entre parties : l'exécution de la mise à l'index est gelée trois mois (Instr. BCC 13,
-    art. 11, al. 3 ; registre T285). Un nouveau plan remplace le précédent et ouvre trois nouveaux mois"""
+    art. 11, al. 3 ; registre T285). Chaque plan se garde et ouvre ses trois mois ; un nouveau plan n'efface pas le gel du précédent (registre T389)"""
     exiger(u)
     tid = tiers_de(u, p)
     i = inscription(tid)
@@ -174,5 +184,6 @@ def noter_plan(u, p) -> list[dict]:
     le = date_lue(p, "planConcluLe")
     if not le or le > jour(u) or le < i["ajoute_le"]:
         raise ErreurMetier("À remplir : Plan ou arrangement conclu le (Instr. BCC 13, art. 11).")
-    executer("update liste_rouge set plan_conclu_le = %s where id = %s", (le, i["id"]))
+    executer("insert into liste_rouge_plan (liste_rouge_id, conclu_le, note_le, note_par) values (%s, %s, %s, %s)", (i["id"], le, jour(u), u["id"]))
+    executer("update liste_rouge set plan_conclu_le = greatest(plan_conclu_le, %s) where id = %s", (le, i["id"]))
     return lister(u)

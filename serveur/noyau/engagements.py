@@ -121,10 +121,10 @@ def enregistrer(u, p) -> dict:
     try:                                                                  # consultation préalable, comme le dossier de crédit (Instr. BCC 05, annexe I, art. 4 et 13 ; T275)
         cr = date.fromisoformat(p.get("consultationCrLe") or "")
     except (TypeError, ValueError):
-        raise ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).")
+        raise ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4).")
     cr_ref = p["consultationCrRef"].strip() if isinstance(p.get("consultationCrRef"), str) else ""
     if cr > j or not cr_ref:
-        raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).")
+        raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, annexe I, art. 4 et 13).")
     from .dossiers import consentement_lu                                 # consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280),
     cons_le, cons_ref = consentement_lu(p, j)                             # aussi aux bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 17)
     try:

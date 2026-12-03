@@ -3099,7 +3099,7 @@ def test_liste_rouge_plan(clients, journee):
     assert "Plan ou arrangement conclu le" in refus("/api/credit/liste-rouge/plan", {"tiersId": k, "planConcluLe": "2026-11-04"})     # avant l'inscription
     assert "Plan ou arrangement conclu le" in refus("/api/credit/liste-rouge/plan", {"tiersId": k})
     x = next(y for y in plan(k, "2026-11-05").json() if y["tiersId"] == k)
-    assert (x["planConcluLe"], x["gelJusquau"]) == ("2026-11-05", "2027-02-05")
+    assert (x["planConcluLe"], x["gelJusquau"]) == ("2026-11-05", "2027-02-04")          # dernier jour gelé : la veille du même jour trois mois plus tard
     r = agent.post("/api/credit/engagements", eng, **H); assert r.status_code == 200, r.content
     r = agent.post("/api/epargne/comptes", {"cle": cle(), "tiersId": k, "produitId": g["id"]}, **H); assert r.status_code == 200, r.content
     pid = chef.post("/api/produits-credit", {**PRODUIT, "numero": "L030"}, **H).json()["produit"]["id"]
@@ -3121,6 +3121,53 @@ def test_liste_rouge_plan(clients, journee):
         controler(u, k)
     with pytest.raises(ErreurMetier, match="pas d'ouverture de compte"):
         controler_ouverture(u, k)
+
+
+def test_liste_rouge_plans_successifs(clients, journee):
+    """Registre T389 (Instr. BCC 13, art. 11, al. 3) : chaque plan noté gèle trois mois ; un second plan n'efface pas le gel du premier. Le crédit reçu
+    pendant le premier gel reste hors des crédits reçus à porter ; celui reçu entre les deux gels y est"""
+    from django.db import connection
+    chef, agent, caisse = clients["chef"], clients["agent"], clients["caisse"]
+    k = T("0412-000318")
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/40", "requerant": "Banque X"}, **H).status_code == 200
+    with connection.cursor() as cur:
+        cur.execute("update liste_rouge set ajoute_le = '2026-08-01' where tiers_id = %s", (k,))
+    plan = lambda le: agent.post("/api/credit/liste-rouge/plan", {"tiersId": k, "planConcluLe": le}, **H)
+    def jour(le):
+        with connection.cursor() as cur:
+            cur.execute("update journee_comptable set date_comptable = %s where id = %s", (le, journee[0]["id"]))
+    def depot():
+        r = caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H)
+        assert r.status_code == 200, r.content
+    assert plan("2026-08-06").status_code == 200                       # premier gel : du 06/08 au 05/11
+    depot()                                                              # 05/11 : dernier jour du premier gel
+    jour("2026-11-06"); depot()                                          # 06/11 : entre les deux gels
+    jour("2026-11-07")
+    x = next(y for y in plan("2026-11-07").json() if y["tiersId"] == k)  # second gel : du 07/11 au 06/02
+    assert (x["planConcluLe"], x["gelJusquau"]) == ("2026-11-07", "2027-02-06")
+    depot()                                                              # 07/11 : second gel
+    assert ident("select count(*) from liste_rouge_plan p join liste_rouge l on l.id = p.liste_rouge_id where l.tiers_id = %s", (k,)) == 2
+    recus = [x["date"] for x in chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-07", **H).json() if x["type"] == "credit_recu_index"]
+    assert recus == ["2026-11-06"]
+
+
+def test_liste_rouge_office(clients, journee):
+    """Registre T390 : la BCC met à l'index d'office ou à la demande d'un établissement (Instr. BCC 13, art. 1er, a). D'office : pas de requérant à saisir ;
+    un crédit reçu se porte pour en informer la personne (art. 8). Sinon le requérant reste obligatoire"""
+    chef, agent, caisse = clients["chef"], clients["agent"], clients["caisse"]
+    k318, k319 = T("0412-000318"), T("0412-000319")
+    r = agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k319, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/41"}, **H)
+    assert r.status_code == 422 and r.json()["message"] == "À remplir : Organisme requérant (Instr. BCC 13, art. 8).", r.content
+    l = agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/42", "bccOffice": True,
+                                                     "requerant": "Banque X"}, **H).json()
+    x = next(y for y in l if y["tiersId"] == k318)
+    assert (x["bccOffice"], x["requerantInstitution"], x["requerant"]) == (True, False, "")
+    assert ident("select bcc_office from liste_rouge where tiers_id = %s", (k318,)) is True
+    r = caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H)
+    assert r.status_code == 200, r.content
+    assert [x["reference"] for x in chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).json()
+            if x["type"] == "credit_recu_index"] == ["0412-000318-02"]
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": T("0412-000320"), "motif": "Fraude", "bccOffice": True}, **H).json()[0]["bccOffice"] is False
 
 
 def test_produit_credit(clients):
@@ -5620,7 +5667,7 @@ def test_engagement_signature(clients, journee):
     refus = lambda corps: agent.post("/api/credit/engagements", corps, **H).json()["message"]
     assert "Référence, Type engagement" in refus({**base, "reference": " ", "type": "x"})
     # Consultation préalable de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13 ; registre T275)
-    assert refus({**base, "consultationCrLe": ""}) == "À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4)."
+    assert refus({**base, "consultationCrLe": ""}) == "À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4)."
     assert "date (pas après la journée)" in refus({**base, "consultationCrLe": "2026-11-06"})
     assert "référence du rapport" in refus({**base, "consultationCrRef": " "})
     # Consentement écrit de l'emprunteur (Instr. BCC 05, annexe I, art. 13, al. 2 ; registre T280)
@@ -6165,6 +6212,13 @@ def test_centrale_risques(clients, journee):
     assert "déjà déclaré" in refus({"evenements": ev[:1], "date": "2026-11-05", "reference": "CR-2"})
     assert chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05&statut=a_declarer", **H).json() == []
     assert caisse.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).status_code == 403
+    # agence : les événements d'un membre d'une autre agence ne sont pas montrés au chef de cette agence (registre T213)
+    assert {x["tiersId"] for x in chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).json()} == {k}
+    with connection.cursor() as cur:
+        cur.execute("""insert into agence (institution_id, zone_id, code, nom, fuseau) select institution_id, zone_id, '0413', 'Témoin', fuseau from agence
+                       where id = (select agence_id from tiers where id = %s) returning id""", (k,))
+        cur.execute("update tiers set agence_id = %s where id = %s", (cur.fetchone()[0], k))
+    assert chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).json() == []
 
 
 def test_centrale_credit_douteux(clients, journee):
@@ -6271,6 +6325,37 @@ def test_centrale_radiation(clients, journee):
         cur.execute("update remboursement set date_reglement = '2022-06-01' where credit_id = %s", (cid,))
         cur.execute("update credit set statut = 'solde' where id = %s", (cid,))
     assert rad("2026-11-05") == [("2025-06-01", False)]                  # trois ans après, jamais en retard
+    # un nouveau crédit autorisé (visa du service financier), pas encore débloqué : nouvel engagement, pas de radiation (art. 3, 6° ; registre T391)
+    with connection.cursor() as cur:
+        cols = lambda t, sauf: ", ".join(r[0] for r in lignes_bd(f"""select quote_ident(column_name) from information_schema.columns where table_schema = current_schema()
+                                                                       and table_name = '{t}' and is_identity = 'NO' and is_generated = 'NEVER'
+                                                                       and column_name not in ({sauf}) order by ordinal_position"""))
+        cd = cols("demande_credit", "'numero'")
+        cur.execute(f"""insert into demande_credit ({cd}, numero) select {cd}, numero || '-B' from demande_credit
+                        where id = (select demande_id from credit where id = %s) returning id""", (cid,))
+        d2 = cur.fetchone()[0]
+        cc = cols("credit", "'numero', 'statut', 'debloque_le', 'demande_id'")
+        cur.execute(f"insert into credit ({cc}, numero, statut, demande_id) select {cc}, numero || '-B', 'vise', %s from credit where id = %s returning id", (d2, cid))
+        c2 = cur.fetchone()[0]
+        cv = cols("visa_credit", "'credit_id'")
+        cur.execute(f"insert into visa_credit ({cv}, credit_id) select {cv}, %s from visa_credit where credit_id = %s and niveau = 'service_financier'", (c2, cid))
+    assert rad("2030-12-31") == []
+    with connection.cursor() as cur:                                     # refusé : plus d'engagement, la radiation revient
+        cur.execute("update visa_credit set avis = 'refuse' where credit_id = %s", (c2,))
+    assert rad("2026-11-05") == [("2025-06-01", False)]
+    with connection.cursor() as cur:
+        cur.execute("delete from visa_credit where credit_id = %s", (c2,))
+        cur.execute("delete from credit where id = %s", (c2,))
+        cur.execute("delete from demande_credit where id = %s", (d2,))
+    # agence : la radiation d'un membre d'une autre agence n'est pas montrée (registre T213)
+    with connection.cursor() as cur:
+        ag = ident("select agence_id from tiers where id = %s", (k,))
+        cur.execute("""insert into agence (institution_id, zone_id, code, nom, fuseau) select institution_id, zone_id, '0413', 'Témoin', fuseau from agence
+                       where id = %s returning id""", (ag,))
+        cur.execute("update tiers set agence_id = %s where id = %s", (cur.fetchone()[0], k))
+    assert rad("2026-11-05") == []
+    with connection.cursor() as cur:
+        cur.execute("update tiers set agence_id = %s where id = %s", (ag, k))
     arreter_fonds_propres("2026-10-31", 100000000000)
     ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
     e = agent.post("/api/credit/engagements", {"tiersId": k, "reference": "ES-R1", "type": "caution", "description": "Caution", "montant": 1000000, "duree": 6,
@@ -6290,9 +6375,13 @@ def test_centrale_autorisation_refusee(clients, journee):
     """Registre T276 : un refus du service financier arrête le crédit ; rien n'est autorisé, rien ne se déclare (Instr. BCC 05, annexe I, art. 3, 6°)"""
     chef = clients["chef"]
     cid = credit_mis_en_place(clients)
+    r = clients["agent"].post(f"/api/credit/garanties/{cid}/ajout", {"type": "caution", "cautionId": T("0412-000319"), "compteId": C("0412-000319-02"),
+                                                                    "montant": 1000000, "dateOperation": "2026-11-03"}, **H)
+    assert r.status_code == 200, r.content
     r = clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "refuse", "motif": "Garanties insuffisantes"}, **H)
     assert r.status_code == 200 and r.json()["statut"] == "refuse", r.content
-    assert [x for x in chef.get("/api/conformite/centrale-risques?du=2026-01-01&au=2030-12-31", **H).json() if x["type"] == "autorisation"] == []
+    assert [x for x in chef.get("/api/conformite/centrale-risques?du=2026-01-01&au=2030-12-31", **H).json()
+            if x["type"] in ("autorisation", "garantie", "nantissement", "blocage_garantie")] == []    # ni l'autorisation, ni ses sûretés (T274)
     assert "Événement inconnu" in chef.post("/api/conformite/centrale-risques/declarations", {"evenements": [{"type": "autorisation", "objetId": cid}],
                                                                                             "date": "2026-11-05", "reference": "CR-AUT-2"}, **H).json()["message"]
 

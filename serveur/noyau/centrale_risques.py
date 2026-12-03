@@ -34,13 +34,16 @@ def plus_trois_ans(d: date) -> date:
 def radiations(i: int, au: date) -> list[dict]:
     """Art. 6 et art. 3, 9° : clients à encours nul depuis au moins trois ans, sans nouvel engagement. Tous leurs crédits sont soldés (un crédit passé en
     perte garde son encours) et tous leurs engagements par signature ont pris fin ; le délai court du dernier remboursement ou de la dernière fin
-    d'engagement (registre T277)"""
+    d'engagement (registre T277). Un crédit autorisé (visa du service financier) et pas encore débloqué est un nouvel engagement : pas de radiation
+    (art. 3, 6° ; registre T391)"""
     out = []
     for r in lignes("""select c.tiers_id, greatest(max(rb.fin), (select max(coalesce(e.cloture_le, e.date_fin)) from engagement_signature e where e.tiers_id = c.tiers_id)) as fin
                        from credit c left join lateral (select max(r.date_reglement) as fin from remboursement r where r.credit_id = c.id) rb on true
                        where c.institution_id = %s and c.debloque_le is not null group by c.tiers_id
                        having bool_and(c.statut = 'solde') and max(rb.fin) is not null
-                       and not exists (select 1 from engagement_signature e where e.tiers_id = c.tiers_id and e.cloture_le is null)""", (i,)):
+                       and not exists (select 1 from engagement_signature e where e.tiers_id = c.tiers_id and e.cloture_le is null)
+                       and not exists (select 1 from credit x join visa_credit v on v.credit_id = x.id and v.niveau = 'service_financier' and v.avis = 'accepte'
+                                       where x.tiers_id = c.tiers_id and x.debloque_le is null)""", (i,)):
         d = plus_trois_ans(r["fin"])
         if d <= au:
             out.append({"type": "radiation", "objet": r["tiers_id"], "d": d, "tiers": r["tiers_id"], "ref": "", "montant": None, "devise": ""})
@@ -127,8 +130,8 @@ EPARGNE = """b.motif in ('Épargne obligatoire du crédit ' || c.numero, 'Fonds 
 # elle-même ou comme dirigeant ou associé reconnu par sa pièce (comme liste_rouge.bloquant). La ligne au crédit se repère par écriture × 100000 + rang
 INDEX = """exists (select 1 from liste_rouge lr where lr.institution_id = cd.institution_id and lr.reference_bcc is not null and not lr.requerant_institution
                    and lr.ajoute_le <= e.date_valeur and (lr.retire_le is null or lr.retire_le >= e.date_valeur)
-                   and not (lr.plan_conclu_le is not null and e.date_valeur >= lr.plan_conclu_le                          -- hors gel (art. 11, al. 3 ; T285)
-                            and e.date_valeur < (lr.plan_conclu_le + interval '3 months')::date)
+                   and not exists (select 1 from liste_rouge_plan pl where pl.liste_rouge_id = lr.id           -- hors gel de chaque plan noté (art. 11, al. 3 ; T285, T389)
+                                   and e.date_valeur >= pl.conclu_le and e.date_valeur < (pl.conclu_le + interval '3 months')::date)
                    and (lr.tiers_id = cd.tiers_id
                         or exists (select 1 from tiers_personne p where p.tiers_id = cd.tiers_id and p.piece_numero is not null and p.piece_numero <> ''
                                    and (exists (select 1 from representant r where r.tiers_id = lr.tiers_id and r.role = 'dirigeant' and r.retire_le is null
@@ -211,8 +214,8 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       order by 3, 1, 2""", p)
     rows += impayes(i, date.fromisoformat(du), min(date.fromisoformat(au), jour))   # échéance impayée : le lendemain de sa date, jusqu'à la journée
     rows += douteux(i, date.fromisoformat(du), min(date.fromisoformat(au), jour))   # crédit douteux : au 31e jour de retard, jusqu'à la journée
-    rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     rows += [x for x in radiations(i, date.fromisoformat(au)) if x["d"] >= date.fromisoformat(du)]
+    rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     sortie = []
     for r in sorted(rows, key=lambda x: (x["d"], x["type"], x["objet"])):
         dc = une("select declare_le, reference from declaration_risque where institution_id = %s and type_evenement = %s and objet_id = %s", (i, r["type"], r["objet"]))

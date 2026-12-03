@@ -186,7 +186,7 @@ function ChoixAvis({ avis, motif, maj }: { avis: string; motif: string; maj: (x:
 
 /** S87, Vérification (plan d'allègement, points 6.1 et 6.4) : le contrôle (2.9 à 2.12) et le visa du responsable crédit réunis, ouverts depuis la ligne du
  * portefeuille. Le responsable relit le dossier, ressaisit le seul montant sans le voir, note la consultation de la Centrale des risques
- * (Instr. BCC 05, art. 4 et 13), donne son avis. */
+ * (Instr. BCC 05, annexe I, art. 4 et 13), donne son avis. */
 export function FormulaireVerification({ id, fini }: { id: number; fini: (msg?: string) => void }) {
   const { donnees } = useDonnees(() => Promise.all([api.dossiers.lister("saisie"), api.journees.courante()]), [id]);
   const [f, setF] = useState<{ montant: string; crLe: string | null; crRef: string; avis: string; motif: string }>({ montant: "", crLe: null, crRef: "", avis: "", motif: "" });

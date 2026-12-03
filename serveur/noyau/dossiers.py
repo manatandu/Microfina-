@@ -322,7 +322,7 @@ def avis_de(d) -> tuple[str, str]:
 
 def controler(u, did: int, d) -> dict:
     """Vérification (plan d'allègement, point 6.1) : le contrôle (2.9 à 2.12) et le visa du responsable crédit réunis. Le responsable relit le dossier,
-    ressaisit le seul montant sans le voir, note la consultation de la Centrale des risques (Instr. BCC 05, art. 4 et 13) et donne son avis.
+    ressaisit le seul montant sans le voir, note la consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13) et donne son avis.
     Un autre utilisateur que celui qui a saisi (Instr. BCC 008, art. 66 ; registre S87-1 à S87-3, S90-2)."""
     exiger(u)
     x = demande(u, did, "saisie")
@@ -337,10 +337,10 @@ def controler(u, did: int, d) -> dict:
         try:
             cr = date.fromisoformat((d or {}).get("consultationCrLe") or "")
         except ValueError:
-            raise ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).")
+            raise ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4).")
         ref = texte(d, "consultationCrRef")
         if cr > jour(u) or not ref:
-            raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, art. 4 et 13).")
+            raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, annexe I, art. 4 et 13).")
         executer("""update demande_credit set statut = 'controlee', controle_par = %s, controle_le = now(), consultation_cr_le = %s, consultation_cr_ref = %s
                     where id = %s""", (u["id"], cr, ref, x["id"]))
     else:

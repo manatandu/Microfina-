@@ -473,7 +473,7 @@ export interface Etat {
   remboursementsCredit: RemboursementCredit[];   // S76, S55
   memosCredit: { id: number; creditId: number; date: string; texte: string; saisiPar: number }[];
   garanties: GarantieCredit[];   // S94
-  listeRouge: { id: number; tiersId: number; motif: string; referenceBcc: string; ajouteLe: string; ajoutePar: number; retireLe: string; retirePar: number | null; motifRetrait: string ; personnesVisees?: { nom: string; piece: string }[]; requerantInstitution?: boolean; requerant?: string; leveeReference?: string; leveeLe?: string; planConcluLe?: string }[];   // S97 ; requérant : Instr. BCC 13, art. 8 (T283) ; levée et gel : art. 11 (T284, T285)
+  listeRouge: { id: number; tiersId: number; motif: string; referenceBcc: string; ajouteLe: string; ajoutePar: number; retireLe: string; retirePar: number | null; motifRetrait: string ; personnesVisees?: { nom: string; piece: string }[]; bccOffice?: boolean; requerantInstitution?: boolean; requerant?: string; leveeReference?: string; leveeLe?: string; planConcluLe?: string; plans?: string[] }[];   // S97 ; requérant : Instr. BCC 13, art. 8 (T283) ; d'office : art. 1er, a (T390) ; levée et gel : art. 11 (T284, T285, T389)
   balancesAgees: BalanceAgee[];   // S98
   provisionsCredit: { id: number; creditId: number; date: string; nature: "provision" | "radiation"; degreAvant: number; degreApres: number; provisionAvant: number;
     provisionApres: number; capitalRestant: number; ecritureId: number | null; par: number; autorisationBccRef?: string | null }[];   // S99 ; Instr. BCC 51, art. 14

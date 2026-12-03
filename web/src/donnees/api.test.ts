@@ -4077,6 +4077,14 @@ describe("journée de guichet", () => {
     c.statut = "solde";                                                   // crédit soldé le 01/06/2022
     const rad = async (au: string) => { await connecter("jpmukendi"); return (await api.centraleRisques.evenements("2020-01-01", au)).filter((x) => x.type === "radiation").map((x) => [x.date, x.enRetard]); };
     expect(await rad("2026-11-05")).toEqual([["2025-06-01", false]]);    // trois ans après, jamais en retard
+    // un nouveau crédit autorisé (visa du service financier), pas encore débloqué : nouvel engagement, pas de radiation (art. 3, 6° ; registre T391)
+    const v = E.visasCredit.find((x) => x.creditId === cid && x.niveau === "service_financier")!;
+    E.credits.push({ ...c, id: 9901, numero: `${c.numero}-B`, statut: "vise", debloqueLe: "" });
+    E.visasCredit.push({ ...v, creditId: 9901 });
+    expect(await rad("2030-12-31")).toEqual([]);
+    E.visasCredit.at(-1)!.avis = "refuse";                                // refusé : plus d'engagement, la radiation revient
+    expect(await rad("2026-11-05")).toEqual([["2025-06-01", false]]);
+    E.credits.pop(); E.visasCredit.pop();
     arreterFondsPropres("2026-11-01", 100000000000);
     await connecter("bkasongo");
     const ce = (await api.engagements.beneficiaire(c.tiersId)).comptes.find((x) => x.devise === "CDF")!;
@@ -4091,12 +4099,78 @@ describe("journée de guichet", () => {
 
   it("Centrale des risques : un refus du service financier n'autorise rien, rien ne se déclare (registre T276), comme le serveur", async () => {
     const cid = await creditMisEnPlace();
+    await connecter("bkasongo");
+    const E = _etat(), mw = E.tiers.find((t) => t.numero === "0412-000319")!.id, k2 = E.comptes.find((k) => k.numero === "0412-000319-02")!.id;
+    await api.garanties.ajouter(cid, { type: "caution", cautionId: mw, compteId: k2, montant: 1000000, dateOperation: "2026-11-03" });
     await connecter("lkabeya");
     await api.visasCredit.viser(cid, "service_financier", { avis: "refuse", motif: "Garanties insuffisantes" });
     expect(_etat().credits.find((x) => x.id === cid)!.statut).toBe("refuse");
     await connecter("jpmukendi");
-    expect((await api.centraleRisques.evenements("2026-01-01", "2030-12-31")).filter((x) => x.type === "autorisation")).toEqual([]);
+    expect((await api.centraleRisques.evenements("2026-01-01", "2030-12-31")).filter((x) => ["autorisation", "garantie", "nantissement", "blocage_garantie"].includes(x.type))).toEqual([]);   // ni ses sûretés (T274)
     await expect(api.centraleRisques.declarer({ evenements: [{ type: "autorisation", objetId: cid }], date: "2026-11-05", reference: "CR-AUT-2" })).rejects.toThrow("Événement inconnu");
+  });
+
+  it("Centrale des risques : nantissement de matériel dès l'autorisation, sa libération, garantie bloquée d'un engagement par signature (registre T274), comme le serveur", async () => {
+    const cid = await creditMisEnPlace();
+    await connecter("bkasongo");
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, t = E.tiers.find((x) => x.id === c.tiersId)!;
+    Object.assign(t, { adresse: "N° 12, avenue Kasa-Vubu, Matete", profession: "Menuisier" });
+    const cr = async (ty: string) => { await connecter("jpmukendi"); const r = (await api.centraleRisques.evenements("2026-01-01", "2026-11-05")).filter((x) => x.type === ty)
+      .map((x) => [x.typeLibelle, x.date, x.montant, x.reference]); await connecter("bkasongo"); return r; };
+    const n = (await api.garanties.ajouterMateriel(cid, { acte: "sous_seing_prive", nonGreve: true, description: "Raboteuse", emplacement: "Atelier", deplacable: false,
+      montant: 50000000, exigibilite: "Échéances du contrat", registre: "Registre du commerce", inscriptionNumero: "NM-1", inscriptionLe: "2026-11-01" })).nantissements[0]!;
+    expect(await cr("nantissement")).toEqual([]);                        // crédit pas encore autorisé
+    await connecter("lkabeya");
+    await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" });
+    expect(await cr("nantissement")).toEqual([["Nantissement de matériel", "2026-11-05", 50000000, c.numero]]);
+    await api.garanties.libererMateriel(n.id, {});
+    expect(await cr("liberation_nantissement")).toEqual([["Nantissement libéré", "2026-11-05", 50000000, c.numero]]);
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-11-01", 100000000000);
+    await connecter("bkasongo");
+    const ce = (await api.engagements.beneficiaire(c.tiersId)).comptes.find((x) => x.devise === "CDF")!;
+    const base = { tiersId: c.tiersId, type: "caution", description: "Caution", montant: 1000000, duree: 6, pourcentage: "0", forfait: 0, compteEpargneId: ce.id, compteGarantiId: ce.id,
+      consultationCrLe: "2026-11-05", consultationCrRef: "CR-G1", consentementLe: "2026-11-05", consentementRef: "CS-G1" };
+    await api.engagements.enregistrer({ ...base, reference: "ES-G0", garantie: 0 });   // sans garantie bloquée : rien
+    expect(await cr("blocage_garantie")).toEqual([]);
+    await api.engagements.enregistrer({ ...base, reference: "ES-G1", garantie: 200000 });
+    expect(await cr("blocage_garantie")).toEqual([["Épargne bloquée en garantie", "2026-11-05", 200000, "ES-G1"]]);
+  });
+
+  it("liste rouge : chaque plan garde son gel, un second plan n'efface pas le premier (registre T389 ; Instr. BCC 13, art. 11, al. 3), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("bkasongo");
+    await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/40", requerant: "Banque X" });
+    const i = _etat().listeRouge.find((x) => x.tiersId === 1 && !x.retireLe)!;
+    i.ajouteLe = "2026-08-01";
+    await api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-08-05" });   // premier gel : du 05/08 au 04/11
+    const depot = async () => { await connecter("engalula"); await api.guichet.depot({ cle: cle(), compteId: 2, montant: 1000000, coupures: { 10000: 1 } }); await connecter("bkasongo"); };
+    const recus = async () => { await connecter("jpmukendi"); const r = (await api.centraleRisques.evenements("2026-11-01", "2026-11-05")).filter((x) => x.type === "credit_recu_index" && x.montant === 1000000)
+      .map((x) => x.date); await connecter("bkasongo"); return r; };
+    await depot();                                                       // ce dépôt passe dans la journée de la veille, le 04/11 : premier gel
+    const j = _etat().journees.find((x) => x.date === "2026-11-05")!, veille = { ...j, id: 9999, date: "2026-11-04", statut: "fermee" as const };
+    _etat().journees.splice(_etat().journees.indexOf(j), 0, veille);
+    const ecr = _etat().ecritures;
+    ecr.forEach((e, k) => { if (e.journeeId === j.id && e.lignes.some((x) => x.contrat === "depot:2" && x.montant === 1000000)) ecr[k] = { ...e, journeeId: veille.id }; });
+    await depot();                                                       // 05/11 : hors du premier gel
+    expect(await recus()).toEqual(["2026-11-05"]);
+    const x = (await api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-11-05" })).find((y) => y.tiersId === 1)!;
+    expect([x.planConcluLe, x.gelJusquau, i.plans]).toEqual(["2026-11-05", "2027-02-04", ["2026-08-05", "2026-11-05"]]);
+    expect(await recus()).toEqual([]);                                   // 04/11 : toujours dans le premier gel ; 05/11 : dans le second
+  });
+
+  it("liste rouge : mise à l'index d'office par la BCC, sans requérant (registre T390 ; Instr. BCC 13, art. 1er, a et art. 8), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("bkasongo");
+    await expect(api.listeRouge.ajouter({ tiersId: 2, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/41" })).rejects.toThrow("À remplir : Organisme requérant (Instr. BCC 13, art. 8).");
+    const x = (await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/42", bccOffice: true, requerant: "Banque X" })).find((y) => y.tiersId === 1)!;
+    expect([x.bccOffice, x.requerantInstitution, x.requerant]).toEqual([true, false, ""]);
+    await connecter("engalula");
+    await api.guichet.depot({ cle: cle(), compteId: 2, montant: 1000000, coupures: { 10000: 1 } });
+    await connecter("jpmukendi");
+    expect((await api.centraleRisques.evenements("2026-11-01", "2026-11-05")).filter((y) => y.type === "credit_recu_index" && y.montant === 1000000).map((y) => y.reference)).toEqual(["0412-000318-02"]);
+    await connecter("bkasongo");
+    expect((await api.listeRouge.ajouter({ tiersId: 3, motif: "Fraude", bccOffice: true }))[0]!.bccOffice).toBe(false);   // sans décision BCC : pas d'office
   });
 
   it("consulter un prêt (S95, p. 118 et 119) : situation et champs de la capture (S95-1 à S95-3)", async () => {
@@ -4275,7 +4349,7 @@ describe("journée de guichet", () => {
       compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04", consultationCrRef: "CR-2026-0101", consentementLe: "2026-11-03", consentementRef: "CS-2026-0101" };
     await expect(api.engagements.enregistrer({ ...base, reference: " ", type: "x" })).rejects.toThrow("Référence, Type engagement");
     // Consultation préalable de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13 ; registre T275), comme le serveur
-    await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "" })).rejects.toThrow("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, art. 4).");
+    await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "" })).rejects.toThrow("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4).");
     await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "2026-11-06" })).rejects.toThrow("date (pas après la journée)");
     await expect(api.engagements.enregistrer({ ...base, consultationCrRef: " " })).rejects.toThrow("référence du rapport");
     // Consentement écrit de l'emprunteur (Instr. BCC 05, annexe I, art. 13, al. 2 ; registre T280), comme le serveur
@@ -4672,7 +4746,7 @@ describe("journée de guichet", () => {
     await expect(api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-11-06" })).rejects.toThrow("Plan ou arrangement conclu le");
     await expect(api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-11-04" })).rejects.toThrow("Plan ou arrangement conclu le");
     const x = (await api.listeRouge.noterPlan({ tiersId: 1, planConcluLe: "2026-11-05" })).find((y) => y.tiersId === 1)!;
-    expect([x.planConcluLe, x.gelJusquau]).toEqual(["2026-11-05", "2027-02-05"]);
+    expect([x.planConcluLe, x.gelJusquau]).toEqual(["2026-11-05", "2027-02-04"]);   // dernier jour gelé : la veille du même jour trois mois plus tard
     expect((await eng("ES-030")).reference).toBe("ES-030");
     await api.comptesEpargne.ouvrir({ cle: cle(), tiersId: 1, produitId: g.id });
     await connecter("engalula");
@@ -4682,9 +4756,9 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     // bornes du gel, vues depuis la journée du 05/11 : un plan du 06/08 la couvre encore (dernier jour), un plan du 05/08 ne la couvre plus
     const i = _etat().listeRouge.find((y) => y.tiersId === 1 && !y.retireLe)!;
-    i.planConcluLe = "2026-08-06";
+    i.plans = ["2026-08-06"];
     expect((await eng("ES-031")).reference).toBe("ES-031");
-    i.planConcluLe = "2026-08-05";
+    i.plans = ["2026-08-05"];
     await expect(eng("ES-032")).rejects.toThrow("liste rouge");
   });
 
