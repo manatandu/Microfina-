@@ -413,6 +413,39 @@ def test_piece_admise(clients, journee):
     assert clients["agent"].post(f"/api/tiers/{t['id']}/specimen", {"copieHabilitation": PNG}, **H).status_code == 200
 
 
+def test_signaletique_bic(clients, journee):
+    """Instr. BCC 65, art. 3 et 5 : données signalétiques transmises aux bureaux d'information sur le crédit ; numéro d'identification national d'une
+    personne physique, lorsqu'il existe ; numéro d'identification nationale et numéro d'impôt d'une personne morale (registre T386)"""
+    agent, chef = clients["agent"], clients["chef"]
+    # personne physique : facultatif, relu sur la fiche
+    p = agent.post("/api/tiers", {**FICHE, "nom": "Mbala", "pieceType": "Passeport", "pieceNumero": "NIN-1", "identificationNational": " 1-0412-55 "}, **H)
+    assert p.status_code == 200, p.content
+    assert agent.get(f"/api/tiers/{p.json()['id']}").json()["identificationNational"] == "1-0412-55"
+    sans = agent.post("/api/tiers", {**FICHE, "nom": "Sans", "pieceType": "Passeport", "pieceNumero": "NIN-2"}, **H)
+    assert sans.status_code == 200 and sans.json()["identificationNational"] == ""          # « lorsqu'il existe »
+    # personne morale : identification nationale et numéro d'impôt, à la création et à la modification
+    sig = {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9", "signature": "data:image/png;base64,iVBORw0KGgo="}
+    e = agent.post("/api/tiers/entreprises", {**FICHE, **ACTIVITE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
+                   "formeJuridique": "Société à responsabilité limitée", "registre": "CD/KNG/RCCM/24-B-00001", "adresse": "Matete, avenue Kinsaku",
+                   "dirigeant": {**sig, "signature": None}, "signataires": [sig], "idNat": "01-83-N12345A", "numeroImpot": "A1234567B"}, **H)
+    assert e.status_code == 200, e.content
+    assert (e.json()["idNat"], e.json()["numeroImpot"]) == ("01-83-N12345A", "A1234567B")
+    deposer_statuts(agent, e.json()["id"])
+    assert chef.post(f"/api/tiers/{e.json()['id']}/visa", **H).status_code == 200
+    t = agent.get(f"/api/tiers/{e.json()['id']}").json()
+    r = agent.post(f"/api/tiers/{t['id']}/modification", {**t, "numeroImpot": "A7654321C", "dirigeant": {k: v for k, v in t["dirigeant"].items() if k not in ("photo", "specimen", "copiePiece", "copiePouvoir")},
+                                                         "signataires": [{**x, "existant": True} for x in t["signataires"]], "membres": []}, **H)
+    assert r.status_code == 200, r.content
+    assert (r.json()["idNat"], r.json()["numeroImpot"]) == ("01-83-N12345A", "A7654321C")
+    # groupement sans personnalité juridique : pas de numéro de personne morale ; le numéro de chaque membre se note avec lui
+    mb = {**REP, "nom": "Mbuyi", "prenom": "Anne", "pieceType": "Carte d'électeur", "pieceNumero": "1-0412-7777", "qualite": "", "copiePouvoir": None,
+          "identificationNational": "1-0412-99"}
+    g = agent.post("/api/tiers/groupes", {**FICHE, "typeClient": "", "formeJuridique": "Groupement sans personnalité juridique", "nom": "Grp Kinsaku 9",
+                                          "adresse": "Matete", "origineFonds": "", "membres": [mb], "nbFemmes": 1, "idNat": "X", "numeroImpot": "Y"}, **H)
+    assert g.status_code == 200, g.content
+    assert (g.json()["idNat"], g.json()["numeroImpot"], g.json()["membres"][0]["identificationNational"]) == ("", "", "1-0412-99")
+
+
 def test_enrolement_entreprise(clients, journee):
     agent = clients["agent"]
     sig = {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9", "signature": "data:image/png;base64,iVBORw0KGgo="}

@@ -203,8 +203,9 @@ function ChargementImages({ images, onChange, erreur, qualite }: { images: Image
 
 /** Champs d'identité d'un dirigeant, d'un signataire ou d'un membre de groupe, identifié comme un client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13, 14 et 16 ;
  * confrontation du 21/11/2026, E1). Qualité ou pouvoir pour une entreprise (art. 31, al. 3). Personne exposée pour le dirigeant (E3). Adresse unique (registre T41). */
-export function ChampsRepresentant({ r, maj, ctx, qualite, exposee }: { r: RepresentantSaisi; maj: (p: Partial<RepresentantSaisi>) => void; ctx: Ctx; qualite?: boolean; exposee?: boolean }) {
-  type Cle = "nom" | "postnom" | "prenom" | "pieceNumero" | "lieuNaissance" | "pieceLieu" | "pieceAutorite" | "qualite";
+export function ChampsRepresentant({ r, maj, ctx, qualite, exposee, identification }: { r: RepresentantSaisi; maj: (p: Partial<RepresentantSaisi>) => void; ctx: Ctx; qualite?: boolean;
+  exposee?: boolean; identification?: boolean }) {
+  type Cle = "nom" | "postnom" | "prenom" | "pieceNumero" | "lieuNaissance" | "pieceLieu" | "pieceAutorite" | "qualite" | "identificationNational";
   const t = (k: Cle) => ({ value: r[k] ?? "", onChange: (e: React.ChangeEvent<HTMLInputElement>) => maj({ [k]: e.target.value }) });
   return (
     <div className="deux-colonnes">
@@ -218,6 +219,7 @@ export function ChampsRepresentant({ r, maj, ctx, qualite, exposee }: { r: Repre
         <Champ libelle="Pièce d'identité : *">{(p) => <select {...p} className="saisie" required value={r.pieceType} onChange={(e) => maj({ pieceType: e.target.value })}>
           <option value=""></option>{ctx.pieces.map((x) => <option key={x} value={x}>{enClair(x)}</option>)}</select>}</Champ>
         <Champ libelle="N° de pièce : *">{(p) => <input {...p} className="saisie code" required autoComplete="off" {...t("pieceNumero")} />}</Champ>
+        {identification && <Champ libelle="N° d'identification national :">{(p) => <input {...p} className="saisie code" autoComplete="off" {...t("identificationNational")} />}</Champ>}
         <Champ libelle="Pays de délivrance :">{(p) => <select {...p} className="saisie" value={r.piecePays ?? ""} onChange={(e) => maj({ piecePays: e.target.value })}>
           <option value=""></option>{ctx.localites.map((x) => <option key={x.pays}>{x.pays}</option>)}</select>}</Champ>
         <Champ libelle="Lieu de délivrance : *">{(p) => <input {...p} className="saisie" required autoComplete="off" {...t("pieceLieu")} />}</Champ>
@@ -259,8 +261,8 @@ function RepriseFiche({ reprendre }: { reprendre: (r: Partial<RepresentantSaisi>
   );
 }
 
-function ListeRepresentants({ fiche: titre, ajouter, liste, onChange, ctx, qualite, erreur }: {
-  fiche: string; ajouter: string; liste: RepresentantSaisi[]; onChange: (l: RepresentantSaisi[]) => void; ctx: Ctx; qualite?: boolean; erreur: (m: string) => void;
+function ListeRepresentants({ fiche: titre, ajouter, liste, onChange, ctx, qualite, erreur, identification }: {
+  fiche: string; ajouter: string; liste: RepresentantSaisi[]; onChange: (l: RepresentantSaisi[]) => void; ctx: Ctx; qualite?: boolean; erreur: (m: string) => void; identification?: boolean;
 }) {
   const [fiche, setFiche] = useState<RepresentantSaisi | null>(null);
   return (
@@ -283,7 +285,7 @@ function ListeRepresentants({ fiche: titre, ajouter, liste, onChange, ctx, quali
                 onChange([...liste, fiche]); setFiche(REPRESENTANT_VIDE);
               }}>
             <RepriseFiche reprendre={(p) => setFiche({ ...fiche, ...p })} />
-            <ChampsRepresentant r={fiche} maj={(p) => setFiche({ ...fiche, ...p })} ctx={ctx} qualite={qualite} />
+            <ChampsRepresentant r={fiche} maj={(p) => setFiche({ ...fiche, ...p })} ctx={ctx} qualite={qualite} identification={identification} />
             <ChargementImages key={liste.length} images={{ photo: fiche.photo, signature: fiche.signature, copiePiece: fiche.copiePiece, copiePouvoir: fiche.copiePouvoir }}
               onChange={(i) => setFiche({ ...fiche, ...i })} erreur={erreur} qualite={qualite} />
             <div className="actions-onglets">
@@ -375,6 +377,7 @@ function IdentitePhysique({ f, maj, ctx }: { f: NouveauTiers; maj: (p: Partial<N
           <input {...p} className="saisie" required autoComplete="off" list="pieces-admises" {...texte("pieceType")} />
           <datalist id="pieces-admises">{autresPieces.map((x) => <option key={x} value={x} />)}</datalist></>}</Champ>}
         <Champ libelle="N° de pièce : *">{(p) => <input {...p} className="saisie code" required autoComplete="off" {...texte("pieceNumero")} />}</Champ>
+        <Champ libelle="N° d'identification national :">{(p) => <input {...p} className="saisie code" autoComplete="off" {...texte("identificationNational")} />}</Champ>
         <ChoixListe libelle="Pays de délivrance :" k="piecePays" valeurs={pays} f={f} maj={maj} />
         <Champ libelle="Lieu de délivrance : *">{(p) => <input {...p} className="saisie" required autoComplete="off" {...texte("pieceLieu")} />}</Champ>
         <ChampDate libelle="Date de délivrance : *" valeur={f.pieceDelivreeLe} onChange={(v) => maj({ pieceDelivreeLe: v })} requis />
@@ -482,7 +485,7 @@ function Beneficiaires({ liste, onChange, filiations }: { liste: Beneficiaire[];
 }
 
 type Maj = (p: Partial<NouveauTiers>) => void;
-const texteDe = (f: NouveauTiers, maj: Maj) => (k: keyof NouveauTiers) => ({ value: f[k] as string, onChange: (e: React.ChangeEvent<HTMLInputElement>) => maj({ [k]: e.target.value }) });
+const texteDe = (f: NouveauTiers, maj: Maj) => (k: keyof NouveauTiers) => ({ value: (f[k] as string) ?? "", onChange: (e: React.ChangeEvent<HTMLInputElement>) => maj({ [k]: e.target.value }) });
 
 /** Onglet « Renseignements généraux » d'une entreprise (S38, Instr. BCC 15, art. 17), repris à la mise à jour (S46) */
 function RenseignementsEntreprise({ f, maj, ctx }: { f: NouveauTiers; maj: Maj; ctx: Ctx }) {
@@ -493,6 +496,8 @@ function RenseignementsEntreprise({ f, maj, ctx }: { f: NouveauTiers; maj: Maj; 
       <Champ libelle="Forme juridique : *">{(p) => <select {...p} className="saisie" required value={f.formeJuridique} onChange={(e) => maj({ formeJuridique: e.target.value })}>
         <option value=""></option>{(ctx.listesFiche.formeJuridique ?? []).map((x) => <option key={x} value={x}>{enClair(x)}</option>)}</select>}</Champ>
       <Champ libelle="N° du registre : *">{(p) => <input {...p} className="saisie code" required autoComplete="off" {...texte("registre")} />}</Champ>
+      <Champ libelle="N° d'identification nationale :">{(p) => <input {...p} className="saisie code" autoComplete="off" {...texte("idNat")} />}</Champ>
+      <Champ libelle="Numéro d'impôt :">{(p) => <input {...p} className="saisie code" autoComplete="off" {...texte("numeroImpot")} />}</Champ>
       <Champ libelle="Principal centre d'activité :">{(p) => <input {...p} className="saisie" autoComplete="off" {...texte("centreActivite")} />}</Champ>
     </div>
   );
@@ -509,6 +514,9 @@ function RenseignementsGroupe({ f, maj, ctx }: { f: NouveauTiers; maj: Maj; ctx:
       {/* Groupe doté de la personnalité juridique : acte de constitution exigé (loi 22/068, art. 34 ; Instr. BCC 15, art. 17 a) */}
       <Champ libelle={personnaliteJuridique(f.formeJuridique) ? "N° du registre ou de l'acte : *" : "N° du registre ou de l'acte :"}>{(p) =>
         <input {...p} className="saisie code" required={personnaliteJuridique(f.formeJuridique)} autoComplete="off" {...texte("registre")} />}</Champ>
+      {personnaliteJuridique(f.formeJuridique) && <>
+        <Champ libelle="N° d'identification nationale :">{(p) => <input {...p} className="saisie code" autoComplete="off" {...texte("idNat")} />}</Champ>
+        <Champ libelle="Numéro d'impôt :">{(p) => <input {...p} className="saisie code" autoComplete="off" {...texte("numeroImpot")} />}</Champ></>}
     </div>
   );
 }
@@ -755,7 +763,7 @@ export function EnrolementGroupe() {
             onChange={(i) => setDirigeant({ ...dirigeant, ...i })} erreur={c.erreur} qualite />
         </Rubrique>}
         <Rubrique titre="Membres du groupe">{groupement ? <PersonnesLiees key={c.generation} liees={solidaires} onChange={setSolidaires} />
-          : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={membres} onChange={setMembres} ctx={ctx} qualite={pj} erreur={c.erreur} />}</Rubrique>
+          : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={membres} onChange={setMembres} ctx={ctx} qualite={pj} erreur={c.erreur} identification />}</Rubrique>
         <Rubrique titre={pj ? "Personnes liées et bénéficiaires effectifs" : "Personnes liées"}>
           <PersonnesLiees key={c.generation} liees={c.liees} onChange={c.setLiees} {...(pj ? { effectifs, onEffectifs: setEffectifs, controles, onControles: setControles } : {})} />
         </Rubrique>
@@ -925,7 +933,7 @@ export function MiseAJourClient() {
                   onChange={(i) => setDirigeant({ ...dirigeant, ...i })} erreur={erreur} qualite />
               </Rubrique>}
               {genre === "groupe" && <Rubrique titre="Membres du groupe">{estGroupement(f) ? <PersonnesLiees liees={solidaires} onChange={setSolidaires} />
-                : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={liste} onChange={setListe} ctx={ctx} qualite={pj} erreur={erreur} />}</Rubrique>}
+                : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={liste} onChange={setListe} ctx={ctx} qualite={pj} erreur={erreur} identification />}</Rubrique>}
               <Rubrique titre={genre === "morale" || pj ? "Personnes liées et bénéficiaires effectifs" : "Personnes liées"}>
                 <PersonnesLiees liees={liees} onChange={setLiees} {...(genre === "morale" || pj ? { effectifs, onEffectifs: setEffectifs, controles, onControles: setControles } : {})} />
               </Rubrique>

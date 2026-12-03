@@ -891,6 +891,12 @@ function remplacerDirigeant(t: Tiers, d: RepresentantSaisi) {
   if (a) t.representantsRetires = [...(t.representantsRetires ?? []), { ...a, retireLe: new Date().toISOString() }];
   t.dirigeant = nouveau;
 }
+/** Données signalétiques (Instr. BCC 65, art. 3 et 5 ; registre T386) : numéro d'identification national d'une personne physique, lorsqu'il existe ;
+ *  numéro d'identification nationale et numéro d'impôt d'une personne morale ou d'un groupe doté de la personnalité juridique. Comme services.ecrire_fiche_*. */
+const signaletique = (type: Tiers["type"], d: NouveauTiers) => {
+  const morale = type === "morale" || (type === "groupe" && personnaliteJuridique(d.formeJuridique));
+  return { identificationNational: type === "physique" ? (d.identificationNational ?? "").trim() : "", idNat: morale ? (d.idNat ?? "").trim() : "", numeroImpot: morale ? (d.numeroImpot ?? "").trim() : "" };
+};
 /** Mentions propres à une personne physique, vides pour une entreprise ou un groupe */
 const SANS_IDENTITE = { postnom: "", prenom: "", sexe: "" as const, naissance: "", lieuNaissance: "", pieceType: "", pieceNumero: "", pieceDelivreeLe: "",
   pieceLieu: "", pieceAutorite: "", pieceExpire: "", telephone: "" };
@@ -1025,6 +1031,7 @@ const tiers = {
       Object.assign(p, d, garde, reste, { statut: "a_viser", creePar: u.id });
       t = p;
     } else t = nouveauTiers(d, u.id, reste);
+    Object.assign(t, signaletique("physique", d));   // Instr. BCC 65, art. 3
     if (images.photo || images.signature || images.copiePiece || images.justificatifAdresse) E.images[t.id] = images;
     rapprocherGel([t.id]);   // A13
     enregistrer(); return t;
@@ -1037,6 +1044,7 @@ const tiers = {
     const sig = signataires.map(versRepresentant);
     const t = nouveauTiers({ ...d, ...SANS_IDENTITE, personneExposee: false, activite: d.typeActivite ?? "", beneficiaires: [], controleEffectifs: controlerEffectifs(d) }, u.id,   // Nature de l'activité : le type d'activité choisi (registre S38-1)
       { type: "morale", dirigeant: dirigeant ? versRepresentant(dirigeant) : null, signataires: sig, membres: [], photo: false, specimen: sig.some((x) => x.specimen) });
+    Object.assign(t, signaletique("morale", d));   // Instr. BCC 65, art. 3
     rapprocherGel([t.id]);   // A13
     enregistrer(); return t;
   },
@@ -1051,6 +1059,7 @@ const tiers = {
     const t = nouveauTiers({ ...dd, ...SANS_IDENTITE, personneExposee: false, centreActivite: "", activite: d.typeActivite ?? "", beneficiaires: [], categorie: categorieGroupe(d.nbHommes, d.nbFemmes),
       ...(pj ? { controleEffectifs: controlerEffectifs(d) } : { beneficiairesEffectifs: [] }) }, u.id,   // registre S39-1 ; catégorie calculée (plan 2.5)
       { type: "groupe", dirigeant: pj && dirigeant ? versRepresentant(dirigeant) : null, signataires: [], membres: membres.map(versRepresentant), photo: !!images.photo, specimen: !!images.signature });
+    Object.assign(t, signaletique("groupe", d));   // Instr. BCC 65, art. 3
     if (images.photo || images.signature || images.copiePiece || images.justificatifAdresse) E.images[t.id] = images;
     if (solidaires) fixerSolidaires(t, solidaires);
     rapprocherGel([t.id]);   // A13
@@ -1162,6 +1171,7 @@ const tiers = {
     } else {
       modifierPhysique(t, dd, ctx);
     }
+    Object.assign(t, signaletique(t.type, d));   // Instr. BCC 65, art. 3 (registre T386)
     t.statut = "modifie_a_revalider";
     rapprocherGel([t.id]);   // A13
     E.modifications.push({ id: prochain(E.modifications), tiersId: id, avant, apres: structuredClone(t), modifiePar: u.id, modifieLe: new Date().toISOString() });

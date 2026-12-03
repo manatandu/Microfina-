@@ -1103,6 +1103,25 @@ describe("journée de guichet", () => {
     expect(t).toMatchObject({ sexe: "F", telephone: "+243 810 000 000", statut: "a_viser", produitCode: "EAV-USD", premierDepot: 2000, resident: false, liees: [1], specimen: true, photo: false });
   });
 
+  it("données signalétiques (Instr. BCC 65, art. 3 et 5 ; registre T386) : numéro national d'une personne physique, identification nationale et impôt d'une personne morale", async () => {
+    await connecter("bkasongo");
+    const p = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Mbala", pieceType: "Passeport", pieceNumero: "NIN-1", pieceExpire: "2031-01-01",
+      adresse: "Gombe", identificationNational: " 1-0412-55 ", idNat: "X" });
+    expect([p.identificationNational, p.idNat]).toEqual(["1-0412-55", ""]);
+    const sans = await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom: "Sans", pieceType: "Passeport", pieceNumero: "NIN-2", pieceExpire: "2031-01-01", adresse: "Gombe" });
+    expect(sans.identificationNational).toBe("");   // « lorsqu'il existe »
+    const sig = { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9", signature: "data:image/png;base64,iVBORw0KGgo=" };
+    const e = await api.tiers.creerEntreprise({ ...enrolementVide("2026-11-05"), ...IDENTITE, ...ACTIVITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF",
+      nom: "Boulangerie Kinsaku SARL", formeJuridique: "Société à responsabilité limitée", registre: "CD/KNG/RCCM/24-B-00001", adresse: "Matete, avenue Kinsaku",
+      idNat: "01-83-N12345A", numeroImpot: "A1234567B" }, { ...sig, signature: undefined }, [sig]);
+    expect([e.idNat, e.numeroImpot, e.identificationNational]).toEqual(["01-83-N12345A", "A1234567B", ""]);
+    // groupement sans personnalité juridique : pas de numéro de personne morale ; celui de chaque membre se note avec lui
+    const mb = { ...REP, nom: "Mbuyi", postnom: "", prenom: "Anne", pieceType: "Carte d'électeur", pieceNumero: "1-0412-7777", qualite: "", copiePiece: PNG, identificationNational: "1-0412-99" };
+    const g = await api.tiers.creerGroupe({ ...enrolementVide("2026-11-05"), ...IDENTITE, origineFonds: "", typeClient: "", formeJuridique: "Groupement sans personnalité juridique",
+      produitCode: "EAV-CDF", nom: "Grp Kinsaku 9", adresse: "Matete", nbFemmes: 1, idNat: "X", numeroImpot: "Y" }, [mb]);
+    expect([g.idNat, g.numeroImpot, g.membres[0]!.identificationNational]).toEqual(["", "", "1-0412-99"]);
+  });
+
   it("enrôlement d'une entreprise (S38) : zone obligatoire (p. 50), mentions de l'art. 17, dirigeant et signataires", async () => {
     await connecter("bkasongo");
     const sig = { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9", signature: "data:image/png;base64,iVBORw0KGgo=" };

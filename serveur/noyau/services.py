@@ -655,6 +655,7 @@ def vue_representant(r: dict) -> dict:
             "naissance": iso(r.get("date_naissance")), "lieuNaissance": r.get("lieu_naissance") or "", "pieceDelivreeLe": iso(r.get("piece_delivree_le")),
             "pieceLieu": r.get("piece_lieu") or "", "pieceAutorite": r.get("piece_autorite") or "", "piecePays": r.get("piece_pays") or "",
             "qualite": r.get("qualite") or "", "personneExposee": bool(r.get("personne_exposee")), "adresse": r.get("adresse") or "",
+            "identificationNational": r.get("numero_identification_national") or "",   # Instr. BCC 65, art. 3
             **{k: r.get(c) or "" for k, c in ADRESSE_REP.items()}}
 
 
@@ -695,6 +696,7 @@ def vue_tiers(t: dict) -> dict:
             "province": t["province"] or "", "numeroRue": t["numero_rue"] or "",   # adresse unique (registre T41)
             "email": t["email"] or "", "bp": t["bp"] or "", "telephoneFixe": t["telephone_fixe"] or "",
             "courrierDomicilie": t.get("courrier_domicilie") or "",   # Instr. BCC 15, art. 39
+            "identificationNational": t["numero_identification_national"] or "", "idNat": t["id_nat"] or "", "numeroImpot": t["numero_impot"] or "",   # Instr. BCC 65, art. 3
             "type": t["type"], "formeJuridique": t["forme"] or "", "registre": t["rccm"] or "", "centreActivite": t["centre_activite"] or "", "activite": t["activite"] or "",
             "dirigeant": dirigeant, "signataires": signataires, "membres": membres, "nbHommes": t["nb_hommes"] or 0, "nbFemmes": t["nb_femmes"] or 0,
             "photo": bool(sp and sp["photo"]), "specimen": bool(sp and sp["signature"]) or any(x["specimen"] for x in signataires),
@@ -719,7 +721,8 @@ SQL_TIERS = """select t.*, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, 
                       coalesce(p.province, m.province) as province, coalesce(p.numero_rue, m.numero_rue) as numero_rue, coalesce(p.email, m.email) as email, coalesce(p.bp, m.bp) as bp,
                       coalesce(p.telephone_fixe, m.telephone_fixe) as telephone_fixe,
                       p.civilite, p.nationalite, p.situation_matrimoniale, p.pere, p.mere, coalesce(p.commune, m.commune) as commune, coalesce(p.adresse, m.adresse_siege) as adresse, p.telephone,
-                      m.forme, m.rccm, m.centre_activite, m.activite, m.nb_hommes, m.nb_femmes, z.nom as zone_nom, pe.code as produit_code
+                      m.forme, m.rccm, m.centre_activite, m.activite, m.nb_hommes, m.nb_femmes, z.nom as zone_nom, pe.code as produit_code,
+                      p.numero_identification_national, m.id_nat, m.numero_impot
                from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id
                left join zone z on z.id = t.zone_id left join produit_epargne pe on pe.id = t.produit_id"""
 
@@ -1012,6 +1015,8 @@ def controler_fiche_physique(u: dict, d: dict, texte, j: dict | None, identite: 
 
 
 def ecrire_fiche_physique(tid: int, texte, f: dict):
+    # numéro d'identification national, lorsqu'il existe (Instr. BCC 65, art. 3 et 5 ; registre T386)
+    executer("update tiers_personne set numero_identification_national = %s where tiers_id = %s", (texte("identificationNational") or None, tid))
     # un prospect choisi garde ce qu'il avait quand la fiche laisse le champ vide (registre S37-6)
     executer("""update tiers_personne set civilite = coalesce(%s, civilite), nationalite = coalesce(%s, nationalite),
                                           situation_matrimoniale = coalesce(%s, situation_matrimoniale), pere = coalesce(%s, pere), mere = coalesce(%s, mere),
@@ -1257,6 +1262,12 @@ def creer_entreprise(u: dict, d: dict) -> dict:
 
 def ecrire_fiche_morale(tid: int, texte, f: dict):
     """Autres renseignements de l'entreprise, comme ceux du client physique (registre S38-1)"""
+    # personne morale : numéro d'identification nationale et numéro d'impôt (Instr. BCC 65, art. 3 et 5 ; registre T386) ; un groupement sans
+    # personnalité juridique n'en a pas
+    m = une("select t.type, m.forme from tiers t join tiers_morale m on m.tiers_id = t.id where t.id = %s", (tid,))
+    morale = m["type"] == "morale" or personnalite_juridique(m["forme"])
+    executer("update tiers_morale set id_nat = %s, numero_impot = %s where tiers_id = %s",
+             ((texte("idNat") or None) if morale else None, (texte("numeroImpot") or None) if morale else None, tid))
     executer("""update tiers_morale set pays = %s, ville = %s, commune = %s, quartier = %s, rue = %s, email = %s, bp = %s, telephone_fixe = %s, province = %s,
                                         numero_rue = %s where tiers_id = %s""",
              (*[texte(k) or None for k in ("pays", "ville", "commune", "quartier", "rue", "email", "bp", "telephoneFixe", "province", "numeroRue")], tid))
@@ -1271,12 +1282,14 @@ def inserer_representants(tid: int, liste: list[tuple[str, dict]]):
         t = texte_de(r)
         executer("""insert into representant (tiers_id, role, nom, postnom, prenom, piece_type, piece_numero, piece_validite, photo, signature,
                                               date_naissance, lieu_naissance, piece_delivree_le, piece_lieu, piece_autorite, piece_pays, qualite, personne_exposee,
-                                              pays, province, ville, commune, quartier, rue, numero_rue, adresse, copie_piece, copie_pouvoir)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                              pays, province, ville, commune, quartier, rue, numero_rue, adresse, copie_piece, copie_pouvoir,
+                                              numero_identification_national)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                  (tid, role, t("nom"), t("postnom") or None, t("prenom") or None, t("pieceType"), t("pieceNumero"), t("pieceExpire") or None,
                   r.get("photo") or None, r.get("signature") or None, t("naissance") or None, t("lieuNaissance") or None, t("pieceDelivreeLe") or None,
                   t("pieceLieu") or None, t("pieceAutorite") or None, t("piecePays") or None, t("qualite") or None, r.get("personneExposee") is True,
-                  *[t(k) or None for k in ADRESSE_REP], adresse.composer(t) or None, r.get("copiePiece") or None, r.get("copiePouvoir") or None))
+                  *[t(k) or None for k in ADRESSE_REP], adresse.composer(t) or None, r.get("copiePiece") or None, r.get("copiePouvoir") or None,
+                  (t("identificationNational") or None) if role == "membre" else None))   # Instr. BCC 65, art. 3 (registre T386)
 
 
 def controler_groupe(u: dict, d: dict, tid: int | None = None):

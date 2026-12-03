@@ -69,7 +69,8 @@ export interface SessionCaisse {
 export interface Representant extends Adresse { nom: string; postnom: string; prenom: string; pieceType: string; pieceNumero: string; pieceExpire: string; photo: boolean; specimen: boolean;
   copiePiece?: boolean; copiePouvoir?: boolean;   // copies de la pièce et du pouvoir déposées (Instr. BCC 15, art. 12, al. 2 et 29)
   naissance?: string; lieuNaissance?: string; pieceDelivreeLe?: string; pieceLieu?: string; pieceAutorite?: string; piecePays?: string; qualite?: string;
-  personneExposee?: boolean; adresse?: string }
+  personneExposee?: boolean; adresse?: string;
+  identificationNational?: string }   // membre d'un groupe sans personnalité juridique, client bénéficiaire du crédit (Instr. BCC 65, art. 3)
 /** Procuration (Code civil, art. 526 à 548) : le mandataire identifié comme un client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16), copies du pouvoir
  * et de la pièce (art. 33, al. 2 ; Instr. BCC 15, art. 12 et 29). Confrontation du 21/11/2026, E2. */
 export interface Procuration extends Adresse { id: number; mandantId: number; typeId: number; type: string; reference: string; nom: string; postnom: string; prenom: string;
@@ -132,6 +133,8 @@ export interface Tiers {
   formeJuridique: string;
   registre: string;
   idNat?: string;   // numéro d'identification nationale d'une personne morale (Instr. BCC 52, art. 14)
+  numeroImpot?: string;   // numéro d'impôt d'une personne morale (Instr. BCC 65, art. 3)
+  identificationNational?: string;   // numéro d'identification national d'une personne physique, lorsqu'il existe (Instr. BCC 65, art. 3)
   centreActivite: string;
   activite: string;
   dirigeant: Representant | null;
