@@ -1782,10 +1782,18 @@ export interface SaisieOperationBanque {
 }
 /** Plan d'allègement, point 7.3 : un prélèvement sur le compte d'un client se fait sur son ordre (référence de l'ordre écrit ou de la clause du contrat).
  *  Code civil, livre III, art. 185, 2° ; loi 11/020, art. 48 ; registre T71. Comme noyau/virements.py (ordre_du_client). */
-function ordreDuClient(v: unknown): string {
+const ORDRE_DEPOT = "Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client";
+const ORDRE_PAYEUR = "loi 18/019, art. 42 : consentement du payeur";
+function ordreDuClient(v: unknown, texte = ORDRE_DEPOT): string {
   const ordre = typeof v === "string" ? v.trim() : "";
-  if (!ordre) throw new ErreurMetier("À remplir : Ordre du client (Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client).");
+  if (!ordre) throw new ErreurMetier(`À remplir : Ordre du client (${texte}).`);
   return ordre;
+}
+/** Loi 18/019, art. 42 et 58 : le prélèvement s'exécute sur l'autorisation de prélèvement émise par le payeur. Comme noyau/virements.py. */
+function autorisationPrelevement(v: unknown, numero: string): string {
+  const a = typeof v === "string" ? v.trim() : "";
+  if (!a) throw new ErreurMetier(`Compte ${numero} : à remplir : Autorisation de prélèvement (loi 18/019, art. 42 et 58).`);
+  return a;
 }
 /** A12 : donneur d'ordre d'un virement reçu, bénéficiaire des fonds qui partent vers un compte bancaire (loi 22/068, art. 57 et 61). Comme noyau/virements.py. */
 function partiesVirement(d: { donneurOrdre?: Partial<DonneurOrdre>; beneficiaire?: Partial<BeneficiaireVirement> }, recu: boolean, sortantBancaire: boolean) {
@@ -7635,7 +7643,7 @@ const operationsCompta = {
     return nouvelleOc(u, cle, d.type, date, l[0]!.libelle!, total, c.devise, { compteDepotId: c.id, lignes: l, ...ordre, ...partiesVirement(d, d.type === "virement" && bancaire, d.type === "prelevement" && bancaire) });
   },
   /** S116, onglets « Compte DAV vers un Autre Compte » et « Compte Tontine vers un Compte DAV » (p. 134 ; texte p. 160) : sans frais (Instr. BCC 37 ; registre S116-3) */
-  enregistrerCompteACompte(d: { cle: string; onglet: string; emetteurId: number | null; recepteurId: number | null; montant: number | null }) {
+  enregistrerCompteACompte(d: { cle: string; onglet: string; emetteurId: number | null; recepteurId: number | null; montant: number | null; ordreClient?: string }) {
     const u = exiger(), cle = cleOc(d.cle), prec = dejaOc(cle); if (prec) return prec;
     const tontine = d.onglet === "tontine", date = jourOuvertOc();
     const e = compteClientOc(d.emetteurId, "N° Compte de l'émetteur"), r = compteClientOc(d.recepteurId, "N° Compte du récepteur");
@@ -7646,7 +7654,8 @@ const operationsCompta = {
     const m = entierOc(d.montant);
     if (!m || m <= 0) throw new ErreurMetier("Montant : un montant supérieur à zéro.");
     if (m > disponibleOc(e)) throw new ErreurMetier("Solde disponible insuffisant sur le compte de l'émetteur.");
-    return nouvelleOc(u, cle, tontine ? "tontine_dav" : "compte_a_compte", date, `Virement du compte ${e.numero} au compte ${r.numero}`, m, e.devise, { compteDepotId: e.id, compteDepotDestId: r.id });
+    const ordreClient = ordreDuClient(d.ordreClient, ORDRE_PAYEUR);   // loi 18/019, art. 42 : l'ordre de virement du titulaire du compte débité
+    return nouvelleOc(u, cle, tontine ? "tontine_dav" : "compte_a_compte", date, `Virement du compte ${e.numero} au compte ${r.numero}`, m, e.devise, { compteDepotId: e.id, compteDepotDestId: r.id, ordreClient });
   },
   /** S116, onglet Opération diverse (p. 134 et 135 ; texte p. 161) : initiée en comptabilité, visée (S113) puis payée en caisse (S82) */
   enregistrerDiverse(d: { cle: string; sens: string; date?: string; multiligne?: boolean; devise?: string; lignes: { compte: string; libelle: string; montant: number }[]; typeBudgetId?: number | null; ligneBudgetId?: number | null }) {
@@ -7670,7 +7679,8 @@ const operationsCompta = {
     throw new ErreurMetier(`N° Compte : aucun compte ${numero} chez un client de l'agence ${ag.nom}.`);
   },
   /** S117 : domiciliation de salaire (capture « Virement de salaire », p. 136) et prélèvement automatique, même écran ; aucune commission (Instr. BCC 37) */
-  enregistrerMensuel(d: { cle: string; mode: string; compteInstitutionId: number | null; devise?: string; total?: number | null; lignes: { compteDepotId: number; montant: number; commission?: number | null }[] }) {
+  enregistrerMensuel(d: { cle: string; mode: string; compteInstitutionId: number | null; devise?: string; total?: number | null; ordreClient?: string;
+    lignes: { compteDepotId: number; montant: number; commission?: number | null; autorisation?: string }[] }) {
     const u = exiger(), cle = cleOc(d.cle), prec = dejaOc(cle); if (prec) return prec;
     if (d.mode === "personnel") {      // onglet Salaire du personnel (p. 136) : même écran, payé du compte 421 (registre S117-7)
       const dv = (d.devise || "CDF") as Devise, brut = Array.isArray(d.lignes) ? d.lignes : [];
@@ -7691,6 +7701,8 @@ const operationsCompta = {
     }
     const type = d.mode === "prelevement" ? "prelevement_auto" as const : "domiciliation" as const;
     const inst = compteClientOc(d.compteInstitutionId, "Compte interne de l'institution");
+    // Loi 18/019, art. 42 : domiciliation, l'ordre du client qui paie les salaires ; prélèvement automatique, l'autorisation de chaque payeur (art. 58)
+    const ordre = type === "domiciliation" ? { ordreClient: ordreDuClient(d.ordreClient, ORDRE_PAYEUR) } : {};
     const brut = Array.isArray(d.lignes) ? d.lignes : [];
     if (!brut.length) throw new ErreurMetier("Liste des Client : au moins un compte.");
     const l: LigneOc[] = [], vus = new Set<number>();
@@ -7702,7 +7714,8 @@ const operationsCompta = {
       if (c.devise !== inst.devise) throw new ErreurMetier(`Compte ${c.numero} : pas dans la devise du compte de l'institution.`);
       if (type === "prelevement_auto" && m > disponibleOc(c)) throw new ErreurMetier(`Compte ${c.numero} : solde disponible insuffisant.`);
       vus.add(c.id);
-      l.push({ compteDepotId: c.id, numero: c.numero, client: E.tiers.find((t) => t.id === c.tiersId)?.numero ?? "", intitule: titulaireOc(c.tiersId), montant: m });
+      l.push({ compteDepotId: c.id, numero: c.numero, client: E.tiers.find((t) => t.id === c.tiersId)?.numero ?? "", intitule: titulaireOc(c.tiersId), montant: m,
+        ...(type === "prelevement_auto" ? { autorisation: autorisationPrelevement(x.autorisation, c.numero) } : {}) });
     }
     const total = l.reduce((t, x) => t + x.montant, 0);
     if (type === "domiciliation") {
@@ -7711,7 +7724,7 @@ const operationsCompta = {
     }
     const nom = titulaireOc(inst.tiersId);
     return nouvelleOc(u, cle, type, jourOuvertOc(), `${type === "domiciliation" ? "Virement de salaire" : "Prélèvement automatique"} ${nom} (${l.length} comptes)`, total, inst.devise,
-      { compteDepotId: inst.id, lignes: l });
+      { compteDepotId: inst.id, lignes: l, ...ordre });
   },
   /** Grille sous l'onglet de saisie (p. 135) : les opérations du type, les plus récentes d'abord */
   saisies(type: string) {

@@ -11,7 +11,7 @@ import { Champ, Dialogue, Fiche, Lecture, Textes, type Boite, Formulaire } from 
 import { RechercheClient } from "./Visa";
 
 type Compte = Awaited<ReturnType<typeof api.operationsCompta.comptesDuClient>>[number];
-type Ligne = { compteDepotId: number; client: string; numero: string; intitule: string; montant: number };
+type Ligne = { compteDepotId: number; client: string; numero: string; intitule: string; montant: number; autorisation?: string };
 const nomDe = (t: Tiers | null) => (t ? [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ") : "");
 
 function useClient() {
@@ -26,6 +26,8 @@ function Mensuel({ mode }: { mode: "domiciliation" | "personnel" | "prelevement"
   const inst = useClient(), cl = useClient();
   const [total, setTotal] = useState("");
   const [salaire, setSalaire] = useState("");
+  const [ordre, setOrdre] = useState("");
+  const [autorisation, setAutorisation] = useState("");
   const [liste, setListe] = useState<Ligne[]>([]);
   const [fige, setFige] = useState(false);
   const [fichier, setFichier] = useState<File | null>(null);
@@ -35,39 +37,41 @@ function Mensuel({ mode }: { mode: "domiciliation" | "personnel" | "prelevement"
   const perso = mode === "personnel";   // Salaire du personnel : le compte 421 de l'institution paie (registre S117-7)
   const [devisePerso, setDevisePerso] = useState<Devise>("CDF");
   const dom = mode === "domiciliation" || perso, dv = (perso ? devisePerso : inst.c?.devise ?? "CDF") as Devise;
+  const prel = mode === "prelevement";   // loi 18/019, art. 42 et 58 : l'autorisation de prélèvement de chaque payeur
   const erreur = (x: unknown) => setBoite({ type: "erreur", message: message(x) });
   const libelleMontant = dom ? "Salaire" : "Montant";
   function ajouter() {
     const m = lireMontant(salaire);
-    const manque = !inst.c && !perso ? "Compte interne" : !cl.c ? "Compte" : !m ? libelleMontant : "";
+    const manque = !inst.c && !perso ? "Compte interne" : !cl.c ? "Compte" : !m ? libelleMontant : prel && !autorisation.trim() ? "Autorisation de prélèvement" : "";
     if (manque) { setBoite({ type: "erreur", message: `À remplir : ${manque}.` }); return; }
     if (liste.some((x) => x.compteDepotId === cl.c!.id) || cl.c!.id === inst.c?.id) { setBoite({ type: "erreur", message: `Compte ${cl.c!.numero} : déjà dans la liste.` }); return; }
-    setListe([...liste, { compteDepotId: cl.c!.id, client: cl.t?.numero ?? "", numero: cl.c!.numero, intitule: nomDe(cl.t), montant: m! }]);
-    setFige(true); cl.choisir(null); setSalaire("");
+    setListe([...liste, { compteDepotId: cl.c!.id, client: cl.t?.numero ?? "", numero: cl.c!.numero, intitule: nomDe(cl.t), montant: m!, ...(prel ? { autorisation: autorisation.trim() } : {}) }]);
+    setFige(true); cl.choisir(null); setSalaire(""); setAutorisation("");
   }
-  /** Fichier de la liste : une ligne par compte, « N° compte ; montant » (registre S117-4) */
+  /** Fichier de la liste : une ligne par compte, « N° compte ; montant » (registre S117-4) ; prélèvement automatique : « N° compte ; montant ; autorisation » */
   async function importer() {
     if (!fichier) return;
     try {
       if (!inst.c && !perso) throw new Error("À remplir : Compte interne.");
       const ajout: Ligne[] = [];
       for (const brut of (await fichier.text()).split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
-        const [numero = "", valeur = ""] = brut.split(/[;\t]/).map((x) => x.trim());
+        const [numero = "", valeur = "", auto = ""] = brut.split(/[;\t]/).map((x) => x.trim());
         const m = lireMontant(valeur);
         if (!/\d/.test(numero) || m === null) continue;   // ligne de titres ou ligne vide
         const c = await api.operationsCompta.compteParNumero(numero);
         if ([...liste, ...ajout].some((x) => x.compteDepotId === c.id)) throw new Error(`Compte ${c.numero} : déjà dans la liste.`);
-        ajout.push({ compteDepotId: c.id, client: c.client, numero: c.numero, intitule: c.intitule, montant: m });
+        if (prel && !auto) throw new Error(`Compte ${c.numero} : à remplir : Autorisation de prélèvement (loi 18/019, art. 42 et 58).`);
+        ajout.push({ compteDepotId: c.id, client: c.client, numero: c.numero, intitule: c.intitule, montant: m, ...(prel ? { autorisation: auto } : {}) });
       }
-      if (!ajout.length) throw new Error("Fichier : aucune ligne « N° compte ; montant ».");
+      if (!ajout.length) throw new Error(prel ? "Fichier : aucune ligne « N° compte ; montant ; autorisation »." : "Fichier : aucune ligne « N° compte ; montant ».");
       setListe([...liste, ...ajout]); setFige(true); setFichier(null);
     } catch (x) { erreur(x); }
   }
-  const effacer = () => { inst.choisir(null); cl.choisir(null); setTotal(""); setSalaire(""); setListe([]); setFige(false); setFichier(null); setCle(nouvelleCle()); };
+  const effacer = () => { inst.choisir(null); cl.choisir(null); setTotal(""); setSalaire(""); setOrdre(""); setAutorisation(""); setListe([]); setFige(false); setFichier(null); setCle(nouvelleCle()); };
   function enregistrer() {
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
-      try { await api.operationsCompta.enregistrerMensuel({ cle, mode, compteInstitutionId: inst.c?.id ?? null, devise: dv, total: lireMontant(total),
-          lignes: liste.map((x) => ({ compteDepotId: x.compteDepotId, montant: x.montant, commission: 0 })) });
+      try { await api.operationsCompta.enregistrerMensuel({ cle, mode, compteInstitutionId: inst.c?.id ?? null, devise: dv, total: lireMontant(total), ...(mode === "domiciliation" ? { ordreClient: ordre } : {}),
+          lignes: liste.map((x) => ({ compteDepotId: x.compteDepotId, montant: x.montant, commission: 0, ...(prel ? { autorisation: x.autorisation } : {}) })) });
         effacer(); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { erreur(x); }
     } });
@@ -88,6 +92,7 @@ function Mensuel({ mode }: { mode: "domiciliation" | "personnel" | "prelevement"
         <Champ libelle="Compte interne">{(p) => <select {...p} className="saisie code" disabled={fige} value={inst.compte} onChange={(e) => inst.setCompte(e.target.value)}><option value=""></option>
           {inst.comptes.map((c) => <option key={c.id} value={c.id}>{`${c.numero} (${c.devise})`}</option>)}</select>}</Champ>
         {dom && <Champ libelle="Salaire total à verser *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" readOnly={fige} value={total} onChange={(e) => setTotal(e.target.value)} />}</Champ>}
+        {dom && <Champ libelle="Ordre du client : *">{(p) => <input {...p} className="saisie" autoComplete="off" readOnly={fige} value={ordre} onChange={(e) => setOrdre(e.target.value)} />}</Champ>}
         <div className="actions-onglets"><button className="bouton secondaire" type="button" disabled={!fige} onClick={() => setFige(false)}>Modifier</button></div>
       </fieldset>}
       <Formulaire envoyer={ajouter}><fieldset className="cadre-champs formulaire"><legend>Ajout de nouveau compte</legend>
@@ -97,6 +102,7 @@ function Mensuel({ mode }: { mode: "domiciliation" | "personnel" | "prelevement"
           {cl.comptes.filter((c) => (perso ? c.devise === dv : !inst.c || c.devise === inst.c.devise)).map((c) => <option key={c.id} value={c.id}>{c.numero}</option>)}</select>}</Champ>
         <Champ libelle="Intitulé du compte">{(p) => <Lecture {...p} value={nomDe(cl.t)} />}</Champ>
         <Champ libelle={`${libelleMontant} *`}>{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" value={salaire} onChange={(e) => setSalaire(e.target.value)} />}</Champ>
+        {prel && <Champ libelle="Autorisation de prélèvement : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={autorisation} onChange={(e) => setAutorisation(e.target.value)} />}</Champ>}
         <div className="ligne-champ">
           <label className="bouton secondaire">Choisir un fichier<input className="sr-only" type="file" accept=".csv,.txt,text/csv,text/plain" onChange={(e) => setFichier(e.target.files?.[0] ?? null)} /></label>
           <button className="bouton secondaire" type="button" disabled={!fichier} onClick={importer}>Importer</button>
@@ -104,18 +110,18 @@ function Mensuel({ mode }: { mode: "domiciliation" | "personnel" | "prelevement"
           <span>{fichier?.name ?? ""}</span>
         </div>
         <div className="actions-onglets"><button className="bouton secondaire" type="submit">Ajouter</button>
-          <button className="bouton secondaire" type="button" onClick={() => { cl.choisir(null); setSalaire(""); }}>Effacer</button></div>
+          <button className="bouton secondaire" type="button" onClick={() => { cl.choisir(null); setSalaire(""); setAutorisation(""); }}>Effacer</button></div>
       </fieldset></Formulaire>
     </div>
     <fieldset className="cadre-champs pile"><legend>Liste des Client</legend>
       <div className="defile-x"><table className="grille">
         <thead><tr><th scope="col">N° Client</th><th scope="col">N° compte</th><th scope="col">Intitulé du compte</th><th scope="col">Institution</th><th scope="col" className="num">{libelleMontant}</th>
-          <th scope="col"><span className="sr-only">Retirer</span></th></tr></thead>
-        <tbody>{liste.length === 0 && <tr><td colSpan={6}>Aucune ligne.</td></tr>}
+          {prel && <th scope="col">Autorisation de prélèvement</th>}<th scope="col"><span className="sr-only">Retirer</span></th></tr></thead>
+        <tbody>{liste.length === 0 && <tr><td colSpan={prel ? 7 : 6}>Aucune ligne.</td></tr>}
           {liste.map((x) => <tr key={x.compteDepotId}><td className="chiffres">{x.client}</td><td className="code">{x.numero}</td><td>{x.intitule}</td><td>{perso ? "Personnel" : nomDe(inst.t)}</td>
-            <td className="num chiffres">{montant(x.montant, dv)}</td>
+            <td className="num chiffres">{montant(x.montant, dv)}</td>{prel && <td className="code">{x.autorisation}</td>}
             <td><button className="bouton secondaire" type="button" aria-label={`Retirer ${x.numero}`} onClick={() => setListe(liste.filter((y) => y !== x))}>Supprimer</button></td></tr>)}</tbody>
-        <tfoot><tr><th scope="row" colSpan={4}>Total</th><td className="num chiffres">{montant(liste.reduce((t, x) => t + x.montant, 0), dv)}</td><td></td></tr></tfoot>
+        <tfoot><tr><th scope="row" colSpan={4}>Total</th><td className="num chiffres">{montant(liste.reduce((t, x) => t + x.montant, 0), dv)}</td>{prel && <td></td>}<td></td></tr></tfoot>
       </table></div>
     </fieldset>
     <div className="actions-onglets"><button className="bouton" type="button" disabled={liste.length === 0} onClick={enregistrer}>Enregistrer</button>

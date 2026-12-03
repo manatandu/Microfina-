@@ -372,8 +372,11 @@ def enregistrer_compte_a_compte(u, d) -> dict:
         raise ErreurMetier("Montant : un montant supérieur à zéro.")
     if m > disponible(e):
         raise ErreurMetier("Solde disponible insuffisant sur le compte de l'émetteur.")
+    from . import virements
+    ordre = virements.ordre_du_client(d, virements.PAYEUR)          # loi 18/019, art. 42 : l'ordre de virement du titulaire du compte débité
     libelle = f"Virement du compte {e['numero']} au compte {r['numero']}"
-    return inserer(u, cle, "tontine_dav" if tontine else "compte_a_compte", date_op, libelle, m, e["devise"], compte_depot_id=e["id"], compte_depot_dest_id=r["id"])
+    return inserer(u, cle, "tontine_dav" if tontine else "compte_a_compte", date_op, libelle, m, e["devise"], compte_depot_id=e["id"], compte_depot_dest_id=r["id"],
+                   ordre_client=ordre)
 
 
 def enregistrer_diverse(u, d) -> dict:
@@ -445,6 +448,9 @@ def enregistrer_mensuel(u, d) -> dict:
     if type_ == "salaire_personnel":
         return salaire_personnel(u, d, cle)
     inst = compte_client(u, entier(d, "compteInstitutionId"), "Compte interne de l'institution", True)
+    from . import virements
+    # Loi 18/019, art. 42 : domiciliation, l'ordre du client qui paie les salaires ; prélèvement automatique, l'autorisation de chaque payeur (art. 58)
+    ordre = virements.ordre_du_client(d, virements.PAYEUR) if type_ == "domiciliation" else None
     brut = d.get("lignes") if isinstance(d.get("lignes"), list) else []
     if not brut:
         raise ErreurMetier("Liste des Client : au moins un compte.")
@@ -463,7 +469,10 @@ def enregistrer_mensuel(u, d) -> dict:
         if type_ == "prelevement_auto" and m > disponible(c):
             raise ErreurMetier(f"Compte {c['numero']} : solde disponible insuffisant.")
         vus.add(c["id"])
-        l.append({"compteDepotId": c["id"], "numero": c["numero"], "client": c["numero_client"], "intitule": titulaire(c["tiers_id"]), "montant": m})
+        ligne = {"compteDepotId": c["id"], "numero": c["numero"], "client": c["numero_client"], "intitule": titulaire(c["tiers_id"]), "montant": m}
+        if type_ == "prelevement_auto":
+            ligne["autorisation"] = virements.autorisation_prelevement(x, c["numero"])
+        l.append(ligne)
     total = sum(x["montant"] for x in l)
     if type_ == "domiciliation":
         attendu = entier(d, "total")
@@ -473,7 +482,7 @@ def enregistrer_mensuel(u, d) -> dict:
             raise ErreurMetier("Solde disponible insuffisant sur le compte de l'institution.")
     nom = titulaire(inst["tiers_id"])
     libelle = (f"Virement de salaire {nom}" if type_ == "domiciliation" else f"Prélèvement automatique {nom}") + f" ({len(l)} comptes)"
-    return inserer(u, cle, type_, jour_ouvert(u), libelle, total, inst["devise"], compte_depot_id=inst["id"], lignes=Jsonb(l))
+    return inserer(u, cle, type_, jour_ouvert(u), libelle, total, inst["devise"], compte_depot_id=inst["id"], lignes=Jsonb(l), ordre_client=ordre)
 
 
 def salaire_personnel(u, d: dict, cle) -> dict:

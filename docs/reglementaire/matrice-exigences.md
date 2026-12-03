@@ -260,6 +260,12 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. 15, art. 31, 36 | Surveillance de tous les comptes et opérations | SC01 | Crédits et parts, fractionnement (T59) | lu |
 | Loi 22/068, art. 92 | S'abstenir de l'opération soupçonnée jusqu'à la déclaration | SC01 | Mise en attente des sorties de fonds (T60) | lu |
 
+## Incidents et systèmes de paiement (lu le 03/12/2026, domaine A2)
+
+| Réf. | Exigence | Module | Mise en œuvre | Statut |
+|---|---|---|---|---|
+| Loi 18/019, art. 42 et 58 | Consentement du payeur pour toute opération de paiement ; prélèvement sur autorisation du payeur | S116 (virement entre comptes), S117 | Ordre du client exigé (virement entre comptes, domiciliation) ; autorisation de prélèvement par ligne (registre T286) | en place |
+
 ## Sources retenues (21/11/2026)
 
 Décision du porteur : les lois internes et les Instructions de la BCC seulement. Les lignes qui citent l'Acte uniforme OHADA sur les coopératives (AUSCOOP) ne sont plus des exigences ; les règles qui n'avaient que lui pour base sont retirées (registre T63, T68, T73).

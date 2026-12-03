@@ -3565,13 +3565,15 @@ describe("journée de guichet", () => {
     const vi = await api.operationsCompta.enregistrerVirement({ cle: cle(), type: "virement", compteDepotId: k.id, multiligne: true,
       lignes: [{ compte: "61000000", libelle: "Intérêts du mois", montant: 300 }, { compte: "61240000", libelle: "Bonus", montant: 200 }] });
     expect([vi.credit, vi.debit, vi.montant]).toEqual([500, 0, 500]);
-    const c = { cle: cle(), onglet: "dav", emetteurId: k.id, recepteurId: r.id, montant: 20000 };
+    await expect(api.operationsCompta.enregistrerCompteACompte({ cle: cle(), onglet: "dav", emetteurId: k.id, recepteurId: r.id, montant: 20000 })).rejects.toThrow("loi 18/019, art. 42");
+    const c = { cle: cle(), onglet: "dav", emetteurId: k.id, recepteurId: r.id, montant: 20000, ordreClient: "Ordre de virement du 05/11/2026" };
     await expect(api.operationsCompta.enregistrerCompteACompte({ ...c, recepteurId: usd.id })).rejects.toThrow("même devise");
     await expect(api.operationsCompta.enregistrerCompteACompte({ ...c, recepteurId: k.id })).rejects.toThrow("autre compte");
     await expect(api.operationsCompta.enregistrerCompteACompte({ ...c, montant: k.solde })).rejects.toThrow("insuffisant");
     await expect(api.operationsCompta.enregistrerCompteACompte({ ...c, onglet: "tontine" })).rejects.toThrow("compte tontine");
     const cc = await api.operationsCompta.enregistrerCompteACompte(c);
     expect([cc.type, cc.compteEmetteur, cc.compteRecepteur, cc.montant]).toEqual(["compte_a_compte", k.numero, r.numero, 20000]);
+    expect(_etat().operationsCompta.find((x) => x.id === cc.id)!.ordreClient).toBe("Ordre de virement du 05/11/2026");
     await connecter("jpmukendi"); expect((await api.operationsCompta.visas("visa", "virement")).map((x) => x.id)).toEqual([p.id, vi.id]); await connecter("plumbala");
     await connecter("jpmukendi"); expect((await api.operationsCompta.visas("visa", "compte_a_compte")).map((x) => x.id)).toEqual([cc.id]); await connecter("plumbala");
     expect((await api.operationsCompta.saisies("prelevement")).map((x) => x.id)).toEqual([p.id]);
@@ -3620,7 +3622,9 @@ describe("journée de guichet", () => {
     const i0 = compteDe("0412-000318", "CDF"), e0 = compteDe("0412-000319", "CDF"), usd = compteDe("0412-000319", "USD").c;
     const comptes = async (tid: number, id: number) => (await api.operationsCompta.comptesDuClient(tid)).find((x) => x.id === id)!;
     const inst = await comptes(i0.tid, i0.c.id), emp = await comptes(e0.tid, e0.c.id);
-    const d = { cle: cle(), mode: "domiciliation", compteInstitutionId: inst.id, total: 60000, lignes: [{ compteDepotId: emp.id, montant: 60000, commission: 0 }] };
+    await expect(api.operationsCompta.enregistrerMensuel({ cle: cle(), mode: "domiciliation", compteInstitutionId: inst.id, total: 60000, lignes: [{ compteDepotId: emp.id, montant: 60000 }] }))
+      .rejects.toThrow("Ordre du client (loi 18/019, art. 42");
+    const d = { cle: cle(), mode: "domiciliation", compteInstitutionId: inst.id, total: 60000, ordreClient: "Convention de domiciliation n° 12", lignes: [{ compteDepotId: emp.id, montant: 60000, commission: 0 }] };
     await expect(api.operationsCompta.enregistrerMensuel({ ...d, lignes: [{ compteDepotId: emp.id, montant: 60000, commission: 500 }] })).rejects.toThrow("Commission : aucune");
     await expect(api.operationsCompta.enregistrerMensuel({ ...d, total: 50000 })).rejects.toThrow("Salaire total");
     await expect(api.operationsCompta.enregistrerMensuel({ ...d, lignes: [{ compteDepotId: usd.id, montant: 60000 }] })).rejects.toThrow("devise");
@@ -3628,8 +3632,11 @@ describe("journée de guichet", () => {
     await expect(api.operationsCompta.enregistrerMensuel({ ...d, lignes: [] })).rejects.toThrow("au moins un compte");
     const o = await api.operationsCompta.enregistrerMensuel(d);
     expect([o.type, o.debit, o.montant, o.lignes[0]!.numero]).toEqual(["domiciliation", 60000, 60000, emp.numero]);
-    const pa = await api.operationsCompta.enregistrerMensuel({ cle: cle(), mode: "prelevement", compteInstitutionId: inst.id, lignes: [{ compteDepotId: emp.id, montant: 1500 }] });
-    expect([pa.type, pa.credit]).toEqual(["prelevement_auto", 1500]);
+    expect(_etat().operationsCompta.find((x) => x.id === o.id)!.ordreClient).toBe("Convention de domiciliation n° 12");
+    await expect(api.operationsCompta.enregistrerMensuel({ cle: cle(), mode: "prelevement", compteInstitutionId: inst.id, lignes: [{ compteDepotId: emp.id, montant: 1500 }] }))
+      .rejects.toThrow(`Compte ${emp.numero} : à remplir : Autorisation de prélèvement (loi 18/019, art. 42 et 58)`);
+    const pa = await api.operationsCompta.enregistrerMensuel({ cle: cle(), mode: "prelevement", compteInstitutionId: inst.id, lignes: [{ compteDepotId: emp.id, montant: 1500, autorisation: "AP-2026-031" }] });
+    expect([pa.type, pa.credit, pa.lignes[0]!.autorisation]).toEqual(["prelevement_auto", 1500, "AP-2026-031"]);
     expect((await comptes(e0.tid, emp.id)).solde).toBe(emp.solde - 1500);
     // Salaire du personnel (registre S117-7) : du compte 421 vers les comptes des employés
     const sp = { cle: cle(), mode: "personnel", compteInstitutionId: null, devise: "CDF", total: 40000, lignes: [{ compteDepotId: emp.id, montant: 40000 }] };

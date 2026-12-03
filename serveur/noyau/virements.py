@@ -26,10 +26,23 @@ def controler(d: dict, recu: bool, sortant_bancaire: bool) -> tuple[dict | None,
     return donneur, beneficiaire
 
 
-def ordre_du_client(d: dict) -> str:
+DEPOT = "Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client"
+PAYEUR = "loi 18/019, art. 42 : consentement du payeur"
+
+
+def ordre_du_client(d: dict, texte: str = DEPOT) -> str:
     """Plan d'allègement, point 7.3 : un prélèvement sur le compte d'un client se fait sur son ordre (référence de l'ordre écrit ou de la clause du contrat).
-    Code civil, livre III, art. 185, 2° : pas de compensation contre la restitution d'un dépôt ; loi 11/020, art. 48 ; registre T71."""
+    Code civil, livre III, art. 185, 2° : pas de compensation contre la restitution d'un dépôt ; loi 11/020, art. 48 ; registre T71.
+    Loi 18/019, art. 42 : le consentement du payeur est requis pour toute opération de paiement (virement de compte à compte, domiciliation)."""
     ordre = d.get("ordreClient").strip() if isinstance(d.get("ordreClient"), str) else ""
     if not ordre:
-        raise ErreurMetier("À remplir : Ordre du client (Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client).")
+        raise ErreurMetier(f"À remplir : Ordre du client ({texte}).")
     return ordre
+
+
+def autorisation_prelevement(x: dict, numero: str) -> str:
+    """Loi 18/019, art. 42 et 58 : le prélèvement s'exécute sur l'autorisation de prélèvement émise par le payeur, présentée à son teneur de compte"""
+    a = x.get("autorisation").strip() if isinstance(x.get("autorisation"), str) else ""
+    if not a:
+        raise ErreurMetier(f"Compte {numero} : à remplir : Autorisation de prélèvement (loi 18/019, art. 42 et 58).")
+    return a

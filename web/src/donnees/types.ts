@@ -235,7 +235,7 @@ export interface ReglementFournisseur {
 }
 /** S109, S116, S117 : opération saisie en comptabilité, visée (S113), validée (S114), puis comptabilisée (S111) ou payée en caisse (S82) */
 export interface LigneOc { rang?: number; compte?: string; intitule?: string; libelle?: string; sens?: "D" | "C"; montant: number; auxiliaireId?: number | null;
-  typeBudgetId?: number | null; ligneBudgetId?: number | null; compteDepotId?: number; numero?: string; client?: string }
+  typeBudgetId?: number | null; ligneBudgetId?: number | null; compteDepotId?: number; numero?: string; client?: string; autorisation?: string }
 export interface OperationCompta {
   id: number; cle: string; type: "ecriture" | "virement" | "prelevement" | "compte_a_compte" | "tontine_dav" | "diverse" | "deplacee" | "domiciliation" | "prelevement_auto" | "salaire_personnel";
   statut: "brouillon" | "saisie" | "visee" | "validee" | "comptabilisee" | "payee" | "refusee"; date: string; journalId: number | null; periode: string; reference: string; libelle: string;

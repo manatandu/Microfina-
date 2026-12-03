@@ -5157,12 +5157,15 @@ def test_autres_operations(clients, journee):
     assert (vi["credit"], vi["debit"], vi["montant"]) == (500, 0, 500)
     # compte à compte : même devise, émetteur à vue, disponible
     c = {"cle": cle(), "onglet": "dav", "emetteurId": k["id"], "recepteurId": r["id"], "montant": 20000}
+    assert "loi 18/019, art. 42" in refus("compte-a-compte", c)                                    # consentement du payeur : l'ordre de virement
+    c["ordreClient"] = "Ordre de virement du 05/11/2026"
     assert "même devise" in refus("compte-a-compte", {**c, "recepteurId": usd["id"]})
     assert "autre compte" in refus("compte-a-compte", {**c, "recepteurId": k["id"]})
     assert "insuffisant" in refus("compte-a-compte", {**c, "montant": k["solde"]})                  # 5 000 déjà engagés
     assert "compte tontine" in refus("compte-a-compte", {**c, "onglet": "tontine"})
     cc = compta.post(f"{OC}/compte-a-compte", c, **H).json()
     assert (cc["type"], cc["compteEmetteur"], cc["compteRecepteur"], cc["montant"]) == ("compte_a_compte", k["numero"], r["numero"], 20000)
+    assert ident("select ordre_client from operation_comptable where id = %s", (cc["id"],)) == "Ordre de virement du 05/11/2026"
     assert [x["id"] for x in chef.get(f"{OC}/visas/visa/virement", **H).json()] == [p["id"], vi["id"]]
     assert [x["id"] for x in chef.get(f"{OC}/visas/visa/compte_a_compte", **H).json()] == [cc["id"]]
     assert [x["id"] for x in compta.get(f"{OC}/saisies/prelevement", **H).json()] == [p["id"]]
@@ -5257,6 +5260,8 @@ def test_virements_mensuels(clients, journee):
     def refus(corps):
         x = compta.post(f"{OC}/mensuel", corps, **H); assert x.status_code in (403, 422), x.content; return x.json()["message"]
     d = {"cle": cle(), "mode": "domiciliation", "compteInstitutionId": inst["id"], "total": 60000, "lignes": [{"compteDepotId": emp["id"], "montant": 60000, "commission": 0}]}
+    assert "Ordre du client (loi 18/019, art. 42" in refus(d)                                     # consentement du client qui paie les salaires
+    d["ordreClient"] = "Convention de domiciliation n° 12"
     assert "Commission : aucune" in refus({**d, "lignes": [{"compteDepotId": emp["id"], "montant": 60000, "commission": 500}]})
     assert "Salaire total" in refus({**d, "total": 50000})
     assert "devise" in refus({**d, "lignes": [{"compteDepotId": usd["id"], "montant": 60000}]})
@@ -5264,8 +5269,12 @@ def test_virements_mensuels(clients, journee):
     assert "au moins un compte" in refus({**d, "lignes": []})
     o = compta.post(f"{OC}/mensuel", d, **H).json()
     assert (o["type"], o["debit"], o["montant"], o["lignes"][0]["numero"]) == ("domiciliation", 60000, 60000, emp["numero"])
-    pa = compta.post(f"{OC}/mensuel", {"cle": cle(), "mode": "prelevement", "compteInstitutionId": inst["id"], "lignes": [{"compteDepotId": emp["id"], "montant": 1500}]}, **H).json()
-    assert (pa["type"], pa["credit"]) == ("prelevement_auto", 1500)
+    assert ident("select ordre_client from operation_comptable where id = %s", (o["id"],)) == "Convention de domiciliation n° 12"
+    pr = {"cle": cle(), "mode": "prelevement", "compteInstitutionId": inst["id"], "lignes": [{"compteDepotId": emp["id"], "montant": 1500}]}
+    assert f"Compte {emp['numero']} : à remplir : Autorisation de prélèvement (loi 18/019, art. 42 et 58)" in refus(pr)
+    pr["lignes"][0]["autorisation"] = "AP-2026-031"
+    pa = compta.post(f"{OC}/mensuel", pr, **H).json()
+    assert (pa["type"], pa["credit"], pa["lignes"][0]["autorisation"]) == ("prelevement_auto", 1500, "AP-2026-031")
     assert next(x for x in comptes(autre) if x["id"] == emp["id"])["solde"] == emp["solde"] - 1500     # engagé (T21)
     # Salaire du personnel (registre S117-7) : du compte 421 de l'institution vers les comptes des employés
     sp = {"cle": cle(), "mode": "personnel", "devise": "CDF", "total": 40000, "lignes": [{"compteDepotId": emp["id"], "montant": 40000}]}

@@ -91,16 +91,17 @@ export function VirementEntreComptes() {
   const { donnees: ctx } = useDonnees(() => api.operationsCompta.lire());
   const e = useClient(), r = useClient();
   const [saisie, setSaisie] = useState("");
+  const [ordre, setOrdre] = useState("");
   const [cle, setCle] = useState(nouvelleCle);
   const [cherche, setCherche] = useState<"" | "e" | "r">("");
   const [boite, setBoite] = useState<Boite | null>(null);
   if (!ctx) return <Chargement />;
-  const annuler = () => { e.choisir(null); r.choisir(null); setSaisie(""); setCle(nouvelleCle()); };
+  const annuler = () => { e.choisir(null); r.choisir(null); setSaisie(""); setOrdre(""); setCle(nouvelleCle()); };
   const m = lireMontant(saisie);
   const tontine = e.c?.famille === "TONTINE";
   function enregistrer() {
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
-      try { await api.operationsCompta.enregistrerCompteACompte({ cle, onglet: tontine ? "tontine" : "dav", emetteurId: e.c?.id ?? null, recepteurId: r.c?.id ?? null, montant: m });
+      try { await api.operationsCompta.enregistrerCompteACompte({ cle, onglet: tontine ? "tontine" : "dav", emetteurId: e.c?.id ?? null, recepteurId: r.c?.id ?? null, montant: m, ordreClient: ordre });
         annuler(); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
@@ -113,6 +114,7 @@ export function VirementEntreComptes() {
       <CadreCompte titre="Compte Recepteur" k={r} garde={(c) => c.id !== e.c?.id && (!e.c || c.devise === e.c.devise) && (!tontine || c.famille === "EPARGNE")} />
       <fieldset className="cadre-champs formulaire"><legend>Montant</legend>
         <Champ libelle="Montant *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" value={saisie} onChange={(x) => setSaisie(x.target.value)} />}</Champ>
+        <Champ libelle="Ordre du client : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={ordre} onChange={(x) => setOrdre(x.target.value)} />}</Champ>
       </fieldset>
     </div>
     <div className="actions-onglets"><button className="bouton" type="submit">Enregistrer</button><button className="bouton secondaire" type="button" onClick={annuler}>Annuler</button></div></Formulaire>
