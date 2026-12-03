@@ -605,13 +605,25 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
     ajouter(f"Balance âgée et provisions {quoi}", not credits or ba,
             f"Lancer la balance âgée au {fin.strftime('%d/%m/%Y')}, puis provisionner (Crédit ; Instr. BCC 003, art. 12)")
     if ba:
-        # B2 : provision requise (capital restant × taux de la tranche, art. 12) contre provision constatée aux comptes 380 ; pénalité mensuelle de 1 % de
+        # B2 : provision requise (capital restant des crédits et des comptes courants douteux × taux de la tranche, art. 12 et art. 7, al. 2) contre
+        # provision constatée aux comptes 380 ; pénalité mensuelle de 1 % de
         # l'insuffisance (Instr. BCC 003, art. 14). B3 : irrécupérables passés en perte à la clôture du bilan au 31 décembre (art. 9 et 10)
         from .provisions import cible
         from .services import cours
         bl = lignes("""select l.* from balance_agee_ligne l join balance_agee b on b.id = l.balance_id join credit c on c.id = l.credit_id
                        where b.institution_id = %s and b.date_lancement = %s and c.statut <> 'passe_en_perte'""", (i, fin))
-        requise = round(sum(l["capital_restant"] * taux_provision(cible(l)) // 100 * cours(l["devise"], fin) for l in bl))
+        requise = sum(l["capital_restant"] * taux_provision(cible(l)) // 100 * cours(l["devise"], fin) for l in bl)
+        # Comptes courants douteux (art. 7, al. 2) : créance virée au 39, au reste dû à la fin, et compte débiteur pas encore classé, au taux de leur tranche
+        from .decouverts import candidats
+        from .remboursements import degre_de
+        for x in lignes("""select x.devise, x.retard_depuis, sum(case l.sens when 'D' then l.montant_devise else -l.montant_devise end) as reste
+                           from decouvert_douteux x join ligne_ecriture l on l.contrat_ref = 'decouvert:' || x.id join ecriture e on e.id = l.ecriture_id
+                           join compte c on c.id = l.compte_id
+                           where x.institution_id = %s and x.classe_le <= %s and e.date_valeur <= %s and c.numero like '390%%'
+                           group by x.id, x.devise, x.retard_depuis""", (i, fin, fin)):
+            if int(x["reste"]) > 0:
+                requise += int(x["reste"]) * taux_provision(degre_de((fin - x["retard_depuis"]).days, fin)[0]) // 100 * cours(x["devise"].strip(), fin)
+        requise = round(requise + sum(k["solde"] * k["taux"] // 100 * cours(k["devise"], fin) for k in candidats(u, fin)))
         constatee = -(valeur("""select coalesce(sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end), 0) from ligne_ecriture l
                                 join ecriture e on e.id = l.ecriture_id join compte c on c.id = l.compte_id
                                 where e.institution_id = %s and e.date_valeur <= %s and c.numero like '380%%'""", (i, fin)) or 0)

@@ -9426,9 +9426,17 @@ function controlesFin(a: number, m: number | null) {
   const ppeOrganes = E.tiers.filter((t) => (t.apparente === "administrateur" || t.apparente === "dirigeant") && t.personneExposee).map((t) => t.numero).sort();
   ajouter("Membres des organes sans statut de personne politiquement exposée", ppeOrganes.length === 0, `Personne politiquement exposée (Instr. BCC 41, art. 18 : démission immédiate) : ${ppeOrganes.join(", ")}`);
   if (ba) {
-    // B2 : provision requise contre provision constatée (380) ; pénalité mensuelle de 1 % de l'insuffisance (Instr. BCC 003, art. 12 et 14). B3 : irrécupérables (art. 9 et 10)
+    // B2 : provision requise (crédits et comptes courants douteux, art. 7, al. 2) contre provision constatée (380) ; pénalité mensuelle de 1 % de l'insuffisance
+    // (Instr. BCC 003, art. 12 et 14). B3 : irrécupérables (art. 9 et 10)
     const bl = ba.lignes.filter((l) => E.credits.find((c) => c.id === l.creditId)?.statut !== "passe_en_perte");
-    const requise = Math.round(bl.reduce((s, l) => s + Math.floor(l.capitalRestant * tauxProvision(degreCible(l)) / 100) * coursDe(l.devise as Devise, fin), 0));
+    let requise = bl.reduce((s, l) => s + Math.floor(l.capitalRestant * tauxProvision(degreCible(l)) / 100) * coursDe(l.devise as Devise, fin), 0);
+    // Comptes courants douteux (art. 7, al. 2) : créance virée au 39, au reste dû à la fin, et compte débiteur pas encore classé, au taux de leur tranche
+    for (const x of (E.decouvertsDouteux ?? []).filter((y) => y.classeLe <= fin)) {
+      let reste = 0;
+      for (const e of E.ecritures) { const j = E.journees.find((y) => y.id === e.journeeId); if (j && j.date <= fin) for (const l of e.lignes) if (l.contrat === `decouvert:${x.id}` && l.compte.startsWith("390")) reste += l.sens === "D" ? l.montant : -l.montant; }
+      if (reste > 0) requise += Math.floor(reste * tauxProvision(degreDe(joursEntre(x.retardDepuis, fin), fin)[0]) / 100) * coursDe(x.devise as Devise, fin);
+    }
+    requise = Math.round(requise + candidatsDecouvert(fin).reduce((s, k) => s + Math.floor(k.solde * k.taux / 100) * coursDe(k.devise as Devise, fin), 0));
     let constatee = 0;
     for (const e of E.ecritures) { const j = E.journees.find((x) => x.id === e.journeeId); if (j && j.date <= fin) for (const l of e.lignes) if (l.compte.startsWith("380")) constatee -= l.sens === "D" ? l.montantCdf : -l.montantCdf; }
     const manque = Math.max(requise - constatee, 0), f = (v: number) => (v / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, " ");

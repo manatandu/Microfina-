@@ -4767,6 +4767,29 @@ describe("journée de guichet", () => {
     await expect(api.decouverts.recouvrer(x.id, { montant: 1000000 })).rejects.toThrow("solde du compte");
     await expect(api.decouverts.recouvrer(x.id, { montant: 4000000 })).rejects.toThrow("au plus ce qui reste dû");
   });
+  it("contrôle de provisionnement avec les comptes courants douteux, classés ou non (V033-7 ; Instr. BCC 003, art. 7, al. 2, art. 12 et 14), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!;
+    E.balancesAgees.push({ id: 9001, date: "2026-12-31", lanceLe: "2026-12-31T10:00:00Z", lancePar: 4, lignes: [{ creditId: cid, tiersId: c.tiersId, produitId: c.produitId, agentId: null,
+      devise: "CDF", montant: c.montant, capitalRestant: 40000000, capitalImpaye: 0, interetImpaye: 0, joursRetard: 45, degre: 3, classe: "douteux", assimile: false }] });
+    const modele = E.comptes.find((k) => k.numero === "0412-000319-02")!;
+    E.produits.find((x) => x.libelle === modele.intitule && x.devise === modele.devise)!.categorie = "Courant";
+    const k = { ...modele, id: 9001, numero: "0412-000319-09" };   // débiteur depuis le 15/07 : tranche de 91 à 180 jours au 05/11 comme au 31/12
+    E.comptes.push(k); E.journees.unshift({ id: 9001, date: "2026-07-15", statut: "fermee" });
+    const ligne = (compte: string, contrat: string | undefined, sens: "D" | "C", montant: number) => ({ compte, contrat, sens, devise: "CDF" as const, montant, montantCdf: montant });
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9001, numero: "ESSAI-1", journeeId: 9001, libelle: "Découvert d'essai", piece: "ESSAI-1",
+      lignes: [ligne(k.pcci, `depot:${k.id}`, "D", 3000000), ligne("570", undefined, "C", 3000000)] });
+    const f = (v: number) => `Insuffisance : ${(v / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, " ")} CDF`;
+    const detail = async () => { await connecter("plumbala"); return (await api.finPeriode.apercuCloture({ exercice: 2026, mois: 12 })).mois!.controles.find((x) => x.libelle.startsWith("Provisions au niveau requis"))!.detail; };
+    await connecter("bkasongo");
+    const credit = Math.floor(40000000 * Number((await api.credit.lire("degres")).lignes[2]!.taux) / 100);   // le crédit n'est pas provisionné
+    const cand = (await api.decouverts.lire()).candidats[0]!;
+    expect(await detail()).toContain(f(credit + Math.floor(3000000 * cand.taux / 100)));   // compte débiteur pas encore classé
+    await connecter("bkasongo");
+    const x = (await api.decouverts.classer()).creances[0]!;   // viré au 39 et provisionné au 380
+    expect([x.provision, x.taux]).toEqual([Math.floor(3000000 * cand.taux / 100), cand.taux]);
+    expect(await detail()).toContain(f(credit));   // seul le manque du crédit reste
+  });
   it("fonds propres arrêtés sur la balance (Instr. BCC 008, art. 12 ; registre T272) : le montant de SN01, pas un montant saisi, comme le serveur", async () => {
     await journeeOuverte(); await connecter("plumbala");
     const sn = (await api.normes.etat({ date: "2026-11-05" })).fondsPropres.prudentiels;

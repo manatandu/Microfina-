@@ -6944,6 +6944,41 @@ def test_controle_provisions_cloture(clients, journee):
     assert any(k["libelle"] == "Crédits irrécupérables passés en perte" and not k["ok"] for k in an)
 
 
+def test_controle_provisions_decouverts(clients, journee, monkeypatch):
+    """V033-7 : le niveau requis du contrôle de provisionnement comprend les comptes courants douteux, classés ou non : la provision du découvert ne
+    masque plus le manque d'un crédit (Instr. BCC 003, art. 7, al. 2, art. 12 et art. 14)"""
+    from datetime import date as D
+    from noyau import decouverts as dc
+    from noyau.bd import executer, une, valeur
+    from noyau.fin_periode import controles
+    from noyau.provisions import taux
+    from noyau.services import compte_du_produit, solde_contrat
+    cid = credit_debloque(clients, journee)
+    c = lignes_bd("select tiers_id, montant, institution_id from credit where id = %s", (cid,))[0]
+    u, uid = {"institution_id": c[2]}, valeur("select id from utilisateur limit 1")
+    b = valeur("insert into balance_agee (institution_id, date_lancement, lance_par) values (%s, '2026-12-31', %s) returning id", (c[2], uid))
+    executer("""insert into balance_agee_ligne (balance_id, credit_id, tiers_id, devise, montant, capital_restant, capital_impaye, interet_impaye, jours_retard, degre, classe)
+                values (%s, %s, %s, 'CDF', %s, %s, 0, 0, 45, 3, 'douteux')""", (b, cid, c[0], c[1], 40_000_000))
+    credit = 40_000_000 * taux(3) // 100                                             # le crédit n'est pas provisionné
+    manque = lambda: next(k for k in controles(u, 2026, 12) if k["libelle"].startswith("Provisions au niveau requis"))["detail"]
+    montant = lambda m: f"Insuffisance : {m / 100:,.2f}".replace(",", " ")
+    kid = C("0412-000319-02")
+    k = une("select c.*, p.famille, p.compte_lie from compte_depot c join produit_epargne p on p.id = c.produit_id where c.id = %s", (kid,))
+    executer("update produit_epargne set categorie_compte = 'Courant', solde_negatif = true where id = %s", (k["produit_id"],))
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'"); util["roles"] = ["comptable"]
+    solde = solde_contrat(f"depot:{kid}", k["devise"], "C")
+    dc.ecrire(util, D(2026, 11, 5), "Découvert d'essai", "provision_credit",        # le compte passe débiteur de 3 000 000
+              [{"compte": compte_du_produit(k), "contrat": f"depot:{kid}", "sens": "D", "devise": "CDF", "montant": solde + 3_000_000},
+               {"compte": "57000000", "contrat": "", "sens": "C", "devise": "CDF", "montant": solde + 3_000_000}])
+    cand = dc.candidats(util, D(2026, 12, 31))
+    assert [x["solde"] for x in cand] == [3_000_000]
+    assert montant(credit + 3_000_000 * cand[0]["taux"] // 100) in manque()            # compte débiteur pas encore classé
+    monkeypatch.setattr(dc, "jour", lambda u: D(2026, 12, 20))
+    x = clients["agent"].post("/api/credit/provisions/decouverts/classement", **H).json()["creances"][0]   # viré au 39 et provisionné au 380
+    assert x["provision"] == 3_000_000 * x["taux"] // 100 and x["taux"] == cand[0]["taux"]
+    assert montant(credit) in manque()                                                 # seul le manque du crédit reste
+
+
 def test_etats_numerotes(clients, journee):
     """B12 (confrontation du 21/11/2026) : les états périodiques sont numérotés et datés (PCCI § 3.4), numéro continu"""
     compta = clients["compta"]

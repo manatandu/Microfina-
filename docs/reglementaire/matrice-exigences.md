@@ -60,7 +60,7 @@ Statut : **lu** = article lu et reporté ici ; **à lire** = texte identifié, d
 | Art. 9 et 10 | Irrécupérable au-delà de 12 mois ; passage en perte au 31/12, suivi hors bilan | Classement, Grand livre | 12 mois comptés de date à date (T324) ; Radier par anticipation (S99), seulement au 31/12 et pour un irrécupérable, prorogé et contentieux compris (T325) ; 6910, 6911, hors bilan 0612/096 | en place |
 | Art. 11 | Intérêts non réglés des litigieux en hors bilan, en produit seulement à l'encaissement | Classement, Schémas | 0630 contre 096 au provisionnement (S99), sortis à l'encaissement (S76) ; produits à l'encaissement (CR-19) ; pas d'intérêt couru sur un prorogé, un contentieux ou un sain assimilé (T328) | en place |
 | Art. 12 | Provisions mensuelles : 5 %, 25 %, 50 %, 75 %, 100 % du capital restant dû par tranche ; prorogés depuis l'échéancier initial | Classement | Déclassement et provisions (S99) : comptes 3800 à 3804, dotation 6902, reprise 7902 ; prorogés en attente (CR-16b) | en place |
-| Art. 14 | Pénalité de 1 % par mois de l'insuffisance de provision | Prudentiel | Non construit : aucune insuffisance de provision calculée (confrontation du 21/11/2026, B2) | lu |
+| Art. 14 | Pénalité de 1 % par mois de l'insuffisance de provision | Prudentiel | Clôtures (S127) : contrôle « Provisions au niveau requis », insuffisance et pénalité de 1 % (T82) ; niveau requis avec les comptes courants douteux, classés ou non (art. 7, al. 2 ; T329) | en place |
 
 ## Normes prudentielles (Instr. 002)
 
