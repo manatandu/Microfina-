@@ -22,7 +22,10 @@ export const PROFESSIONS_ROME: [string, string][] = [["6330-01", "Agriculteur"],
 export const FORMES_JURIDIQUES = ["Société en nom collectif", "Société en commandite simple", "Société à responsabilité limitée", "Société anonyme",
   "Société par actions simplifiée", "Société à responsabilité limitée unipersonnelle", "Société anonyme unipersonnelle", "Société par actions simplifiée unipersonnelle",
   // Personnes morales publiques et coopératives (loi 08/009 sur les établissements publics ; loi 002/2002) ; registre S38-6
-  "Administration publique (État, province, entité territoriale décentralisée)", "Établissement public", "Coopérative d'épargne et de crédit (COOPEC)"];
+  "Administration publique (État, province, entité territoriale décentralisée)", "Établissement public", "Coopérative d'épargne et de crédit (COOPEC)",
+  "Coopérative centrale d'épargne et de crédit (COOCEC)"];
+/** Assujettis d'une faîtière : toute COOPEC ou toute COOCEC affiliée (Instr. BCC 0011, art. 1er, 1°) ; la faîtière ne prête qu'à eux (art. 18). Comme le serveur */
+export const FORMES_ASSUJETTIES = ["Coopérative d'épargne et de crédit (COOPEC)", "Coopérative centrale d'épargne et de crédit (COOCEC)"];
 /** Formes juridiques des groupes : loi n° 004/2001 sur les ASBL, art. 2 et titre II ; groupement sans personnalité juridique (manuel p. 47) ; registre S39-5 */
 export const FORMES_JURIDIQUES_GROUPE = ["Groupement sans personnalité juridique", "Association sans but lucratif à caractère culturel, social, éducatif ou économique",
   "Organisation non gouvernementale (ONG)", "Association confessionnelle", "Établissement d'utilité publique"];

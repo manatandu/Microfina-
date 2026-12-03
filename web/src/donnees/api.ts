@@ -3,7 +3,7 @@
 // les remplacera sans toucher aux écrans. Les règles qui valent pour l'argent sont appliquées ici
 // comme elles le seront par PostgreSQL : équilibre, écritures figées, clé d'idempotence.
 
-import { feriesLegaux, graine } from "./graine";
+import { FORMES_ASSUJETTIES, feriesLegaux, graine } from "./graine";
 import { creerApiHttp } from "./http";
 import {
   ErreurMetier, SessionFermee, type Billetage, type Blocage, type CompteDepot, type Ecriture, type Etat, type OperationDifferee, type Journee, type Ligne,
@@ -3704,6 +3704,14 @@ function controlerCommissaire(tid: number, j: string) {
   const avant = plusMois(t.commissaireEffet, -12), debut = t.commissaireSignature && t.commissaireSignature < avant ? t.commissaireSignature : avant;
   if (j >= debut) throw new ErreurMetier("Commissaire aux comptes de l'institution (ou son employeur, un associé, un membre de l'équipe de mission) : aucun nouveau crédit ni renouvellement à partir de la signature du mandat ou de douze mois avant la prise d'effet du contrat (Instr. BCC 19, art. 23).");
 }
+/** Une faîtière ne consent du crédit qu'à ses assujettis, une COOPEC ou une COOCEC affiliée (Instr. BCC 0011, art. 1er, 1° et art. 18) : la forme juridique
+ *  de la fiche de la personne morale le dit (registres T273, T368). Comme dossiers.controler_assujetti */
+function controlerAssujetti(tid: number) {
+  if (E.institution.profil !== "faitiere") return;
+  const t = E.tiers.find((y) => y.id === tid);
+  if (t?.type !== "morale" || !FORMES_ASSUJETTIES.includes((t.formeJuridique ?? "").trim()))
+    throw new ErreurMetier("Une faîtière ne consent du crédit qu'à ses assujettis, une COOPEC ou une COOCEC affiliée (Instr. BCC 0011, art. 1er, 1° et art. 18).");
+}
 const depotsMembres = () => E.ecritures.flatMap((e) => e.lignes).filter((l) => l.contrat?.startsWith("depot:")).reduce((s, l) => s + (l.sens === "C" ? l.montantCdf : -l.montantCdf), 0);
 const vueDemande = (x: DemandeCredit) => { const t = E.tiers.find((y) => y.id === x.tiersId)!; const p = E.produitsCredit.find((y) => y.id === x.produitId)!;
   const lieu = (id: number) => E.lieux.find((l) => l.id === id)?.nom ?? "";
@@ -3807,7 +3815,7 @@ const dossiers = {
     controlerRetard(t.id);   // registre CR-15
     if (t.statut !== "actif") throw new ErreurMetier("Le client n'est pas actif (adhésion visée et payée).");
     if (!({ physique: p.clientPhysique, groupe: p.clientGroupe, morale: p.clientEntreprise } as Record<string, unknown>)[t.type]) throw new ErreurMetier("Ce produit n'est pas ouvert à ce type de client (Produits > Crédits, Type de client).");
-    if (E.institution.profil === "faitiere" && t.type !== "morale") throw new ErreurMetier("Une faîtière ne consent du crédit qu'à ses assujettis, des coopératives (Instr. BCC 0011, art. 18).");   // registre T273
+    controlerAssujetti(t.id);   // registre T273
     // Plan d'allègement, point 6.3 : un « Montant demandé » ; personne physique : une personne de son sexe ; groupe et personne morale : effectifs et montants
     // saisis, qui font le montant demandé ; plus de ressaisie (comme le serveur)
     const md = d.montant as unknown;
@@ -5102,6 +5110,7 @@ const engagements = {
     if (E.gels.some((g) => g.tiersId === tid && !g.leveLe)) throw new ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).");
     controlerListeRouge(tid);
     controlerCommissaire(tid, j);   // l'engagement par signature est un crédit (loi 22/069, définitions, 17° ; Instr. BCC 19, art. 23)
+    controlerAssujetti(tid);   // une faîtière, à ses seuls assujettis (Instr. BCC 0011, art. 18 ; T368)
     const bcc = typeof p.accordBccRef === "string" ? p.accordBccRef.trim() : "";   // au-delà du plafond, l'accord préalable de la BCC (Instr. BCC 002, art. 28, al. 2 ; T321)
     const conseil = typeof p.accordConseilRef === "string" ? p.accordConseilRef.trim() : "", apparente = !!E.tiers.find((t) => t.id === tid)!.apparente;
     if (apparente && !conseil && !estCoopec())                            // société de microfinance, entreprise de microcrédit (Instr. BCC 51, art. 2)

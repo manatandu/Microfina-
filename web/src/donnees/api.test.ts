@@ -4132,6 +4132,41 @@ describe("journée de guichet", () => {
     expect((await eng("ES-A4", { accordBccRef: "BCC/2026/60", accordFaitiereRef: "FAIT/2026/4" })).reference).toBe("ES-A4");
   });
 
+  it("faîtière : crédit aux seuls assujettis, une COOPEC ou une COOCEC, selon la forme juridique de la fiche (Conformité F1, V030-2 ; Instr. BCC 0011, art. 1er, 1° et art. 18), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    expect((await api.referentiel.contexte()).listesFiche.formeJuridique).toContain("Coopérative centrale d'épargne et de crédit (COOCEC)");
+    const pid = (await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, clientEntreprise: true })).produits[0]!.id;
+    const objet = (await api.credit.enregistrer("objets", { libelle: "Achat de marchandises" })).lignes.find((x) => x.libelle === "Achat de marchandises")!.id;
+    arreterFondsPropres("2026-10-31", 100000000000);
+    await connecter("bkasongo");
+    const ctx = await api.dossiers.contexte();
+    const pr = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, vi = ctx.villes.find((x) => x.provinceId === pr)!.id;
+    const e = { nbHommes: 0, nbFemmes: 1, montantHommes: 0, montantFemmes: 100000000, nbGroupes: 0 }, infos = await infosCredit(objet);
+    const dem = () => api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1", ...infos });
+    const ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
+    const eng = (reference: string) => api.engagements.enregistrer({ tiersId: 1, reference, type: "caution", description: "Caution de marché", montant: 1000000, duree: 6, pourcentage: "0",
+      forfait: 0, garantie: 0, compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04", consultationCrRef: "CR-2026-0101", consentementLe: "2026-11-03",
+      consentementRef: `CS-${reference}` });
+    const msg = "Une faîtière ne consent du crédit qu'à ses assujettis, une COOPEC ou une COOCEC affiliée (Instr. BCC 0011, art. 1er, 1° et art. 18).";
+    _etat().institution.profil = "faitiere";
+    await expect(dem()).rejects.toThrow(msg);                                    // personne physique
+    await expect(eng("ES-P1")).rejects.toThrow(msg);
+    const t = _etat().tiers.find((x) => x.id === 1)!;
+    Object.assign(t, { type: "morale", formeJuridique: "Société à responsabilité limitée" });
+    await expect(dem()).rejects.toThrow(msg);                                    // société : pas un assujetti
+    await expect(eng("ES-P1")).rejects.toThrow(msg);
+    expect(_etat().engagementsSignature.some((x) => x.reference === "ES-P1")).toBe(false);
+    t.formeJuridique = "Coopérative centrale d'épargne et de crédit (COOCEC)";
+    expect((await eng("ES-P1")).reference).toBe("ES-P1");
+    expect((await dem()).id).toBeGreaterThan(0);
+    t.formeJuridique = "Coopérative d'épargne et de crédit (COOPEC)";
+    expect((await eng("ES-P2")).reference).toBe("ES-P2");
+    t.formeJuridique = "Société à responsabilité limitée";
+    _etat().institution.profil = "coopec";                                       // une COOPEC prête à ses membres, sociétés comprises : rien ne change
+    expect((await eng("ES-P3")).reference).toBe("ES-P3");
+  });
+
   it("filiale ou participation établissement de crédit : hors du plafond de 20 % des apparentés, accord du Conseil exigé, société de microfinance ; une COOPEC la compte (Conformité C3, V024-7, V024-8 ; Instr. BCC 51, art. 2, 8 et 13), comme le serveur", async () => {
     await journeeOuverte();
     await connecter("bkasongo");

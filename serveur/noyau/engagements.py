@@ -167,8 +167,9 @@ def enregistrer(u, p) -> dict:
         raise ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).")
     from .liste_rouge import controler as liste_rouge
     liste_rouge(u, tid)
-    from .dossiers import controler_commissaire, controler_plafonds   # au-delà du plafond, l'accord préalable de la BCC (Instr. BCC 002, art. 28, al. 2 ; T321)
+    from .dossiers import controler_assujetti, controler_commissaire, controler_plafonds   # au-delà du plafond, l'accord de la BCC (Instr. BCC 002, art. 28, al. 2 ; T321)
     controler_commissaire(u, tid, j)                                  # l'engagement par signature est un crédit (loi 22/069, définitions, 17° ; Instr. BCC 19, art. 23)
+    controler_assujetti(u, tid)                                       # une faîtière, à ses seuls assujettis (Instr. BCC 0011, art. 18 ; T368)
     bcc = p["accordBccRef"].strip() if isinstance(p.get("accordBccRef"), str) else ""
     conseil = p["accordConseilRef"].strip() if isinstance(p.get("accordConseilRef"), str) else ""
     fref = p["accordFaitiereRef"].strip() if isinstance(p.get("accordFaitiereRef"), str) else ""   # Instr. BCC 0011, art. 8 (T273)

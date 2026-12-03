@@ -5526,6 +5526,45 @@ def test_engagement_faitiere(clients, journee):
         "Plafond par emprunteur dépassé : référence de l'autorisation de la faîtière (COOCEC Kinshasa) (Instr. BCC 0011, art. 8)."
     assert eng("ES-A4", accordBccRef="BCC/2026/60", accordFaitiereRef="FAIT/2026/4").status_code == 200
 
+def test_faitiere_assujettis(clients, journee):
+    """Conformité F1 (V030-2) : une faîtière ne consent du crédit qu'à ses assujettis, une COOPEC ou une COOCEC affiliée (Instr. BCC 0011, art. 1er, 1° et
+    art. 18) : la forme juridique de la fiche le dit, à la demande comme à l'engagement par signature ; une COOPEC n'est pas visée (registres T273, T368)"""
+    from noyau.bd import executer
+    agent, chef = clients["agent"], clients["chef"]
+    assert "Coopérative centrale d'épargne et de crédit (COOCEC)" in agent.get("/api/referentiel", **H).json()["listesFiche"]["formeJuridique"]
+    k = T("0412-000318")
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    eng = lambda ref: agent.post("/api/credit/engagements", {"tiersId": k, "reference": ref, "type": "caution", "description": "Caution de marché", "montant": 1000000,
+                                                             "duree": 6, "pourcentage": "0", "forfait": 0, "garantie": 0, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"],
+                                                             "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101", "consentementLe": "2026-11-03",
+                                                             "consentementRef": f"CS-{ref}"}, **H)
+    pid = chef.post("/api/produits-credit", {**PRODUIT, "clientEntreprise": True}, **H).json()["produits"][0]["id"]
+    ctx = agent.get("/api/credit/dossiers/contexte", **H).json()
+    pr = next(x for x in ctx["provinces"] if x["nom"] == "Kinshasa")["id"]; vi = next(x for x in ctx["villes"] if x["provinceId"] == pr)["id"]
+    e = {"nbHommes": 0, "nbFemmes": 1, "montantHommes": 0, "montantFemmes": 100000000, "nbGroupes": 0}
+    dem = lambda: agent.post("/api/credit/dossiers", {"produitId": pid, "tiersId": k, "duree": 12, "provinceId": pr, "villeId": vi, **e, "ressaisie": e,
+                                                      "consentementLe": "2026-11-01", "consentementRef": "CR-1", **infos_credit(chef, k)}, **H)
+    msg = "Une faîtière ne consent du crédit qu'à ses assujettis, une COOPEC ou une COOCEC affiliée (Instr. BCC 0011, art. 1er, 1° et art. 18)."
+    executer("update institution set profil = 'faitiere'")
+    assert (dem().json()["message"], eng("ES-P1").json()["message"]) == (msg, msg)                    # personne physique
+    executer("update tiers set type = 'morale' where id = %s", (k,))
+    executer("insert into tiers_morale (tiers_id, raison_sociale, forme) values (%s, 'Kinsaku SARL', 'Société à responsabilité limitée')", (k,))
+    assert (dem().json()["message"], eng("ES-P1").json()["message"]) == (msg, msg)                    # société : pas un assujetti
+    assert ident("select count(*) from engagement_signature where reference = 'ES-P1'") == 0
+    executer("update tiers_morale set forme = 'Coopérative centrale d''épargne et de crédit (COOCEC)' where tiers_id = %s", (k,))
+    r = eng("ES-P1")
+    assert r.status_code == 200, r.content
+    r = dem()
+    assert r.status_code == 200, r.content
+    executer("update tiers_morale set forme = 'Coopérative d''épargne et de crédit (COOPEC)' where tiers_id = %s", (k,))
+    r = eng("ES-P2")
+    assert r.status_code == 200, r.content
+    executer("update tiers_morale set forme = 'Société à responsabilité limitée' where tiers_id = %s", (k,))
+    executer("update institution set profil = 'coopec'")                # une COOPEC prête à ses membres, sociétés comprises : rien ne change
+    r = eng("ES-P3")
+    assert r.status_code == 200, r.content
+
 def test_apparentes_filiale_ec(clients, journee):
     """Conformité C3 (V024-7, V024-8) : société de microfinance ou entreprise de microcrédit, une filiale ou une participation qui est un établissement de
     crédit est hors du plafond de 20 % des apparentés et hors de la part déduite des fonds propres de base (Instr. BCC 51, art. 2 et 13, al. 2) ; l'accord

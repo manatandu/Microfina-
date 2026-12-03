@@ -202,9 +202,7 @@ def demander(u, d) -> dict:
         raise ErreurMetier("Le client n'est pas actif (adhésion visée et payée).")
     if not {"physique": p["client_physique"], "groupe": p["client_groupe"], "morale": p["client_entreprise"]}.get(t["type"]):
         raise ErreurMetier("Ce produit n'est pas ouvert à ce type de client (Produits > Crédits, Type de client).")
-    from .services import profil_institution
-    if profil_institution(u) == "faitiere" and t["type"] != "morale":       # registre T273
-        raise ErreurMetier("Une faîtière ne consent du crédit qu'à ses assujettis, des coopératives (Instr. BCC 0011, art. 18).")
+    controler_assujetti(u, t["id"])                                    # registre T273
     # Plan d'allègement, point 6.3 : un « Montant demandé » ; une personne physique compte pour une, de son sexe (fiche client) ; pour un groupe ou une
     # personne morale, les effectifs et les montants des hommes et des femmes se saisissent et font le montant demandé ; plus de ressaisie en page 2
     md = d.get("montant")
@@ -388,6 +386,18 @@ def groupe_signature(u, tid: int) -> list[int]:
                     groupe.add(b)
                     file.append(b)
     return sorted(groupe)
+
+
+def controler_assujetti(u, tid: int):
+    """Une faîtière ne consent du crédit qu'à ses assujettis, une COOPEC ou une COOCEC affiliée (Instr. BCC 0011, art. 1er, 1° et art. 18) : la forme
+    juridique de la fiche de la personne morale le dit (registres T273, T368). Commun à la demande (S86) et à l'engagement par signature (S100)."""
+    from .management.commands.graine import FORMES_ASSUJETTIES
+    from .services import profil_institution
+    if profil_institution(u) != "faitiere":
+        return
+    forme = valeur("select m.forme from tiers t join tiers_morale m on m.tiers_id = t.id where t.id = %s and t.type = 'morale'", (tid,))
+    if (forme or "").strip() not in FORMES_ASSUJETTIES:
+        raise ErreurMetier("Une faîtière ne consent du crédit qu'à ses assujettis, une COOPEC ou une COOCEC affiliée (Instr. BCC 0011, art. 1er, 1° et art. 18).")
 
 
 def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, faitiere_ref: str | None = None):
