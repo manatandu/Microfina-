@@ -8,12 +8,14 @@ from .cloison import visibles
 from .bd import ErreurMetier, executer, lignes, une, valeur
 from .services import exiger, journee_courante
 from .fuseau import jour_agence
+from .conformite import EXPOSE
 
 TYPES = {"ouverture_compte": "Ouverture de compte", "cloture_compte": "Clôture de compte", "nouveau_client": "Nouveau client", "modification_client": "Client modifié",
          "saisie_blocage": "Saisie, blocage ou avis à tiers détenteur", "incident_paiement": "Incident de paiement",
          "regularisation_incident": "Régularisation d'un incident de paiement", "interdiction_judiciaire": "Interdiction judiciaire",
          "levee_interdiction_judiciaire": "Levée d'une interdiction judiciaire", "nouveau_mandataire": "Nouveau mandataire", "fin_mandat": "Fin de mandat",
-         "deces_client": "Décès d'un client", "cessation_personne_morale": "Cessation d'activité ou liquidation"}
+         "deces_client": "Décès d'un client", "cessation_personne_morale": "Cessation d'activité ou liquidation",
+         "personne_exposee": "Personne politiquement exposée"}
 # Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur déclarés immédiatement ; les blocages en garantie d'un crédit
 # ou d'un engagement par signature sont des sûretés, pas des mesures conservatoires : ils n'entrent pas
 HORS_GARANTIE = """b.garantie_de is null and not exists (select 1 from engagement_signature e where e.blocage_id = b.id
@@ -30,6 +32,10 @@ MANDATAIRE = (f"""concat_ws(', ', nullif(concat_ws(' ', nullif({_m('nom')}, ''),
 PROCURATION = """from procuration p join tiers m on m.id = p.mandant_id left join tiers_personne mp on mp.tiers_id = p.mandataire_id
                  where m.institution_id = %(i)s and not p.ayant_droit"""
 FIN_MANDAT = "coalesce(p.fin_le, p.date_fin + 1)"
+# Art. 26 : la liste des clients personnes politiquement exposées (même critère que conformite.ppe_lister), déclarée au sous-registre LBC/FT ; un client
+# y entre à l'autorisation de son dossier PPE ; l'article ne fixe pas de délai : ni échéance ni retard. L'information de la CENAREF reste à part (E02-2).
+PPE = """from dossier_ppe d join tiers t on t.id = d.tiers_id where t.institution_id = %(i)s and d.autorise_le is not null and """ + EXPOSE
+SANS_DELAI = ("personne_exposee",)
 FIN_ECHUE = "(p.fin_le is not null or p.date_fin < jour_agence())"
 # Art. 14 : identité du titulaire, type, nature, RIB, devise et statut du compte. Les produits d'épargne (épargne, dépôt bloqué, tontine) sont des
 # comptes d'épargne ; la nature suit la catégorie du titulaire (registre de l'unité A2 « contenu de la déclaration au SRCC »).
@@ -118,6 +124,9 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       union all
       select 'cessation_personne_morale', t.id, jour_agence(t.cessation_saisie_le), t.id, t.numero, null, null, null, null, null, null from tiers t
         where t.institution_id = %(i)s and t.cessation_saisie_le is not null and jour_agence(t.cessation_saisie_le) between %(du)s and %(au)s
+      union all
+      select 'personne_exposee', t.id, jour_agence(d.autorise_le), t.id, t.numero, null, null, null, null, null, null """ + PPE + """
+        and jour_agence(d.autorise_le) between %(du)s and %(au)s
       order by 3, 1, 2""", p)
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     j = journee_courante(u)
@@ -142,11 +151,11 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
         if statut == "declare" and not dc or statut == "a_declarer" and dc:
             continue
         t = membres[r["tiers"]]
-        e = r["d"] if r["type"] == "saisie_blocage" else echeance(r["d"], feries)       # « immédiatement » (loi 18/019, art. 78, al. 3)
+        e = r["d"] if r["type"] == "saisie_blocage" else None if r["type"] in SANS_DELAI else echeance(r["d"], feries)       # « immédiatement » (loi 18/019, art. 78, al. 3)
         cs = consultations.get(r["objet"]) if r["type"] == "ouverture_compte" else None
         ph, mo, k = t["type"] == "physique", t["type"] == "morale", comptes.get(r["compte_id"]) if r["type"] in COMPTES else None
-        sortie.append({"type": r["type"], "typeLibelle": TYPES[r["type"]], "objetId": r["objet"], "date": r["d"].isoformat(), "echeance": e.isoformat(),
-                       "enRetard": not dc and jour > e, "tiersId": r["tiers"], "membre": t["numero"], "client": " ".join(x for x in (t["nom"], t["postnom"], t["prenom"]) if x),
+        sortie.append({"type": r["type"], "typeLibelle": TYPES[r["type"]], "objetId": r["objet"], "date": r["d"].isoformat(), "echeance": e.isoformat() if e else "",
+                       "enRetard": bool(e) and not dc and jour > e, "tiersId": r["tiers"], "membre": t["numero"], "client": " ".join(x for x in (t["nom"], t["postnom"], t["prenom"]) if x),
                        "categorie": {"physique": "Personne physique", "morale": "Personne morale", "groupe": "Groupe"}[t["type"]],
                        "compte": r["numero"] if r["type"] in COMPTES else "", "produit": r["produit"] or "", "devise": r["devise"] or "", "mesure": r["mesure"] or "", "mandataire": r["mandataire"] or "",
                        "icu": t["icu"] or "", "declareLe": dc["declare_le"].isoformat() if dc else "", "reference": dc["reference"] if dc else "",
@@ -191,7 +200,9 @@ def declarer(u: dict, d: dict) -> list[dict]:
                "nouveau_mandataire": "select jour_agence(p.cree_le) from procuration p join tiers m on m.id = p.mandant_id where p.id = %s and m.institution_id = %s and not p.ayant_droit",
                "fin_mandat": f"select {FIN_MANDAT} from procuration p join tiers m on m.id = p.mandant_id where p.id = %s and m.institution_id = %s and not p.ayant_droit and {FIN_ECHUE}",
                "deces_client": "select coalesce(jour_agence(deces_saisi_le), deces_le) from tiers where id = %s and institution_id = %s",
-               "cessation_personne_morale": "select jour_agence(cessation_saisie_le) from tiers where id = %s and institution_id = %s"}[type_]
+               "cessation_personne_morale": "select jour_agence(cessation_saisie_le) from tiers where id = %s and institution_id = %s",
+               "personne_exposee": """select jour_agence(d.autorise_le) from dossier_ppe d join tiers t on t.id = d.tiers_id
+                                      where t.id = %s and t.institution_id = %s and d.autorise_le is not null and """ + EXPOSE}[type_]
         de = valeur(sql, (oid, u["institution_id"]))
         if not de:
             raise ErreurMetier("Événement inconnu.")

@@ -5796,9 +5796,12 @@ const vuePpe = (t: Tiers) => { const d = E.dossiersPpe.find((x) => x.tiersId ===
     fonction: d?.fonction ?? "", finFonction: d?.finFonction ?? "",
     originePatrimoine: d?.originePatrimoine ?? "", saisiPar: nom(d?.saisiPar), autorisePar: nom(d?.autorisePar), autoriseLe: d?.autoriseLe ?? "",
     informeLe: d?.informeLe ?? "", referenceCenaref: d?.referenceCenaref ?? "" }; };
+/** Le client exposé lui-même, un de ses bénéficiaires effectifs ou son dirigeant (liste des personnes exposées ; déclarée à la CIP), comme conformite.EXPOSE */
+const listePpe = (t: Tiers) => { const expose = (id: number) => !!E.tiers.find((x) => x.id === id)?.personneExposee;
+  return t.personneExposee || (t.beneficiairesEffectifs ?? []).some(expose) || !!t.dirigeant?.personneExposee; };
 const ppe = {
-  lister() { lectureAdmin(["SC01"]); const expose = (id: number) => !!E.tiers.find((x) => x.id === id)?.personneExposee;
-    return E.tiers.filter((t) => t.personneExposee || (t.beneficiairesEffectifs ?? []).some(expose) || !!t.dirigeant?.personneExposee).sort((a, b) => a.numero.localeCompare(b.numero)).map(vuePpe); },
+  lister() { lectureAdmin(["SC01"]);
+    return E.tiers.filter(listePpe).sort((a, b) => a.numero.localeCompare(b.numero)).map(vuePpe); },
   /** Fonction, fin de fonction, origine du patrimoine (art. 41, 64) ; « autoriser » : accord de la conformité, par une autre personne (Instr. BCC 008, art. 66) */
   enregistrer(tid: number, d: { fonction?: string; finFonction?: string; originePatrimoine?: string; categorie?: string; qualite?: string; autoriser?: boolean }) {
     const u = exiger();
@@ -6286,7 +6289,9 @@ const atypiques = {
 const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de compte", cloture_compte: "Clôture de compte", nouveau_client: "Nouveau client", modification_client: "Client modifié",
   saisie_blocage: "Saisie, blocage ou avis à tiers détenteur", incident_paiement: "Incident de paiement", regularisation_incident: "Régularisation d'un incident de paiement",
   interdiction_judiciaire: "Interdiction judiciaire", levee_interdiction_judiciaire: "Levée d'une interdiction judiciaire", nouveau_mandataire: "Nouveau mandataire",
-  fin_mandat: "Fin de mandat", deces_client: "Décès d'un client", cessation_personne_morale: "Cessation d'activité ou liquidation" };
+  fin_mandat: "Fin de mandat", deces_client: "Décès d'un client", cessation_personne_morale: "Cessation d'activité ou liquidation", personne_exposee: "Personne politiquement exposée" };
+/** Art. 26 : la liste des personnes politiquement exposées ; l'article ne fixe pas de délai, ni échéance ni retard (comme cip.SANS_DELAI) */
+const SANS_DELAI_CIP = ["personne_exposee"];
 /** Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur ; les blocages en garantie d'un crédit ou d'un engagement par signature n'entrent pas (comme cip.HORS_GARANTIE) */
 const horsGarantie = (b: Blocage) => b.garantieDe == null && !(E.engagementsSignature ?? []).some((e) => e.blocageId === b.id || (e.compteGarantiId === b.compteId && b.motif === `Garantie de l'engagement par signature ${e.reference}`));
 /** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) */
@@ -6324,6 +6329,9 @@ function evenementsCip() {
     if (t.cessationSaisieLe) ev.push({ type: "cessation_personne_morale", objetId: t.id, date: t.cessationSaisieLe, tiersId: t.id, compte: "", produit: "", devise: "" });
   }
   for (const t of E.tiers) if (t.dateVisa) ev.push({ type: "nouveau_client", objetId: t.id, date: t.dateVisa, tiersId: t.id, compte: "", produit: "", devise: "" });
+  // Instr. BCC 52, art. 26 : le client exposé entre dans la liste à l'autorisation de son dossier PPE (comme cip.py) ; l'information de la CENAREF reste à part
+  for (const d of E.dossiersPpe) { const t = E.tiers.find((x) => x.id === d.tiersId);
+    if (t && d.autoriseLe && listePpe(t)) ev.push({ type: "personne_exposee", objetId: t.id, date: d.autoriseLe, tiersId: t.id, compte: "", produit: "", devise: "" }); }
   for (const m of E.modifications) if (m.valideLe) ev.push({ type: "modification_client", objetId: m.id, date: m.valideLe, tiersId: m.tiersId, compte: "", produit: "", devise: "" });
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
 }
@@ -6355,9 +6363,10 @@ const cip = {
     return evenementsCip().filter((e) => e.date >= du && e.date <= au).flatMap((e) => {
       const dc = E.declarationsCip.find((x) => x.type === e.type && x.objetId === e.objetId);
       if ((statut === "declare" && !dc) || (statut === "a_declarer" && dc)) return [];
-      const t = E.tiers.find((x) => x.id === e.tiersId)!; const ech = e.type === "saisie_blocage" ? e.date : echeanceCip(e.date);   // « immédiatement » (loi 18/019, art. 78, al. 3)
+      const t = E.tiers.find((x) => x.id === e.tiersId)!;
+      const ech = e.type === "saisie_blocage" ? e.date : SANS_DELAI_CIP.includes(e.type) ? "" : echeanceCip(e.date);   // « immédiatement » (loi 18/019, art. 78, al. 3)
       const k = e.compteId ? E.comptes.find((c) => c.id === e.compteId) : undefined, ph = t.type === "physique", mo = t.type === "morale";
-      return [{ type: e.type, typeLibelle: TYPES_CIP[e.type]!, objetId: e.objetId, date: e.date, echeance: ech, enRetard: !dc && jour > ech, tiersId: t.id, membre: t.numero,
+      return [{ type: e.type, typeLibelle: TYPES_CIP[e.type]!, objetId: e.objetId, date: e.date, echeance: ech, enRetard: !!ech && !dc && jour > ech, tiersId: t.id, membre: t.numero,
         client: titulaire(t), categorie: CATEGORIES_CIP[t.type]!, compte: e.compte, produit: e.produit, devise: e.devise, mesure: e.mesure ?? "", mandataire: e.mandataire ?? "", icu: t.icu ?? "", declareLe: dc?.declareLe ?? "", reference: dc?.reference ?? "",
         ...(() => { const cs = e.type === "ouverture_compte" ? (E.consultationsSrcc ?? []).find((x) => x.compteId === e.objetId) : undefined; return { consulteLe: cs?.consulteLe ?? "", reponseSrcc: cs?.reponse ?? "" }; })(),
         genre: ph ? GENRES_CIP[t.sexe] ?? "" : "", dateNaissance: ph ? t.naissance ?? "" : "", lieuNaissance: ph ? t.lieuNaissance ?? "" : "", adresse: ph ? t.adresse ?? "" : "",

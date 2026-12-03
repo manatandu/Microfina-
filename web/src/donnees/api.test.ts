@@ -356,6 +356,18 @@ describe("journée de guichet", () => {
     expect((await api.conformite.informerPpe(t.id, { date: "2026-11-05", reference: "CENAREF-PPE-07" })).informeLe).toBe("2026-11-05");
     await connecter("jpmukendi");
     expect((await api.tiers.viser(t.id)).statut).toBe("actif");
+    // Instr. BCC 52, art. 26 : la liste des clients PPE déclarée à la CIP (sous-registre LBC/FT), datée de l'autorisation du dossier, sans délai fixé, comme le serveur
+    _etat().dossiersPpe.find((x) => x.tiersId === t.id)!.autoriseLe = "2026-11-05";
+    await journeeOuverte(); await connecter("jpmukendi");
+    const cip = async (statut = "") => (await api.conformite.cip("2026-11-01", "2026-11-30", statut)).filter((x) => x.type === "personne_exposee");
+    expect((await cip()).map((x) => [x.tiersId, x.typeLibelle, x.date, x.echeance, x.enRetard])).toEqual([[t.id, "Personne politiquement exposée", "2026-11-05", "", false]]);
+    const dec = (objetId: number, date: string) => api.conformite.declarerCip({ evenements: [{ type: "personne_exposee", objetId }], date, reference: "SRLBC-1" });
+    await expect(dec(1, "2026-11-05")).rejects.toThrow("Événement inconnu.");   // client non exposé
+    await expect(dec(t.id, "2026-11-04")).rejects.toThrow("La déclaration précède l'événement.");
+    await dec(t.id, "2026-11-05");
+    expect([(await cip("declare")).map((x) => [x.declareLe, x.reference]), await cip("a_declarer")]).toEqual([[["2026-11-05", "SRLBC-1"]], []]);
+    await connecter("cilunga");   // l'information de la CENAREF reste à part (registre E02-2)
+    expect((await api.conformite.ppe()).map((x) => [x.informeLe, x.referenceCenaref])).toEqual([["2026-11-05", "CENAREF-PPE-07"]]);
   });
 
   it("profil de risque (écart E08) : chaque client visé, revu chaque semestre, données revues, PPE en niveau Élevé", async () => {

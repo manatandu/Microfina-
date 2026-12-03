@@ -3771,6 +3771,17 @@ def test_personne_exposee(clients, journee):
     assert compta.post(f"/api/conformite/ppe/{t['id']}", {"autoriser": True}, **H).json()["autorisePar"]
     assert compta.post(f"/api/conformite/ppe/{t['id']}/information", {"date": "2026-11-05", "reference": "CENAREF-PPE-07"}, **H).json()["informeLe"] == "2026-11-05"
     assert chef.post(f"/api/tiers/{t['id']}/visa", **H).json()["statut"] == "actif"
+    # Instr. BCC 52, art. 26 : la liste des clients PPE déclarée à la CIP (sous-registre LBC/FT), datée de l'autorisation du dossier, sans délai fixé
+    executer("update dossier_ppe set autorise_le = '2026-11-05 10:00+01' where tiers_id = %s", (t["id"],))
+    cip = lambda q="": [x for x in chef.get(f"/api/conformite/cip?du=2026-11-01&au=2026-11-30{q}", **H).json() if x["type"] == "personne_exposee"]
+    assert [(x["tiersId"], x["typeLibelle"], x["date"], x["echeance"], x["enRetard"]) for x in cip()] == [(t["id"], "Personne politiquement exposée", "2026-11-05", "", False)]
+    dec = lambda oid, le: chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "personne_exposee", "objetId": oid}], "date": le, "reference": "SRLBC-1"}, **H)
+    assert dec(T("0412-000318"), "2026-11-05").json()["message"] == "Événement inconnu."      # client non exposé
+    assert dec(t["id"], "2026-11-04").json()["message"] == "La déclaration précède l'événement."
+    assert dec(t["id"], "2026-11-05").status_code == 200
+    assert [(x["declareLe"], x["reference"]) for x in cip("&statut=declare")] == [("2026-11-05", "SRLBC-1")] and cip("&statut=a_declarer") == []
+    p = clients["conf"].get("/api/conformite/ppe", **H).json()[0]                               # l'information de la CENAREF reste à part (registre E02-2)
+    assert (p["informeLe"], p["referenceCenaref"]) == ("2026-11-05", "CENAREF-PPE-07")
 
 
 def test_profil_risque(clients, journee):
