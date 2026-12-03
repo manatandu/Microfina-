@@ -3582,10 +3582,12 @@ function tegIndicatif(p: ProduitCreditVue): number[] | null {
   }
   return out;
 }
-/** Frais de constitution des garanties (Instr. BCC 40, art. 9) : retenus sur le prêt, exclus du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352),
- *  comme le serveur (simulation_credit.FRAIS_GARANTIES) */
+/** Frais de constitution des garanties (Instr. BCC 40, art. 9) : retenus sur le prêt, exclus du TEG seulement quand le prêteur les perçoit pour un tiers
+ *  (Instr. BCC 38, art. 10, al. 1), donc au crédit d'un compte de tiers (PCCI, classe 4) ; portés à un compte de produits, ils entrent au TEG
+ *  (art. 10, dernier alinéa ; Instr. BCC 40, art. 8). Registre T352. Comme le serveur (simulation_credit.frais_hors_teg) */
 const FRAIS_GARANTIES = ["Frais d'hypothèque", "Frais d'inscription des gages"];
-const fraisHorsTegDe = (l: { libelle: string; montant: number }[]) => l.filter((f) => FRAIS_GARANTIES.includes(f.libelle)).reduce((s, f) => s + f.montant, 0);
+const fraisHorsTegDe = (l: { libelle: string; compte?: string; montant: number }[]) =>
+  l.filter((f) => FRAIS_GARANTIES.includes(f.libelle) && String(f.compte ?? "").startsWith("4")).reduce((s, f) => s + f.montant, 0);
 const simulationCredit = {
   simuler(d: { produitId: number; periodicite?: string; montant: number; duree: number; differe?: number; dateDeblocage?: string }) {
     exiger();
@@ -6413,7 +6415,11 @@ const conditionsBanque = {
       epargne: { nature: String(p.epargneNature ?? ""), valeur: nb(p.epargneValeur) }, assurance: { nature: String(p.assuranceNature ?? ""), valeur: nb(p.assuranceValeur) },
       solidarite: { nature: String(p.solidariteNature ?? ""), valeur: nb(p.solidariteValeur), destination: OPTIONS_PRODUIT_CREDIT.destinations[String(p.solidariteDestination ?? "")] ?? "" },   // V021-4 (registre T358)
       frais: p.frais.map((f) => ({ type: f.typeFrais, nature: f.nature, valeur: f.valeur })) }));
-    const frais = E.frais.flatMap((f) => [...E.paramOperations.filter((x) => x.fraisId === f.id).map((x) => ({ x, pour: x.sousType })), ...E.paramAdhesion.filter((x) => x.fraisId === f.id).map((x) => ({ x, pour: x.typeMembre }))]
+    // Lignes d'adhésion : seules la part sociale et, dans une coopérative, le droit d'adhésion se perçoivent ; un frais ancien qui ne s'encaisse plus
+    // ne se publie pas (Instr. BCC 37, art. 3 ; Instr. BCC 40, art. 6 ; registre T350), même filtre que parametrage.fraisLies
+    const perceptible = (f: { fondement?: string | null }, compte: string | null | undefined) => estPart(compte) || (estCoopec() && f.fondement === "droit_adhesion");
+    const frais = E.frais.flatMap((f) => [...E.paramOperations.filter((x) => x.fraisId === f.id).map((x) => ({ x, pour: x.sousType })),
+      ...E.paramAdhesion.filter((x) => x.fraisId === f.id && perceptible(f, x.compte)).map((x) => ({ x, pour: x.typeMembre }))]
       .map(({ x, pour }) => ({ libelle: f.libelle, operation: f.typeOperation, pour, nature: x.nature, valeur: x.valeur, part: f.fondement === "part_sociale", fondement: FONDEMENTS_FRAIS[f.fondement ?? ""] ?? "À renseigner", autorisationBcc: f.autorisationBcc ?? "" })));
     return { entete: enteteDocument(), date: journees.courante()?.date ?? "", epargne, credit, frais, retenueInterets: 20 };   // loi 23/053, art. 120 (registre S67-3)
   },

@@ -2617,12 +2617,19 @@ describe("journée de guichet", () => {
     const e = _etat(), ancien = Math.max(...e.frais.map((x) => x.id)) + 1;
     e.frais.push({ id: ancien, typeOperation: "ADHESION", libelle: "Carnet" });
     e.paramAdhesion.push({ id: Math.max(...e.paramAdhesion.map((x) => x.id)) + 1, fraisId: ancien, typeMembre: "Physique", nature: "Montant", valeur: 300000, compte: "72890000" });
+    // Un frais d'adhésion ancien au fondement de la BCC, d'avant la règle : ni encaissé ni publié aux conditions de banque (Instr. BCC 40, art. 6)
+    e.frais.push({ id: ancien + 1, typeOperation: "ADHESION", libelle: "Frais d'ouverture", fondement: "autorisation_bcc", autorisationBcc: "BCC/DSIF/2026/040" });
+    e.paramAdhesion.push({ id: Math.max(...e.paramAdhesion.map((x) => x.id)) + 1, fraisId: ancien + 1, typeMembre: "Physique", nature: "Montant", valeur: 100000, compte: "72890000" });
+    const publies = async () => new Set((await api.conditionsBanque.etat()).frais.filter((x) => x.operation === "ADHESION").map((x) => x.libelle));
+    const p0 = await publies();
+    expect([p0.has("Droit d'entrée"), p0.has("Carnet"), p0.has("Frais d'ouverture")]).toEqual([true, false, false]);
     expect((await api.parametrage.fraisLies(t.id)).map((x) => x.libelle)).toEqual(["Part sociale standard", "Droit d'entrée"]);
     await connecter("engalula");
     await api.guichet.adhesion({ cle: cle(), tiersId: t.id, parts: 3, depot: 0, coupures: { 5000: 2, 1000: 4 } });   // 12 000 de parts + 2 000 de droit d'adhésion
     // Dans une institution de microfinance, aucun frais ne se perçoit à l'adhésion
     _etat().institution.profil = "societe_microfinance";
     expect((await api.parametrage.fraisLies(1)).map((x) => x.libelle)).toEqual(["Part sociale standard"]);
+    expect((await publies()).has("Droit d'entrée")).toBe(false);
   });
 
   it("profil IMF (S32) : pas de parts sociales (loi 11/020, art. 14 et 15) ; entreprise de micro-crédit sans épargne (art. 12)", async () => {
@@ -3382,18 +3389,20 @@ describe("journée de guichet", () => {
     expect(d.retenues.frais).toEqual([{ libelle: "Frais de dossier", compte: "71520000", montant: 1000000 }]);   // pas 3 000 000
     expect(d.retenues.net).toBe(99000000);
   });
-  it("V019-3 : frais d'hypothèque et d'inscription des gages retenus mais hors du TEG (Instr. BCC 38, art. 10, al. 2 ; 40, art. 9 ; registre T352), comme le serveur", async () => {
-    const ligne = (typeFrais: string, valeur: number) => ({ typeFrais, nature: "Taux", valeur, compte: "71520000" });
-    const cid = await creditVise({ ...PRODUIT_CREDIT, frais: [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1)] });
+  it("V019-3 : frais d'hypothèque et d'inscription des gages retenus ; hors du TEG perçus pour un tiers (classe 4), dedans gardés en produits (Instr. BCC 38, art. 10 ; 40, art. 9 ; registre T352), comme le serveur", async () => {
+    const ligne = (typeFrais: string, valeur: number, compte = "71520000") => ({ typeFrais, nature: "Taux", valeur, compte });
+    const cid = await creditVise({ ...PRODUIT_CREDIT, frais: [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1, "46100000")] });
     const hyp = _etat().credits.find((x) => x.id === cid)!.produitId;
     await connecter("jpmukendi");
     const produit = async (numero: string, frais: unknown[]) => (await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, numero, nom: numero, frais })).produits.find((x) => x.nom === numero)!.id;
     const p2 = await produit("L002", [ligne("Frais de dossier", 2)]), p3 = await produit("L003", [ligne("Frais de dossier", 3)]);
+    const p4 = await produit("L004", [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1)]);   // gardés par l'institution (compte 7152)
     await connecter("bkasongo");
     const sim = (pid: number) => api.simulationCredit.simuler({ produitId: pid, montant: 100000000, duree: 12 });
-    const a = await sim(hyp), b = await sim(p2), c = await sim(p3);
+    const a = await sim(hyp), b = await sim(p2), c = await sim(p3), d = await sim(p4);
     expect([a.tegR, a.tegA, a.frais, a.fraisHorsTeg, b.fraisHorsTeg]).toEqual([b.tegR, b.tegA, 3000000, 1000000, 0]);
     expect(c.tegR! > a.tegR!).toBe(true);   // les frais de dossier, eux, entrent dans le TEG
+    expect([d.fraisHorsTeg, d.tegR, d.tegA]).toEqual([0, c.tegR, c.tegA]);
     const k = await api.deblocage.contrat(cid);
     expect([k.retenues.total, k.retenues.fraisHorsTeg, k.credit.tegR]).toEqual([3000000, 1000000, a.tegR]);
   });

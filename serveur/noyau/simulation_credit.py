@@ -6,8 +6,8 @@ Mêmes règles que web/src/donnees/api.ts (simulationCredit). Registre S84-1 à 
 - Différé (mois) : rien n'est payé ; ses intérêts, au taux différé, sont répartis à parts égales sur les échéances.
 - TEG (Instr. BCC 38, art. 2, 4, 6, 9 et annexe) : le taux de période qui égalise ce que le client reçoit au déblocage (montant moins frais,
   assurance et épargne obligatoire) et ce qu'il verse (échéances), l'épargne obligatoire lui revenant à la dernière échéance. Les frais de
-  constitution des garanties (hypothèque, inscription des gages : Instr. BCC 40, art. 9) sont retenus mais restent hors du TEG (Instr. BCC 38,
-  art. 10, al. 2 ; registre T352). Le fonds de solidarité, versement dû au titre du prêt, y entre : déposé au déblocage, il revient au client à
+  constitution des garanties (hypothèque, inscription des gages : Instr. BCC 40, art. 9) sont retenus ; ils restent hors du TEG quand le prêteur
+  les perçoit pour un tiers, au crédit d'un compte de tiers (PCCI, classe 4), et y entrent quand il les garde (Instr. BCC 38, art. 10 ; registre T352). Le fonds de solidarité, versement dû au titre du prêt, y entre : déposé au déblocage, il revient au client à
   la dernière échéance quand il lui est rendu, pas quand il est mis en commun (Instr. BCC 38, art. 4 ; registre T354).
   T.E.G R : taux de période × dénominateur (art. 2) ; T.E.G A : taux annuel actuariel (annexe). Deux décimales. Pas de TEG pour un taux
   réglementé ou bonifié (art. 5)."""
@@ -20,8 +20,18 @@ from .services import exiger, journee_courante
 from .fuseau import jour_agence
 
 
-# Frais de constitution des garanties (Instr. BCC 40, art. 9) : retenus sur le prêt, exclus du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352)
+# Frais de constitution des garanties (Instr. BCC 40, art. 9) : retenus sur le prêt, exclus du TEG seulement quand le prêteur les perçoit pour un
+# tiers (Instr. BCC 38, art. 10, al. 1), donc au crédit d'un compte de tiers (PCCI, classe 4). Portés à un compte de produits, ils entrent au TEG
+# (Instr. BCC 38, art. 10, dernier alinéa ; Instr. BCC 40, art. 8). Registre T352.
 FRAIS_GARANTIES = ("Frais d'hypothèque", "Frais d'inscription des gages")
+
+
+def hors_teg(f: dict) -> bool:
+    return f.get("libelle") in FRAIS_GARANTIES and str(f.get("compte") or "").startswith("4")
+
+
+def frais_hors_teg(lignes_frais: list[dict]) -> int:
+    return sum(f["montant"] for f in lignes_frais if hors_teg(f))
 
 
 def arrondi(x) -> int:
@@ -112,11 +122,11 @@ def simuler(u, d) -> dict:
     frais_lignes = [{"libelle": f["type_frais"], "compte": f["compte"], "montant": charge(f["nature"], f["valeur"], montant)}
                     for f in lire("select type_frais, compte, nature, valeur from produit_credit_frais where produit_id = %s order by id", (p["id"],))]
     frais = sum(f["montant"] for f in frais_lignes)
-    frais_hors_teg = sum(f["montant"] for f in frais_lignes if f["libelle"] in FRAIS_GARANTIES)
+    hors = frais_hors_teg(frais_lignes)
     assurance = charge(p["assurance_nature"], p["assurance_valeur"], montant) if p["type_assurance_id"] else 0
     epargne = charge(p["epargne_nature"], p["epargne_valeur"], montant)
     fonds = charge(p["solidarite_nature"], p["solidarite_valeur"], montant)   # versement dû au titre du prêt (Instr. BCC 38, art. 4 ; registre T354)
-    flux = [-(montant - (frais - frais_hors_teg) - assurance - epargne - fonds)] + [0] * (nd + n)
+    flux = [-(montant - (frais - hors) - assurance - epargne - fonds)] + [0] * (nd + n)
     for k, l in enumerate(lignes):
         flux[nd + 1 + k] += l["echeance"]
     flux[-1] -= epargne                                                     # l'épargne obligatoire revient au client (Instr. BCC 38, art. 9)
@@ -132,6 +142,6 @@ def simuler(u, d) -> dict:
             "montant": montant, "duree": duree, "differe": differe, "nombreTraites": n, "dateDeblocage": deblocage.isoformat(),
             "dateEffet": deblocage.isoformat(), "dateDebut": premiere.isoformat(), "dateFin": lignes[-1]["date"],
             "echeanceConstante": a, "echeanceMensuelle": arrondi(Decimal(lignes[0]["echeance"]) * den / 12), "totalInteret": sum(l["interet"] for l in lignes), "interetDiffere": interet_differe,
-            "frais": frais, "fraisLignes": frais_lignes, "fraisHorsTeg": frais_hors_teg, "assurance": assurance, "epargneObligatoire": epargne, "fondsSolidarite": fonds, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
+            "frais": frais, "fraisLignes": frais_lignes, "fraisHorsTeg": hors, "assurance": assurance, "epargneObligatoire": epargne, "fondsSolidarite": fonds, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
             "echeancier": lignes}
 

@@ -824,6 +824,14 @@ def test_ouverture_compte_gratuite(clients, journee):
     # Un frais d'adhésion ancien, sans fondement, n'est plus encaissé
     ancien = valeur("insert into frais (institution_id, type_operation, libelle) select institution_id, 'ADHESION', 'Carnet' from frais where id = %s returning id", (f["id"],))
     executer("insert into parametrage_frais_adhesion (frais_id, type_membre, nature, valeur, compte) values (%s, 'physique', 'montant', 300000, '72890000')", (ancien,))
+    # Un frais d'adhésion ancien au fondement de la BCC, d'avant la contrainte : ni encaissé ni publié aux conditions de banque (Instr. BCC 40, art. 6)
+    executer("alter table frais drop constraint frais_adhesion_gratuite")
+    bcc = valeur("""insert into frais (institution_id, type_operation, libelle, fondement, autorisation_bcc) select institution_id, 'ADHESION', 'Frais d''ouverture',
+                    'autorisation_bcc', 'BCC/DSIF/2026/040' from frais where id = %s returning id""", (f["id"],))
+    executer("alter table frais add constraint frais_adhesion_gratuite check (type_operation <> 'ADHESION' or fondement is distinct from 'autorisation_bcc') not valid")
+    executer("insert into parametrage_frais_adhesion (frais_id, type_membre, nature, valeur, compte) values (%s, 'physique', 'montant', 100000, '72890000')", (bcc,))
+    publies = lambda: {x["libelle"] for x in chef.get("/api/parametrage/conditions-banque", **H).json()["frais"] if x["operation"] == "ADHESION"}
+    assert "Droit d'entrée" in publies() and not {"Carnet", "Frais d'ouverture"} & publies()
     t = agent.post("/api/tiers", {**FICHE, "nom": "Tshala", "postnom": "Muana", "prenom": "Marie", "naissance": "1990-02-01", "pieceType": "Carte d'électeur",
                                   "pieceNumero": "1-0412-0998", "pieceExpire": "2031-01-01", "adresse": "Matete"}, **H).json()
     assert chef.post(f"/api/tiers/{t['id']}/visa", **H).status_code == 200
@@ -833,6 +841,7 @@ def test_ouverture_compte_gratuite(clients, journee):
     # Dans une institution de microfinance, aucun frais ne se perçoit à l'adhésion
     executer("update institution set profil = 'societe_microfinance'")
     assert [x["libelle"] for x in chef.get(f"/api/tiers/{T('0412-000318')}/frais").json()] == ["Part sociale standard"]
+    assert "Droit d'entrée" not in publies()
     executer("update institution set profil = 'coopec'")
     assert balance_equilibree(caisse)
 
@@ -2494,10 +2503,11 @@ def test_frais_credit_figes(clients, journee):
 
 def test_frais_garanties_hors_teg(clients, journee):
     """V019-3 : les frais d'hypothèque et d'inscription des gages, frais de constitution des garanties (Instr. BCC 40, art. 9), sont retenus
-    sur le prêt mais restent hors du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352)"""
+    sur le prêt ; perçus pour un tiers (compte de tiers, PCCI classe 4), ils restent hors du TEG ; gardés par l'institution (compte 7152), ils y
+    entrent (Instr. BCC 38, art. 10 ; registre T352)"""
     chef, agent = clients["chef"], clients["agent"]
-    ligne = lambda t, v: {"typeFrais": t, "nature": "Taux", "valeur": v, "compte": "71520000"}
-    cid = credit_vise(clients, {**PRODUIT, "frais": [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1)]})
+    ligne = lambda t, v, c="71520000": {"typeFrais": t, "nature": "Taux", "valeur": v, "compte": c}
+    cid = credit_vise(clients, {**PRODUIT, "frais": [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1, "46100000")]})
     hyp = ident("select produit_id from credit where id = %s", (cid,))
     def produit(numero, frais):
         l = chef.post("/api/produits-credit", {**PRODUIT, "numero": numero, "nom": numero, "frais": frais}, **H).json()["produits"]
@@ -2506,6 +2516,8 @@ def test_frais_garanties_hors_teg(clients, journee):
     a, b, c = sim(hyp), sim(produit("L002", [ligne("Frais de dossier", 2)])), sim(produit("L003", [ligne("Frais de dossier", 3)]))
     assert (a["tegR"], a["tegA"]) == (b["tegR"], b["tegA"]) and (a["frais"], a["fraisHorsTeg"], b["fraisHorsTeg"]) == (3000000, 1000000, 0)
     assert c["tegR"] > a["tegR"]                                          # les frais de dossier, eux, entrent dans le TEG
+    d = sim(produit("L004", [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1)]))   # gardés par l'institution (compte 7152)
+    assert (d["fraisHorsTeg"], d["tegR"], d["tegA"]) == (0, c["tegR"], c["tegA"])
     k = chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()
     assert (k["retenues"]["total"], k["retenues"]["fraisHorsTeg"], k["credit"]["tegR"]) == (3000000, 1000000, a["tegR"])
 

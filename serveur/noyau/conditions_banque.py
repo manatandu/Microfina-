@@ -11,7 +11,7 @@ from .depots_terme import TAUX_IRC_PHYSIQUE
 from .frais import FONDEMENTS
 from .produits_credit import CATEGORIES, DESTINATIONS, PERIODICITES
 from .releves import entete
-from .services import exiger, journee_courante
+from .services import est_coopec, exiger, journee_courante
 
 
 def _n(v) -> float | None:
@@ -37,12 +37,15 @@ def etat(u: dict) -> dict:
                                       "destination": DESTINATIONS.get(r["solidarite_destination"] or "", "")},   # V021-4 (registre T358)
                        "frais": [{"type": f["type_frais"], "nature": f["nature"], "valeur": float(f["valeur"])}
                                  for f in lignes("select * from produit_credit_frais where produit_id = %s order by id", (r["id"],))]})
-    frais = []
+    frais, coopec = [], est_coopec(u)
     for f in lignes("select * from frais where institution_id = %s and supprime_le is null order by id", (i,)):
+        # Lignes d'adhésion : seules la part sociale et, dans une coopérative, le droit d'adhésion se perçoivent ; un frais ancien qui ne s'encaisse
+        # plus ne se publie pas (Instr. BCC 37, art. 3 ; Instr. BCC 40, art. 6 ; registre T350), même filtre que frais.frais_lies
         for p in lignes("""select initcap(p.nature) as nature, p.valeur, s.libelle as pour from parametrage_frais p join liste_reference s on s.id = p.sous_type_id
                            where p.frais_id = %s and p.supprime_le is null union all
                            select initcap(nature), valeur, case type_membre when 'physique' then 'Physique' when 'morale' then 'Personne morale' else 'Groupe' end
-                           from parametrage_frais_adhesion where frais_id = %s and supprime_le is null""", (f["id"], f["id"])):
+                           from parametrage_frais_adhesion where frais_id = %s and supprime_le is null
+                             and (compte like '103%%' or %s)""", (f["id"], f["id"], coopec and f["fondement"] == "droit_adhesion")):
             frais.append({"libelle": f["libelle"], "operation": f["type_operation"], "pour": p["pour"], "nature": p["nature"], "valeur": p["valeur"],
                           "fondement": FONDEMENTS.get(f["fondement"] or "", "À renseigner"), "autorisationBcc": f["autorisation_bcc"] or "",
                           "part": f["fondement"] == "part_sociale"})   # publiée à part : une part du capital, pas une commission (registre SP01-4)

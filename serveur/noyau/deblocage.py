@@ -94,8 +94,8 @@ def retenues(c: dict) -> dict:
     commun = bool(c["fonds_solidarite"]) and not c["compte_solidarite_id"]
     total = sum(x["montant"] for x in fr) + c["assurance"] + (c["fonds_solidarite"] if commun else 0)
     compte_fonds = valeur("select numero from compte_depot where id = %s", (c["compte_solidarite_id"],)) if c["fonds_solidarite"] and c["compte_solidarite_id"] else ""
-    from .simulation_credit import FRAIS_GARANTIES                      # retenus, hors du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352)
-    return {"frais": fr, "fraisHorsTeg": sum(x["montant"] for x in fr if x["libelle"] in FRAIS_GARANTIES), "assurance": c["assurance"],
+    from .simulation_credit import frais_hors_teg                       # perçus pour un tiers : retenus, hors du TEG (Instr. BCC 38, art. 10 ; registre T352)
+    return {"frais": fr, "fraisHorsTeg": frais_hors_teg(fr), "assurance": c["assurance"],
             "epargneObligatoire": c["epargne_obligatoire"], "fondsSolidarite": c["fonds_solidarite"], "fondsCommun": commun, "compteFonds": compte_fonds or "",
             "total": total, "net": c["montant"] - total}
 
