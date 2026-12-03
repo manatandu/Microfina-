@@ -4982,6 +4982,15 @@ def test_engagement_signature(clients, journee):
     c3 = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["id"] == ce["id"])
     assert c3["disponible"] == ce["disponible"] - e["frais"]
     assert "déjà pris fin" in fin({"motif": "mainlevee"}).json()["message"]
+    # Au-delà du plafond, l'accord préalable de la BCC, sa référence notée (Instr. BCC 002, art. 28, al. 2 ; registres S100-5, T321)
+    arreter_fonds_propres("2026-10-31", 100000000)
+    b2 = {**base, "reference": "ES-002", "garantie": 0, "consentementRef": "CS-2026-0102"}
+    assert "Plafond par emprunteur" in refus(b2)
+    r2 = agent.post("/api/credit/engagements", {**b2, "accordBccRef": " BCC/2026/40 "}, **H)
+    assert r2.status_code == 200, r2.content
+    assert r2.json()["accordBccRef"] == "BCC/2026/40"
+    assert [x["accordBccRef"] for x in agent.get("/api/credit/engagements", **H).json()] == ["BCC/2026/40", ""]
+    assert lignes_bd("select montant from incident where type = 'depassement_limite' and description like %s", ("%Référence BCC : BCC/2026/40",)) == [(50000000,)]
 
 
 def test_rapports_credit(clients, journee):

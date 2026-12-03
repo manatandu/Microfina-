@@ -156,7 +156,7 @@ Note : l'art. 14 associe les pondérations à des niveaux de risque dans l'ordre
 
 | Réf. | Exigence | Module | Mise en œuvre | Statut |
 |---|---|---|---|---|
-| Instr. 002, art. 25 à 29 ; loi 002/2002, art. 59 à 61 | Plafonds : un emprunteur 5 % (IMF) ou 10 % (COOPEC) des fonds propres prudentiels, 10 % des dépôts (COOPEC) ; apparentés 20 % ; ressources affectées hors plafonds (COOPEC) | Approbation, engagement par signature | registre CR-2, CR-3, CR-14, T320 (aucune dérogation au plafond des apparentés sur les fonds propres) | lu |
+| Instr. 002, art. 25 à 29 ; loi 002/2002, art. 59 à 61 | Plafonds : un emprunteur 5 % (IMF) ou 10 % (COOPEC) des fonds propres prudentiels, 10 % des dépôts (COOPEC) ; apparentés 20 % ; ressources affectées hors plafonds (COOPEC) | Approbation, engagement par signature | registre CR-2, CR-3, CR-14, T320 (aucune dérogation au plafond des apparentés sur les fonds propres), T321 (accord préalable de la BCC noté sur l'engagement par signature) | lu |
 | Instr. 003, art. 2 à 13 | Classement sain, impayé, douteux, contentieux, irrécupérable ; contagion ; une prorogation ; pas de crédit pour rembourser un retard ; provisions mensuelles 5 à 100 % ; perte au 31/12 ; intérêts des litigieux en hors bilan | Demande, balance âgée, déclassement et provisions | registre CR-15 à CR-19 | lu |
 | Instr. 004, annexe | Ratios et normes de performance | Rapports crédit | Indicateur de gestion (S101) : onze ratios, numérateur, dénominateur, norme ; sans le ×100 pour les emprunteurs par agent (S101-10) | en place |
 | Instr. 007, art. 32 et 33 ; loi 002/2002, art. 41 à 43 | Commission de crédit COOPEC : trois membres, unanimité, recours au Conseil | Visas | registre CR-4 | lu |

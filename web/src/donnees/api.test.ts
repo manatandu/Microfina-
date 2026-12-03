@@ -3557,6 +3557,15 @@ describe("journée de guichet", () => {
     expect([solde("0012"), solde("090"), solde("727")]).toEqual([50000000, -50000000, -e.frais]);
     expect((await api.engagements.beneficiaire(1)).comptes.find((x) => x.id === ce.id)!.disponible).toBe(ce.disponible - e.frais - 200000);
     await expect(api.engagements.enregistrer(base)).rejects.toThrow("déjà utilisée");
+    // Au-delà du plafond, l'accord préalable de la BCC, sa référence notée (Instr. BCC 002, art. 28, al. 2 ; registres S100-5, T321), comme le serveur
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-11-01", 100000000);
+    await connecter("bkasongo");
+    const b2 = { ...base, reference: "ES-002", garantie: 0, consentementRef: "CS-2026-0102" };
+    await expect(api.engagements.enregistrer(b2)).rejects.toThrow("Plafond par emprunteur");
+    expect((await api.engagements.enregistrer({ ...b2, accordBccRef: " BCC/2026/40 " })).accordBccRef).toBe("BCC/2026/40");
+    expect((await api.engagements.lister()).map((x) => x.accordBccRef)).toEqual(["BCC/2026/40", ""]);
+    expect((_etat().incidents ?? []).filter((x) => x.description.endsWith("Référence BCC : BCC/2026/40")).length).toBe(1);
   });
 
   it("rapports crédit (S101, p. 121) : huit rapports (CR-13) ; indicateur de gestion selon l'annexe de l'Instr. BCC 004 (CR-26)", async () => {

@@ -4939,7 +4939,7 @@ const vueEngagement = (e: EngagementSignature) => { const t = E.tiers.find((x) =
     dateDebut: e.dateDebut, dateFin: e.dateFin, duree: e.duree, montant: e.montant, devise: e.devise as string, pourcentage: e.pourcentage, forfait: e.forfait, frais: e.frais, garantie: e.garantie,
     compteEpargne: E.comptes.find((k) => k.id === e.compteEpargneId)!.numero, compteGaranti: E.comptes.find((k) => k.id === e.compteGarantiId)!.numero,
     banque: cb ? `${E.banques.find((b) => b.id === cb.banqueId)?.libelle ?? ""} ${cb.numeroBancaire}` : "", observation: e.observation, utilise: e.utilise ?? 0, clotureLe: e.clotureLe ?? "", motifFin: MOTIFS_FIN[e.motifFin ?? ""] ?? "",
-    consultationCrLe: e.consultationCrLe ?? "", consultationCrRef: e.consultationCrRef ?? "", piece: pieceDe(e.ecritureId) }; };
+    consultationCrLe: e.consultationCrLe ?? "", consultationCrRef: e.consultationCrRef ?? "", accordBccRef: e.accordBccRef ?? "", piece: pieceDe(e.ecritureId) }; };
 const MOTIFS_FIN: Record<string, string> = { echeance: "Échéance", mainlevee: "Mainlevée", mise_en_jeu: "Mise en jeu de la garantie" };
 const engagements = {
   lister() { lectureAdmin(["S100"]); return [...E.engagementsSignature].sort((a, b) => b.dateDebut.localeCompare(a.dateDebut) || b.id - a.id).map(vueEngagement); },
@@ -4954,7 +4954,7 @@ const engagements = {
   },
   enregistrer(p: { tiersId?: number | null; reference?: string; type?: string; description?: string; dateDebut?: string; montant?: number | null; duree?: number | null;
     pourcentage?: string; forfait?: number | null; garantie?: number | null; compteEpargneId?: number | null; compteGarantiId?: number | null; compteBancaireId?: number | null; observation?: string;
-    consultationCrLe?: string; consultationCrRef?: string; consentementLe?: string; consentementRef?: string }) {
+    consultationCrLe?: string; consultationCrRef?: string; consentementLe?: string; consentementRef?: string; accordBccRef?: string }) {
     const u = exiger(), j = jourDeblocage().date;
     const tid = p.tiersId ?? 0;
     if (!E.tiers.some((t) => t.id === tid)) throw new ErreurMetier("À remplir : N° Client.");
@@ -4989,7 +4989,8 @@ const engagements = {
     if (garantie > cg.disponible - (cg.id === ce.id ? frais : 0)) throw new ErreurMetier("Garantie : elle dépasse le solde disponible du compte garanti.");
     if (E.gels.some((g) => g.tiersId === tid && !g.leveLe)) throw new ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).");
     controlerListeRouge(tid);
-    controlerPlafonds(tid, Math.round(m * coursDe(dv, j)), !!E.tiers.find((t) => t.id === tid)!.apparente, "");
+    const bcc = typeof p.accordBccRef === "string" ? p.accordBccRef.trim() : "";   // au-delà du plafond, l'accord préalable de la BCC (Instr. BCC 002, art. 28, al. 2 ; T321)
+    controlerPlafonds(tid, Math.round(m * coursDe(dv, j)), !!E.tiers.find((t) => t.id === tid)!.apparente, bcc);
     E.consentements.push({ id: prochain(E.consentements), tiersId: tid, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Engagement par signature ${ref}` });
     const [libelle, compte] = TYPES_ENGAGEMENT[type!]!, k = `engagement:${ref}`;
     const ln = (c: string, sens: "D" | "C", v: number, contrat = k): Ligne => ({ compte: c, contrat, sens, devise: dv, montant: v, montantCdf: cdf(v, dv) });
@@ -5001,7 +5002,7 @@ const engagements = {
     const x: EngagementSignature = { id: prochain(E.engagementsSignature), reference: ref, tiersId: tid, type: type!, description: p.description!.trim(), dateDebut: debut, dateFin: plusMois(debut, duree),
       duree, montant: m, devise: dv, pourcentage: String(p.pourcentage || "0"), forfait, frais, garantie, compteEpargneId: ce.id, compteGarantiId: cg.id,
       compteBancaireId: p.compteBancaireId ?? null, observation: (p.observation ?? "").trim(), blocageId: bid, ecritureId: e.id, saisiPar: u.id,
-      consultationCrLe: cr, consultationCrRef: crRef };
+      consultationCrLe: cr, consultationCrRef: crRef, accordBccRef: bcc };
     E.engagementsSignature.push(x); enregistrer();
     return vueEngagement(x);
   },

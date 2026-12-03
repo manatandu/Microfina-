@@ -80,7 +80,7 @@ def vue(e: dict) -> dict:
             "banque": valeur("select b.nom || ' ' || cb.numero from compte_bancaire cb join banque b on b.id = cb.banque_id where cb.id = %s", (e["compte_bancaire_id"],)) or "",
             "observation": e["observation"] or "", "utilise": e["utilise"], "clotureLe": e["cloture_le"].isoformat() if e["cloture_le"] else "",
             "motifFin": MOTIFS.get(e["motif_fin"] or "", ""), "consultationCrLe": e["consultation_cr_le"].isoformat() if e["consultation_cr_le"] else "",
-            "consultationCrRef": e["consultation_cr_ref"] or "", "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
+            "consultationCrRef": e["consultation_cr_ref"] or "", "accordBccRef": e["accord_bcc_ref"] or "", "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
 
 
 def lister(u) -> list[dict]:
@@ -158,8 +158,9 @@ def enregistrer(u, p) -> dict:
         raise ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).")
     from .liste_rouge import controler as liste_rouge
     liste_rouge(u, tid)
-    from .dossiers import controler_plafonds
-    controler_plafonds(u, tid, round(m * cours(dv, j)), valeur("select apparente from tiers where id = %s", (tid,)), None)
+    from .dossiers import controler_plafonds                          # au-delà du plafond, l'accord préalable de la BCC (Instr. BCC 002, art. 28, al. 2 ; T321)
+    bcc = p["accordBccRef"].strip() if isinstance(p.get("accordBccRef"), str) else ""
+    controler_plafonds(u, tid, round(m * cours(dv, j)), valeur("select apparente from tiers where id = %s", (tid,)), bcc or None)
     executer("insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par) values (%s, %s, %s, null, %s, %s)",
              (tid, cons_ref, cons_le.isoformat(), f"Engagement par signature {ref}", u["id"]))
     libelle, compte = TYPES[p["type"]]
@@ -174,10 +175,10 @@ def enregistrer(u, p) -> dict:
                  (cg["id"], garantie, f"Garantie de l'engagement par signature {ref}", u["id"])) if garantie else None
     eng = valeur("""insert into engagement_signature (institution_id, reference, tiers_id, type, description, date_debut, date_fin, duree_mois, montant, devise,
                     pourcentage, forfait, frais, garantie, compte_epargne_id, compte_garanti_id, compte_bancaire_id, observation, blocage_id, ecriture_id, saisi_par,
-                    consultation_cr_le, consultation_cr_ref)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                    consultation_cr_le, consultation_cr_ref, accord_bcc_ref)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], ref, tid, p["type"], p["description"].strip(), debut, plus_mois(debut, duree), duree, m, dv, pct, forfait, frais, garantie,
-                  ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"], cr, cr_ref))
+                  ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"], cr, cr_ref, bcc or None))
     return vue(une("select * from engagement_signature where id = %s", (eng,)))
 
 
