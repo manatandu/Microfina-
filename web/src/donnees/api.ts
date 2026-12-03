@@ -517,18 +517,20 @@ const nettoyer = (c: Comptage): Comptage => Object.fromEntries(Object.entries(c)
 // ---------- Tiers ----------
 export type NouveauTiers = Omit<Tiers, "id" | "numero" | "statut" | "creePar" | "visePar" | "photo" | "specimen" | "type" | "dirigeant" | "signataires" | "membres" | "intitule" | "dateVisa" | "motifDepart" | "resilieLe" | "creeLe">;
 /** Saisie du visa (S40, p. 52) */
-export interface Visa { dateVisa?: string; intitule?: string; premierDepot?: number; admissionLe?: string; admissionReference?: string; emancipationReference?: string; representantLegal?: string; auxiliaire?: boolean }
+export interface Visa { dateVisa?: string; intitule?: string; premierDepot?: number; admissionLe?: string; admissionReference?: string; emancipationReference?: string;
+  representantLegal?: RepresentantSaisi | null; auxiliaire?: boolean }
 export const MAJORITE = 18;   // Code de la famille, art. 219
 /** Âge en années accomplies au jour donné (dates AAAA-MM-JJ) */
 export const ageAu = (naissance: string, jour: string) => Number(jour.slice(0, 4)) - Number(naissance.slice(0, 4)) - (jour.slice(5) < naissance.slice(5) ? 1 : 0);
 /** Dirigeant ou signataire tel que saisi, avec photo et signature chargées */
-export type RepresentantSaisi = Omit<Representant, "photo" | "specimen"> & Images & {
-  /** Ligne déjà enregistrée, gardée telle quelle à la mise à jour (S46), avec ses images */
-  existant?: { photo: boolean; specimen: boolean } };
+export type RepresentantSaisi = Omit<Representant, "photo" | "specimen" | "copiePiece" | "copiePouvoir"> & Images & {
+  /** Ligne déjà enregistrée, gardée telle quelle à la mise à jour (S46), avec ses images et ses copies */
+  existant?: { photo: boolean; specimen: boolean; copiePiece?: boolean; copiePouvoir?: boolean } };
 /** Représentants envoyés à la mise à jour d'une entreprise ou d'un groupe (S46, registre S46-2) */
 export interface RepresentantsMaj { dirigeant?: RepresentantSaisi | null; signataires?: RepresentantSaisi[]; membres?: RepresentantSaisi[] }
 /** Photo et specimen chargés à l'onglet « Photo » (p. 49), en image PNG ou JPEG */
-export interface Images { photo?: string; signature?: string; copiePiece?: string; justificatifAdresse?: string; copieHabilitation?: string }   // A7 : pièce d'habilitation   // écart E03 : copie de la pièce, justificatif d'adresse
+export interface Images { photo?: string; signature?: string; copiePiece?: string; justificatifAdresse?: string; copieHabilitation?: string;
+  copiePouvoir?: string }   // représentant : copie du pouvoir de représentation (Instr. BCC 15, art. 12, al. 2)   // A7 : pièce d'habilitation   // écart E03 : copie de la pièce, justificatif d'adresse
 /** Type entreprise (p. 50) : liste de Microfina++ non montrée, à confirmer. En attendant : agents économiques du PCCI § 10.2, hors ménages. */
 export const TYPES_ENTREPRISE = ["Banques commerciales et autres intermédiaires financiers", "Organes faîtiers et autres institutions de microfinance",
   "Autres COOPEC et IMF", "Institutions financières non bancaires", "Administration centrale", "Administrations provinciales ou locales",
@@ -723,7 +725,7 @@ export function controlerFichePhysique(d: NouveauTiers, jour: string, identite =
 
 /** Mentions d'un représentant, comme pour le client (loi 22/068, art. 33 ; Instr. BCC 15, art. 12, 13 et 16 ; confrontation du 21/11/2026, E1) ;
  * qualite : dirigeant et signataires d'une entreprise, habilités à agir pour elle (art. 31, al. 3 ; Instr. BCC 15, art. 11). Comme le serveur (controler_representant). */
-function controlerRepresentant(r: RepresentantSaisi, qui: string, jour: string, qualite = false) {
+function controlerRepresentant(r: RepresentantSaisi, qui: string, jour: string, qualite = false, copies = true) {
   const manque = manquants([["nom", r.nom], ["prénom", r.prenom], ["date de naissance", r.naissance], ["lieu de naissance", r.lieuNaissance],
     ["type de pièce", r.pieceType], ["numéro de pièce", r.pieceNumero], ["délivrée le", r.pieceDelivreeLe], ["lieu de délivrance", r.pieceLieu],
     ["autorité de délivrance", r.pieceAutorite], ["valide jusqu'au", r.pieceExpire], ...(qualite ? [["qualité ou pouvoir", r.qualite] as [string, string | undefined]] : [])]);
@@ -735,24 +737,23 @@ function controlerRepresentant(r: RepresentantSaisi, qui: string, jour: string, 
   if (r.piecePays?.trim() && !localites().some((p) => p.pays === r.piecePays!.trim())) throw new ErreurMetier(`${qui} : pays de délivrance inconnu (Paramétrage > Localisation).`);
   controlerAdresse(r, true, `${qui} : adresse`);
   controlerImage(r.photo, `${qui} : photo`); controlerImage(r.signature, `${qui} : signature`);
+  // copies de la pièce et du pouvoir (Instr. BCC 15, art. 12, al. 2, art. 16 et 29 ; loi 22/068, art. 33, al. 2) ; pas pour une ligne déjà enregistrée (registre T45)
+  if (copies && !r.copiePiece) throw new ErreurMetier(`${qui} : copie de la pièce d'identité à charger (Instr. BCC 15, art. 12 et 29).`);
+  if (copies && qualite && !r.copiePouvoir) throw new ErreurMetier(`${qui} : copie du pouvoir de représentation à charger (Instr. BCC 15, art. 12, al. 2).`);
+  controlerImage(r.copiePiece, `${qui} : copie de la pièce d'identité`); controlerImage(r.copiePouvoir, `${qui} : copie du pouvoir`);
 }
 
 /** Celui qui verse des espèces pour le titulaire (dépôt S74, remboursement S76). Au seuil de l'examen renforcé, il est identifié comme un client, avec la copie
  * de sa pièce (Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 modifié par la loi 25/048) ; sous le seuil, un remettant fourni est contrôlé
  * de même. Comme le serveur (services.remettant_de). */
 function remettantDe(r: RepresentantSaisi | null | undefined, examen: number | null, parLeTitulaire: boolean, jour: string) {
-  if (r) {
-    controlerRepresentant(r, "Remettant", jour);
-    if (!r.copiePiece) throw new ErreurMetier("Remettant : copie de la pièce d'identité à charger (Instr. BCC 15, art. 12 et 29).");
-    controlerImage(r.copiePiece, "Remettant : copie de la pièce d'identité");
-    return r;
-  }
+  if (r) { controlerRepresentant(r, "Remettant", jour); return r; }   // copie de la pièce exigée
   if (examen !== null && !parLeTitulaire) throw new ErreurMetier("Remettant : identité et copie de la pièce à relever (versement de 10 000 USD ou plus par une autre personne que le titulaire ; loi 22/068, art. 32 ; Instr. BCC 15, art. 9, 10 et 61).");
   return null;
 }
 function insererRemettant(operationId: number, r: RepresentantSaisi | null, saisiPar: number) {
   if (!r) return;
-  const { photo: _p, signature: _s, justificatifAdresse: _j, copieHabilitation: _h, existant: _e, copiePiece, ...reste } = r;
+  const { photo: _p, signature: _s, justificatifAdresse: _j, copieHabilitation: _h, copiePouvoir: _v, existant: _e, copiePiece, ...reste } = r;
   (E.remettants ??= []).push({ ...reste, adresse: composerAdresseEcrite(r), operationId, copiePiece: copiePiece!, saisiPar });
 }
 
@@ -783,21 +784,24 @@ export function controlerGroupe(d: NouveauTiers, membres: RepresentantSaisi[], i
 }
 
 /** S38, et S46 pour la mise à jour (anciens). Contrôles identiques côté serveur (services.controler_entreprise) */
-export function controlerEntreprise(d: NouveauTiers, dirigeant: RepresentantSaisi | null, signataires: RepresentantSaisi[], ctx: CtxControle, anciens?: Representant[]) {
+export function controlerEntreprise(d: NouveauTiers, dirigeant: RepresentantSaisi | null, signataires: RepresentantSaisi[], ctx: CtxControle, anciens?: Representant[],
+  actuel?: Representant | null) {
   controlerBase(d, [["date demande", d.dateDemande], ["type entreprise", d.typeClient], ["zone", d.zone], ["type de compte à créer", d.produitCode],
     ["dénomination", d.nom], ["forme juridique", d.formeJuridique], ["n° du registre", d.registre], ["adresse du siège", d.adresse]], TYPES_ENTREPRISE, true, ctx);
   if (!valeursListe("forme_juridique").some((l) => l.libelle === d.formeJuridique.trim()))
     throw new ErreurMetier("Forme juridique : valeur inconnue (Paramétrage > Info de base > Client > Général).");
   controlerFichePhysique(d, ctx.jour, false);   // listes, lieu, email, agents (registre S38-1)
-  if (dirigeant) controlerRepresentant(dirigeant, "Dirigeant", ctx.jour, true);
+  // mise à jour, même pièce : la fiche enregistrée garde ses copies (registre T45). Comme le serveur.
+  const garde = !!actuel && actuel.pieceType === dirigeant?.pieceType.trim() && actuel.pieceNumero === dirigeant?.pieceNumero.trim();
+  if (dirigeant) controlerRepresentant(dirigeant, "Dirigeant", ctx.jour, true, !garde);
   controlerRepresentants(signataires, "Signataire", ctx.jour, anciens, true);
   // Loi 22/068, art. 34, al. 4 : noms des personnes exerçant des fonctions de direction ; art. 34 bis, 3° : faute d'autre bénéficiaire effectif,
   // le dirigeant est tenu pour tel (confrontation du 21/11/2026, E1). Comme le serveur (controler_entreprise).
   if (!dirigeant) throw new ErreurMetier("Dirigeant : à remplir. Le dirigeant d'une personne morale est identifié à l'entrée en relation (loi 22/068, art. 34).");
 }
 
-const versRepresentant = ({ photo, signature, existant: _e, ...r }: RepresentantSaisi): Representant =>
-  ({ ...r, personneExposee: r.personneExposee === true, adresse: composerAdresseEcrite(r), photo: !!photo, specimen: !!signature });
+const versRepresentant = ({ photo, signature, copiePiece, copiePouvoir, existant: _e, ...r }: RepresentantSaisi): Representant =>
+  ({ ...r, personneExposee: r.personneExposee === true, adresse: composerAdresseEcrite(r), photo: !!photo, specimen: !!signature, copiePiece: !!copiePiece, copiePouvoir: !!copiePouvoir });
 /** L'adresse écrite (mêmes règles que noyau/adresse.composer) */
 const composerAdresseEcrite = (a: Adresse) => [a.numeroRue?.trim() ? `N° ${a.numeroRue.trim()}` : "", a.rue?.trim() ? `avenue ${a.rue.trim()}` : "",
   a.quartier?.trim() ? `quartier ${a.quartier.trim()}` : "", a.commune?.trim() ?? "", a.ville?.trim() && a.ville.trim() !== a.commune?.trim() ? a.ville.trim() : ""].filter(Boolean).join(", ");
@@ -813,7 +817,8 @@ function remplacerRepresentants(t: Tiers, anciens: Representant[], l: Representa
  * Identique au serveur (remplacer_dirigeant). */
 function remplacerDirigeant(t: Tiers, d: RepresentantSaisi) {
   const a = t.dirigeant, nouveau = versRepresentant(d);
-  if (a && a.pieceType === nouveau.pieceType && a.pieceNumero === nouveau.pieceNumero) Object.assign(nouveau, { photo: nouveau.photo || a.photo, specimen: nouveau.specimen || a.specimen });
+  if (a && a.pieceType === nouveau.pieceType && a.pieceNumero === nouveau.pieceNumero)
+    Object.assign(nouveau, { photo: nouveau.photo || a.photo, specimen: nouveau.specimen || a.specimen, copiePiece: nouveau.copiePiece || a.copiePiece, copiePouvoir: nouveau.copiePouvoir || a.copiePouvoir });
   if (a) t.representantsRetires = [...(t.representantsRetires ?? []), { ...a, retireLe: new Date().toISOString() }];
   t.dirigeant = nouveau;
 }
@@ -1027,11 +1032,13 @@ const tiers = {
     if (auxiliaire && !(estCoopec() && E.institution.membresAuxiliaires?.trim()))
       throw new ErreurMetier("Membre auxiliaire : seulement dans une COOPEC dont les statuts le prévoient (loi 002/2002, art. 23 ; article à noter dans Paramétrage > Info société).");
     // Écart E18 : mineur (Code de la famille, art. 219, 221, 289, 292 ; loi 002/2002, art. 22 ; Instr. BCC 15, art. 12)
-    let emancipationReference = v.emancipationReference?.trim() || "", representantLegal = v.representantLegal?.trim() || "";
+    // le représentant légal, identifié comme un client avec la copie de sa pièce et de l'acte qui fonde son pouvoir (Instr. BCC 15, art. 12, al. 2, 16 et 29). Comme le serveur.
+    let emancipationReference = v.emancipationReference?.trim() || "", rep = v.representantLegal ?? null, representantLegal = "";
     if (t.type === "physique" && t.naissance && ageAu(t.naissance, dateVisa) < MAJORITE) {
       if (estCoopec() && !emancipationReference && !auxiliaire) throw new ErreurMetier(`Mineur (moins de ${MAJORITE} ans le ${fr(dateVisa)}) : il n'est pas capable de contracter et ne peut être admis comme membre (loi 002/2002, art. 22 ; Code de la famille, art. 219). Émancipé : référence de la décision du Tribunal pour enfants (art. 289 et 292) ; ou membre auxiliaire, si les statuts le prévoient (loi 002/2002, art. 23).`);
-      if (!emancipationReference && !representantLegal) throw new ErreurMetier("Mineur : nom, qualité (père, mère ou tuteur) et pièce du représentant légal, ou référence de l'émancipation (Code de la famille, art. 219, 221 et 289 ; Instr. BCC 15, art. 12).");
-    } else { emancipationReference = ""; representantLegal = ""; }
+      if (!emancipationReference && !rep) throw new ErreurMetier("Mineur : nom, qualité (père, mère ou tuteur) et pièce du représentant légal, ou référence de l'émancipation (Code de la famille, art. 219, 221 et 289 ; Instr. BCC 15, art. 12).");
+      if (rep) { controlerRepresentant(rep, "Représentant légal", journees.courante()?.date ?? jour, true); representantLegal = [[rep.nom, rep.postnom, rep.prenom].map((x) => x?.trim()).filter(Boolean).join(" "), rep.qualite?.trim()].filter(Boolean).join(", "); }
+    } else { emancipationReference = ""; rep = null; }
     // Écart E05 : COOPEC, admission par le Conseil d'Administration (loi 002/2002, art. 22, 6°), ou par sa délégation (Info société)
     let admissionLe = v.admissionLe?.trim() || "", admissionReference = v.admissionReference?.trim() || "";
     if (estCoopec()) {
@@ -1063,7 +1070,7 @@ const tiers = {
     if (t.type !== "physique") d = { ...d, personneExposee: false };
     if (t.type === "morale") {
       const sig = r.signataires ?? [];
-      controlerEntreprise(dd, r.dirigeant ?? null, sig, ctx, t.signataires);
+      controlerEntreprise(dd, r.dirigeant ?? null, sig, ctx, t.signataires, t.dirigeant);
       ecrire([...fiche, "centreActivite", "beneficiairesEffectifs"]);
       t.controleEffectifs = controlerEffectifs(d);
       if (r.dirigeant) remplacerDirigeant(t, r.dirigeant);
@@ -1560,7 +1567,7 @@ const procurations = {
     const type = E.typesProcuration.find((x) => x.id === d.typeId);
     if (!type) throw new ErreurMetier("Type de procuration : à choisir (Gestion des procurations, Nouveau type procuration).");
     const j = journees.courante();
-    controlerRepresentant(d as unknown as RepresentantSaisi, "Mandataire", j?.date ?? "");
+    controlerRepresentant(d as unknown as RepresentantSaisi, "Mandataire", j?.date ?? "", false, false);   // ses copies se déposent ci-dessous (comme le serveur)
     if (!DATE.test(d.dateDebut ?? "")) throw new ErreurMetier("Date de début : à remplir.");
     if (d.dateFin && (!DATE.test(d.dateFin) || d.dateFin < d.dateDebut)) throw new ErreurMetier("Date de fin : date invalide ou avant le début.");
     for (const [k, n] of [["copieActe", ayantDroit ? "copie de la pièce de succession" : "copie de la procuration"], ["copiePiece", "copie de la pièce du mandataire"]] as const) {

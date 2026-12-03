@@ -9,7 +9,7 @@ import { nouvelleCle } from "../lib/cle";
 import { fr, aujourdhui } from "../lib/dates";
 import { lireMontant, montant, montantEnLettres, totalComptage, type Comptage, type Devise } from "@design/montant.js";
 import { Attention, Billetage, Champ, Chargement, Dialogue, Fiche, Formulaire, Paginee, Silhouette, Specimen, Textes, Touche, type Boite, Lecture, LigneFiltres } from "../composants";
-import { lireImage, RechercheClient } from "./Visa";
+import { DepotCopie, RechercheClient } from "./Visa";
 import { ChampsRepresentant } from "./Membres";
 import { EnTeteDocument, MentionExemplaire, useImpression } from "../composants/Documents";
 
@@ -103,17 +103,11 @@ export const remettantSaisi = (r: RepresentantSaisi) => (r.nom.trim() || r.piece
  *  (Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 modifié par la loi 25/048) */
 export function CadreRemettant({ r, maj, ctx, fige, erreur }: { r: RepresentantSaisi; maj: (p: Partial<RepresentantSaisi>) => void;
   ctx: Parameters<typeof ChampsRepresentant>[0]["ctx"]; fige: boolean; erreur: (m: string) => void }) {
-  const titre = "Copie de la pièce d'identité";
   return (
     <fieldset className="pile cadre-champs" disabled={fige}>
       <legend>Remettant</legend>
       <ChampsRepresentant r={r} maj={maj} ctx={ctx} />
-      <fieldset className="pile cadre-champs">
-        <legend>{titre} *</legend>
-        <div className="actions-ligne"><label className="bouton secondaire">Choisir un fichier<input className="sr-only" type="file" accept="image/png,image/jpeg" aria-label={`Choisir : ${titre}`}
-          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) lireImage(f).then((v) => maj({ copiePiece: v }), (x) => erreur(x instanceof Error ? x.message : String(x))); }} /></label></div>
-        <div className="cadre-signature apercu-grand">{r.copiePiece ? <img src={r.copiePiece} alt={`Aperçu : ${titre}`} /> : <p className="muet">Aucune image déposée</p>}</div>
-      </fieldset>
+      <DepotCopie titre="Copie de la pièce d'identité" valeur={r.copiePiece} onChange={(v) => maj({ copiePiece: v })} erreur={erreur} />
     </fieldset>
   );
 }

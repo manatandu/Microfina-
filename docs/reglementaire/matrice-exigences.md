@@ -278,6 +278,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Réf. | Exigence | Module | Mise en œuvre | Statut |
 |---|---|---|---|---|
 | Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 | Personne qui verse pour un client au seuil de l'examen renforcé : identité, pièce, adresse et copie de la pièce | S74 Dépôt ; S76 Remboursement de crédit | Cadre Remettant, table remettant, services.remettant_de (registre T294) | en place |
+| Instr. BCC 15, art. 12, al. 2, 16 et 29 ; loi 22/068, art. 33, al. 2 | Copie de la pièce de chaque représentant et, le cas échéant, de son pouvoir ; représentant légal d'un mineur identifié avec ces copies | S38, S39, S46, S40 | services.controler_representant (copies), representant.copie_piece et copie_pouvoir, rôle representant_legal (registre T295) | en place |
 
 ## Sources retenues (21/11/2026)
 

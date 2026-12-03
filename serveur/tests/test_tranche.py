@@ -301,10 +301,12 @@ FICHE = {"images": {"copiePiece": "data:image/png;base64,iVBORw0KGgo=", "justifi
          "pieceDelivreeLe": "2024-01-10", "pieceLieu": "Kinshasa", "pieceAutorite": "DGM", "pieceExpire": "2030-01-10",
          # objet de la relation et origine des fonds (loi 22/068, art. 47 ; Instr. BCC 15, art. 17 b ; confrontation du 21/11/2026, A8)
          "objetRelation": "Épargne et crédit", "origineFonds": "Revenus du commerce"}
-# mentions d'un représentant, comme pour le client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1)
-REP = {"naissance": "1980-05-02", "lieuNaissance": "Kinshasa", "pieceDelivreeLe": "2024-01-10", "pieceLieu": "Kinshasa", "pieceAutorite": "DGM",
-       "pieceExpire": "2030-01-10", "province": "Kinshasa", "ville": "Kinshasa", "commune": "Matete", "quartier": "Kinsaku", "qualite": "Gérant"}
 PNG = "data:image/png;base64,iVBORw0KGgo="
+# mentions d'un représentant, comme pour le client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1),
+# avec la copie de sa pièce et de son pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
+REP = {"naissance": "1980-05-02", "lieuNaissance": "Kinshasa", "pieceDelivreeLe": "2024-01-10", "pieceLieu": "Kinshasa", "pieceAutorite": "DGM",
+       "pieceExpire": "2030-01-10", "province": "Kinshasa", "ville": "Kinshasa", "commune": "Matete", "quartier": "Kinsaku", "qualite": "Gérant",
+       "copiePiece": PNG, "copiePouvoir": PNG}
 
 
 def deposer_statuts(agent, tid):
@@ -402,6 +404,9 @@ def test_enrolement_entreprise(clients, journee):
     assert "date de naissance" in refus({**base, "dirigeant": {**sig, "naissance": ""}})
     assert "qualité ou pouvoir" in refus({**base, "signataires": [{**sig, "qualite": ""}]})
     assert "adresse" in refus({**base, "dirigeant": {**sig, "quartier": ""}})
+    # copies de la pièce et du pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
+    assert "Signataire 1 : copie de la pièce d'identité à charger" in refus({**base, "signataires": [{**sig, "copiePiece": ""}]})
+    assert "Dirigeant : copie du pouvoir de représentation à charger" in refus({**base, "dirigeant": {**sig, "copiePouvoir": None}})
     r = agent.post("/api/tiers/entreprises", base, **H)
     assert r.status_code == 200, r.content
     t = r.json()
@@ -409,6 +414,8 @@ def test_enrolement_entreprise(clients, journee):
         ("morale", "Boulangerie Kinsaku SARL", "Matete", "CD/KNG/RCCM/24-B-00001", "Ilunga", 1, True)
     assert any(x["id"] == t["id"] for x in agent.get("/api/tiers?q=boulangerie").json())
     assert ident("select agent_economique from tiers where id = %s", (t["id"],)) == "Entreprises privées"
+    assert ident("select count(*) from representant where tiers_id = %s and copie_piece is not null and copie_pouvoir is not null", (t["id"],)) == 2
+    assert (t["dirigeant"]["copiePiece"], t["dirigeant"]["copiePouvoir"]) == (True, True)
 
 
 def test_fiche_entreprise(clients, journee):
@@ -473,7 +480,8 @@ def test_enrolement_groupe(clients, journee):
     assert "forme juridique" in refus({**base, "typeClient": "Coopérative"})   # un type qui n'est pas un type de groupe se déduit de la forme (plan d'allègement, point 2.5)
     assert "Nombre" in refus({**base, "nbFemmes": -1})
     assert "Membre 1 : Type de pièce non admis" in refus({**base, "membres": [{**mb, "pieceType": "Badge"}]})
-    r = agent.post("/api/tiers/groupes", base, **H)
+    assert "Membre 1 : copie de la pièce d'identité à charger" in refus({**base, "membres": [{**mb, "copiePiece": None}]})
+    r = agent.post("/api/tiers/groupes", {**base, "membres": [{**mb, "copiePouvoir": None}]}, **H)
     assert r.status_code == 200, r.content
     t = r.json()
     assert (t["type"], t["nom"], t["nbFemmes"], len(t["membres"]), t["membres"][0]["specimen"], t["statut"]) == ("groupe", "Mamans de Kinsaku", 12, 1, True, "a_viser")
@@ -594,6 +602,7 @@ def test_connexion_avec_mot_de_passe(clients, settings):
 
 def test_mise_a_jour_entreprise_groupe(clients, journee):
     """S46 : entreprise et groupe, mêmes onglets que leur enrôlement (registre S46-2) ; signataires et membres gardés, retirés ou ajoutés"""
+    from noyau.bd import executer
     agent, chef = clients["agent"], clients["chef"]
     sig = {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9", "signature": "data:image/png;base64,iVBORw0KGgo="}
     e = agent.post("/api/tiers/entreprises", {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
@@ -606,7 +615,7 @@ def test_mise_a_jour_entreprise_groupe(clients, journee):
         assert chef.post(f"/api/tiers/{x}/visa", **H).status_code == 200
     def corps(tid):
         t = agent.get(f"/api/tiers/{tid}").json()
-        sans = lambda r: {k: v for k, v in r.items() if k not in ("photo", "specimen")}
+        sans = lambda r: {k: v for k, v in r.items() if k not in ("photo", "specimen", "copiePiece", "copiePouvoir")}
         return t, {**t, "dirigeant": sans(t["dirigeant"]) if t["dirigeant"] else None,
                    "signataires": [{**r, "existant": True} for r in t["signataires"]], "membres": [{**r, "existant": True} for r in t["membres"]]}
     t, c = corps(e)
@@ -620,6 +629,13 @@ def test_mise_a_jour_entreprise_groupe(clients, journee):
     m = r.json()
     assert (m["statut"], m["centreActivite"], len(m["signataires"])) == ("modifie_a_revalider", "Lemba", len(t["signataires"]) + 1)
     assert [x["specimen"] for x in m["signataires"][:len(t["signataires"])]] == [x["specimen"] for x in t["signataires"]]   # images gardées
+    # registre T45 : une fiche enregistrée avant la règle des copies reste telle quelle ; une nouvelle pièce du dirigeant les exige
+    executer("update representant set copie_piece = null, copie_pouvoir = null where tiers_id = %s", (e,))
+    t, c = corps(e)
+    r = agent.post(f"/api/tiers/{e}/modification", c, **H)
+    assert r.status_code == 200, r.content
+    r = agent.post(f"/api/tiers/{e}/modification", {**c, "dirigeant": {**c["dirigeant"], "pieceNumero": "OP10"}}, **H)
+    assert r.status_code == 422 and "Dirigeant : copie de la pièce d'identité à charger" in r.json()["message"]
     t, c = corps(g)
     r = agent.post(f"/api/tiers/{g}/modification", {**c, "nbFemmes": 20, "membres": c["membres"][1:]}, **H)
     assert r.status_code == 200, r.content
@@ -4270,8 +4286,18 @@ def test_client_mineur(clients, journee):
     executer("update institution set profil = 'societe_microfinance'")
     k = enroler("Mbuyi", "2012-06-01", "OP-100003")
     assert "représentant légal" in chef.post(f"/api/tiers/{k['id']}/visa", {}, **H).json()["message"]
-    v = chef.post(f"/api/tiers/{k['id']}/visa", {"representantLegal": "Mbuyi Jean, père, passeport OP-200300"}, **H).json()
-    assert (v["statut"], v["representantLegal"]) == ("actif", "Mbuyi Jean, père, passeport OP-200300")
+    # le représentant légal, identifié comme un client, avec les copies de sa pièce et de l'acte qui fonde son pouvoir (Instr. BCC 15, art. 12, al. 2, 16 et 29)
+    pere = {**REP, "nom": "Mbuyi", "prenom": "Jean", "qualite": "Père", "pieceType": "Passeport", "pieceNumero": "OP-200300"}
+    r = chef.post(f"/api/tiers/{k['id']}/visa", {"representantLegal": "Mbuyi Jean, père, passeport OP-200300"}, **H)
+    assert r.status_code == 422 and "Représentant légal invalide" in r.json()["message"]
+    r = chef.post(f"/api/tiers/{k['id']}/visa", {"representantLegal": {**pere, "copiePouvoir": ""}}, **H)
+    assert r.status_code == 422 and "Représentant légal : copie du pouvoir de représentation à charger" in r.json()["message"]
+    r = chef.post(f"/api/tiers/{k['id']}/visa", {"representantLegal": {**pere, "qualite": ""}}, **H)
+    assert r.status_code == 422 and "qualité ou pouvoir" in r.json()["message"]
+    v = chef.post(f"/api/tiers/{k['id']}/visa", {"representantLegal": pere}, **H).json()
+    assert (v["statut"], v["representantLegal"]) == ("actif", "Mbuyi Jean, Père")
+    assert ident("select count(*) from representant where tiers_id = %s and role = 'representant_legal' and copie_piece is not null and copie_pouvoir is not null",
+                 (k["id"],)) == 1
 
 
 def test_parts_a_rembourser_et_auxiliaires(clients, journee):
@@ -4288,7 +4314,8 @@ def test_parts_a_rembourser_et_auxiliaires(clients, journee):
     assert "statuts le prévoient" in chef.post(f"/api/tiers/{m['id']}/visa", {"auxiliaire": True}, **H).json()["message"]
     executer("update institution set membres_auxiliaires = 'Statuts, art. 12'")
     assert "représentant légal" in chef.post(f"/api/tiers/{m['id']}/visa", {"auxiliaire": True}, **H).json()["message"]
-    v = chef.post(f"/api/tiers/{m['id']}/visa", {"auxiliaire": True, "representantLegal": "Tshibola Marie, mère, carte d'électeur 1-0412-0555"}, **H).json()
+    v = chef.post(f"/api/tiers/{m['id']}/visa", {"auxiliaire": True, "representantLegal": {**REP, "nom": "Tshibola", "prenom": "Marie", "qualite": "Mère",
+                                                                                          "pieceType": "Carte d'électeur", "pieceNumero": "1-0412-0555"}}, **H).json()
     assert (v["statut"], v["auxiliaire"]) == ("actif", True)
     assert next(x for x in chef.get("/api/clients/registre-membres", **H).json()["membres"] if x["numero"] == v["numero"])["categorie"] == "Auxiliaire"
 

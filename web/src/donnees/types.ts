@@ -65,6 +65,7 @@ export interface SessionCaisse {
 /** Dirigeant ou signataire d'une entreprise (S38), membre d'un groupe (S39), identifié comme un client : loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16
  * (confrontation du 21/11/2026, E1). Qualité ou pouvoir : art. 31, al. 3. Adresse unique (registre T41). */
 export interface Representant extends Adresse { nom: string; postnom: string; prenom: string; pieceType: string; pieceNumero: string; pieceExpire: string; photo: boolean; specimen: boolean;
+  copiePiece?: boolean; copiePouvoir?: boolean;   // copies de la pièce et du pouvoir déposées (Instr. BCC 15, art. 12, al. 2 et 29)
   naissance?: string; lieuNaissance?: string; pieceDelivreeLe?: string; pieceLieu?: string; pieceAutorite?: string; piecePays?: string; qualite?: string;
   personneExposee?: boolean; adresse?: string }
 /** Procuration (Code civil, art. 526 à 548) : le mandataire identifié comme un client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16), copies du pouvoir
@@ -464,7 +465,7 @@ export interface Etat {
   impressions?: { document: string; objet: number; exemplaire: number; par: number; le: string }[];   // point bloquant B12 : original puis duplicatas (registre T215)
   declarationsCip: { type: string; objetId: number; dateEvenement: string; declareLe: string; reference: string; declarePar: number }[];
   interdictionsJudiciaires?: InterdictionJudiciaire[];   // loi 18/019, art. 91
-  remettants?: (Omit<Representant, "photo" | "specimen"> & { operationId: number; copiePiece: string; saisiPar: number })[];   // Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32
+  remettants?: (Omit<Representant, "photo" | "specimen" | "copiePiece" | "copiePouvoir"> & { operationId: number; copiePiece: string; saisiPar: number })[];   // Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32
   consultationsSrcc?: { compteId: number; consulteLe: string; reponse: string; par: number }[];   // registre E06-2 (Instr. BCC 52, art. 13)   // écart E06   // S46, S42, S43
   banques: { id: number; code: string; libelle: string; compteLiaison: string; adresse: string }[];   // S58
   budget: Record<string, LigneBudget[]>;

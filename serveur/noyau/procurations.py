@@ -87,7 +87,7 @@ def enregistrer(u, d) -> dict:
                                                (type_id, u["institution_id"])):
         raise ErreurMetier("Type de procuration : à choisir (Gestion des procurations, Nouveau type procuration).")
     # le mandataire, identifié comme un client (mêmes mentions et mêmes contrôles qu'un représentant)
-    controler_representant(d, "Mandataire", journee_courante(u))
+    controler_representant(d, "Mandataire", journee_courante(u), copies=False)   # ses copies se déposent ci-dessous
     debut, fin = texte("dateDebut"), texte("dateFin")
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", debut):
         raise ErreurMetier("Date de début : à remplir.")

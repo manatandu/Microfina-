@@ -642,6 +642,7 @@ def vue_representant(r: dict) -> dict:
     """Représentant identifié comme un client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1)"""
     return {"nom": r["nom"], "postnom": r["postnom"] or "", "prenom": r["prenom"] or "", "pieceType": r["piece_type"], "pieceNumero": r["piece_numero"],
             "pieceExpire": iso(r["piece_validite"]), "photo": bool(r["photo"]), "specimen": bool(r["signature"]),
+            "copiePiece": bool(r.get("copie_piece")), "copiePouvoir": bool(r.get("copie_pouvoir")),   # Instr. BCC 15, art. 12, al. 2 et 29
             "naissance": iso(r.get("date_naissance")), "lieuNaissance": r.get("lieu_naissance") or "", "pieceDelivreeLe": iso(r.get("piece_delivree_le")),
             "pieceLieu": r.get("piece_lieu") or "", "pieceAutorite": r.get("piece_autorite") or "", "piecePays": r.get("piece_pays") or "",
             "qualite": r.get("qualite") or "", "personneExposee": bool(r.get("personne_exposee")), "adresse": r.get("adresse") or "",
@@ -1071,9 +1072,10 @@ OBLIGATOIRES_REPRESENTANT = [("nom", "nom"), ("prénom", "prenom"), ("date de na
                              ("lieu de délivrance", "pieceLieu"), ("autorité de délivrance", "pieceAutorite"), ("valide jusqu'au", "pieceExpire")]
 
 
-def controler_representant(r, qui: str, j: dict | None, qualite: bool = False) -> dict:
+def controler_representant(r, qui: str, j: dict | None, qualite: bool = False, copies: bool = True) -> dict:
     """qualite : dirigeant et signataires d'une entreprise, dont on vérifie qu'ils sont habilités à agir pour elle (loi 22/068, art. 31, al. 3 ;
-    Instr. BCC 15, art. 11 et 16)"""
+    Instr. BCC 15, art. 11 et 16). copies : copie de la pièce, et du pouvoir avec qualite, exigées (Instr. BCC 15, art. 12, al. 2, art. 16, al. 2
+    et art. 29 ; loi 22/068, art. 33, al. 2) ; False pour une ligne déjà enregistrée (registre T45) et pour la procuration, qui a ses propres dépôts."""
     if not isinstance(r, dict):
         raise ErreurMetier(f"{qui} invalide.")
     t = texte_de(r)
@@ -1092,6 +1094,11 @@ def controler_representant(r, qui: str, j: dict | None, qualite: bool = False) -
     from . import adresse
     adresse.controler(t, requis=True, quoi=f"{qui} : adresse")
     controler_image(r.get("photo"), f"{qui} : photo"); controler_image(r.get("signature"), f"{qui} : signature")
+    if copies and not r.get("copiePiece"):
+        raise ErreurMetier(f"{qui} : copie de la pièce d'identité à charger (Instr. BCC 15, art. 12 et 29).")
+    if copies and qualite and not r.get("copiePouvoir"):
+        raise ErreurMetier(f"{qui} : copie du pouvoir de représentation à charger (Instr. BCC 15, art. 12, al. 2).")
+    controler_image(r.get("copiePiece"), f"{qui} : copie de la pièce d'identité"); controler_image(r.get("copiePouvoir"), f"{qui} : copie du pouvoir")
     return r
 
 
@@ -1104,11 +1111,7 @@ def remettant_de(u: dict, r, examen: int | None, par_le_titulaire: bool) -> dict
     avec la copie de sa pièce (Instr. BCC 15, art. 9, al. 1, 2e tiret, art. 12, al. 2, art. 29 et art. 61, al. 3 ; loi 22/068, art. 32 modifié
     par la loi 25/048). Sous le seuil, un remettant fourni est contrôlé de même."""
     if r:
-        controler_representant(r, "Remettant", journee_courante(u))
-        if not r.get("copiePiece"):
-            raise ErreurMetier("Remettant : copie de la pièce d'identité à charger (Instr. BCC 15, art. 12 et 29).")
-        controler_image(r.get("copiePiece"), "Remettant : copie de la pièce d'identité")
-        return r
+        return controler_representant(r, "Remettant", journee_courante(u))   # copie de la pièce exigée
     if examen is not None and not par_le_titulaire:
         raise ErreurMetier(MSG_REMETTANT)
     return None
@@ -1168,7 +1171,8 @@ def remplacer_dirigeant(u: dict, tid: int, dirigeant: dict):
     autre pièce, l'ancien est marqué retiré (E8) et le nouveau s'ajoute"""
     actuel = une("select * from representant where tiers_id = %s and role = 'dirigeant' and retire_le is null order by id desc limit 1", (tid,))
     if actuel and (actuel["piece_type"], actuel["piece_numero"]) == cle_representant(dirigeant):
-        r = {**dirigeant, "photo": dirigeant.get("photo") or actuel["photo"], "signature": dirigeant.get("signature") or actuel["signature"]}
+        r = {**dirigeant, "photo": dirigeant.get("photo") or actuel["photo"], "signature": dirigeant.get("signature") or actuel["signature"],
+             "copiePiece": dirigeant.get("copiePiece") or actuel["copie_piece"], "copiePouvoir": dirigeant.get("copiePouvoir") or actuel["copie_pouvoir"]}
         retirer_representant(u, actuel["id"])
         inserer_representants(tid, [("dirigeant", r)])
         return
@@ -1189,7 +1193,11 @@ def controler_entreprise(u: dict, d: dict, tid: int | None = None):
     fiche = controler_fiche_physique(u, d, texte, j, identite=False)   # listes, lieu, email, agents (registre S38-1)
     dirigeant = d.get("dirigeant")
     if dirigeant is not None:
-        controler_representant(dirigeant, "Dirigeant", j, qualite=True)
+        # mise à jour, même pièce : la fiche enregistrée garde ses copies (registre T45)
+        actuel = une("select piece_type, piece_numero from representant where tiers_id = %s and role = 'dirigeant' and retire_le is null order by id desc limit 1",
+                     (tid,)) if tid else None
+        garde = bool(actuel) and (actuel["piece_type"], actuel["piece_numero"]) == cle_representant(dirigeant)
+        controler_representant(dirigeant, "Dirigeant", j, qualite=True, copies=not garde)
     signataires = d.get("signataires") or []
     controler_representants(signataires, "Signataire", j, anciens_representants(tid, "signataire") if tid else None, qualite=True)
     if dirigeant is None:
@@ -1232,12 +1240,12 @@ def inserer_representants(tid: int, liste: list[tuple[str, dict]]):
         t = texte_de(r)
         executer("""insert into representant (tiers_id, role, nom, postnom, prenom, piece_type, piece_numero, piece_validite, photo, signature,
                                               date_naissance, lieu_naissance, piece_delivree_le, piece_lieu, piece_autorite, piece_pays, qualite, personne_exposee,
-                                              pays, province, ville, commune, quartier, rue, numero_rue, adresse)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                              pays, province, ville, commune, quartier, rue, numero_rue, adresse, copie_piece, copie_pouvoir)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                  (tid, role, t("nom"), t("postnom") or None, t("prenom") or None, t("pieceType"), t("pieceNumero"), t("pieceExpire") or None,
                   r.get("photo") or None, r.get("signature") or None, t("naissance") or None, t("lieuNaissance") or None, t("pieceDelivreeLe") or None,
                   t("pieceLieu") or None, t("pieceAutorite") or None, t("piecePays") or None, t("qualite") or None, r.get("personneExposee") is True,
-                  *[t(k) or None for k in ADRESSE_REP], adresse.composer(t) or None))
+                  *[t(k) or None for k in ADRESSE_REP], adresse.composer(t) or None, r.get("copiePiece") or None, r.get("copiePouvoir") or None))
 
 
 def controler_groupe(u: dict, d: dict, tid: int | None = None):
@@ -1379,7 +1387,9 @@ def viser_tiers(u: dict, tid: int, d: dict | None = None) -> dict:
     if auxiliaire and not (est_coopec(u) and valeur("select coalesce(membres_auxiliaires, '') <> '' from institution where id = %s", (u["institution_id"],))):
         raise ErreurMetier("Membre auxiliaire : seulement dans une COOPEC dont les statuts le prévoient (loi 002/2002, art. 23 ; article à noter dans Paramétrage > Info société).")
     # Écart E18 : mineur (Code de la famille, art. 219, 221, 289, 292 ; loi 002/2002, art. 22 ; Instr. BCC 15, art. 12)
-    eman, rep = texte("emancipationReference") or None, texte("representantLegal") or None
+    # le représentant légal est identifié comme un client, avec la copie de sa pièce et de l'acte qui fonde son pouvoir (acte de naissance, décision
+    # de tutelle) : Instr. BCC 15, art. 12, al. 2, art. 16 et 29 ; loi 22/068, art. 33, al. 2
+    eman, rep = texte("emancipationReference") or None, d.get("representantLegal") or None
     nais = valeur("select date_naissance from tiers_personne where tiers_id = %s", (tid,)) if t["type"] == "physique" else None
     if nais and age_au(nais, date.fromisoformat(date_visa)) < MAJORITE:
         if est_coopec(u) and not eman and not auxiliaire:
@@ -1389,6 +1399,8 @@ def viser_tiers(u: dict, tid: int, d: dict | None = None) -> dict:
         if not eman and not rep:
             raise ErreurMetier("Mineur : nom, qualité (père, mère ou tuteur) et pièce du représentant légal, ou référence de l'émancipation "
                                "(Code de la famille, art. 219, 221 et 289 ; Instr. BCC 15, art. 12).")
+        if rep:
+            controler_representant(rep, "Représentant légal", j, qualite=True)
     else:
         eman = rep = None
     # Écart E05 : COOPEC, admission par le Conseil d'Administration (loi 002/2002, art. 22, 6°), ou par sa délégation (Info société)
@@ -1404,8 +1416,16 @@ def viser_tiers(u: dict, tid: int, d: dict | None = None) -> dict:
             raise ErreurMetier("Date de la décision d'admission invalide.")
     executer("""update tiers set statut = 'actif', vise_par = %s, vise_le = now(), date_visa = %s, intitule = %s, premier_depot = %s,
                 admission_le = %s, admission_reference = %s, emancipation_reference = %s, representant_legal = %s, auxiliaire = %s where id = %s""",
-             (u["id"], date_visa, intitule, depot, adm_le, adm_ref, eman, rep, auxiliaire, tid))
+             (u["id"], date_visa, intitule, depot, adm_le, adm_ref, eman, rep and libelle_representant(rep), auxiliaire, tid))
+    if rep:
+        inserer_representants(tid, [("representant_legal", rep)])
     return lire_tiers(tid)
+
+
+def libelle_representant(r: dict) -> str:
+    """« Nom Post-nom Prénom, qualité », gardé sur la fiche pour l'affichage (Visa)"""
+    t = texte_de(r)
+    return ", ".join(x for x in (" ".join(y for y in (t("nom"), t("postnom"), t("prenom")) if y), t("qualite")) if x)
 
 
 def controler_statut_actif(statut: str, suite: str = ""):

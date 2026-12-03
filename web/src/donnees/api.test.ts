@@ -4,10 +4,11 @@ import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, c
 /** Mentions de l'identité et de la pièce exigées à l'enrôlement (Instr. BCC 15, art. 12 et 13 ; registre S37-1) */
 const IDENTITE = { prenom: "Marie", naissance: "1990-01-15", lieuNaissance: "Kinshasa", adresse: "Matete, avenue Kinsaku 12", pieceDelivreeLe: "2024-01-10",
   pieceLieu: "Kinshasa", pieceAutorite: "DGM", pieceExpire: "2030-01-10", objetRelation: "Épargne et crédit", origineFonds: "Revenus du commerce" };   // A8
-// mentions d'un représentant, comme pour le client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1)
-const REP = { naissance: "1980-05-02", lieuNaissance: "Kinshasa", pieceDelivreeLe: "2024-01-10", pieceLieu: "Kinshasa", pieceAutorite: "DGM", pieceExpire: "2030-01-10",
-  province: "Kinshasa", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku", qualite: "Gérant" };
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
+// mentions d'un représentant, comme pour le client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1),
+// avec la copie de sa pièce et de son pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
+const REP = { naissance: "1980-05-02", lieuNaissance: "Kinshasa", pieceDelivreeLe: "2024-01-10", pieceLieu: "Kinshasa", pieceAutorite: "DGM", pieceExpire: "2030-01-10",
+  province: "Kinshasa", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku", qualite: "Gérant", copiePiece: PNG, copiePouvoir: PNG };
 // A12 : donneur d'ordre et bénéficiaire d'un virement (loi 22/068, art. 57 et 61)
 const PARTIES = { donneurOrdre: { nom: "Entreprise Lukaku SARL", compte: "RAW-0001-USD", identification: "Gombe, avenue du Port 4", institution: "Rawbank" },
   beneficiaire: { nom: "Kalala Mbuyi Josée", compte: "TMB-778-USD" } };
@@ -567,8 +568,13 @@ describe("journée de guichet", () => {
     await journeeOuverte();
     const k = await enroler("Mbuyi", "2012-06-01", "OP-100003");
     await expect(api.tiers.viser(k.id)).rejects.toThrow("représentant légal");
-    const w = await api.tiers.viser(k.id, { representantLegal: "Mbuyi Jean, père, passeport OP-200300" });
-    expect([w.statut, w.representantLegal]).toEqual(["actif", "Mbuyi Jean, père, passeport OP-200300"]);
+    // le représentant légal, identifié comme un client, avec les copies de sa pièce et de l'acte qui fonde son pouvoir (Instr. BCC 15, art. 12, al. 2, 16 et 29)
+    const pere = { ...REP, nom: "Mbuyi", postnom: "", prenom: "Jean", qualite: "Père", pieceType: "Passeport", pieceNumero: "OP-200300" };
+    await expect(api.tiers.viser(k.id, { representantLegal: { ...pere, copiePouvoir: "" } })).rejects.toThrow("Représentant légal : copie du pouvoir de représentation à charger");
+    await expect(api.tiers.viser(k.id, { representantLegal: { ...pere, copiePiece: undefined } })).rejects.toThrow("Représentant légal : copie de la pièce d'identité à charger");
+    await expect(api.tiers.viser(k.id, { representantLegal: { ...pere, qualite: "" } })).rejects.toThrow("qualité ou pouvoir");
+    const w = await api.tiers.viser(k.id, { representantLegal: pere });
+    expect([w.statut, w.representantLegal]).toEqual(["actif", "Mbuyi Jean, Père"]);
   });
 
   it("parts à rembourser (écart E19) et membres auxiliaires (écart E20)", async () => {
@@ -583,7 +589,7 @@ describe("journée de guichet", () => {
     const s = await api.societe.lire();
     await api.societe.enregistrer({ ...s.institution, membresAuxiliaires: "Statuts, art. 12" });
     await expect(api.tiers.viser(m.id, { auxiliaire: true })).rejects.toThrow("représentant légal");
-    const v = await api.tiers.viser(m.id, { auxiliaire: true, representantLegal: "Tshibola Marie, mère, carte d'électeur 1-0412-0555" });
+    const v = await api.tiers.viser(m.id, { auxiliaire: true, representantLegal: { ...REP, nom: "Tshibola", postnom: "", prenom: "Marie", qualite: "Mère", pieceType: "Carte d'électeur", pieceNumero: "1-0412-0555" } });
     expect([v.statut, v.auxiliaire]).toEqual(["actif", true]);
     expect((await api.registreMembres.membres()).membres.find((x) => x.numero === v.numero)!.categorie).toBe("Auxiliaire");
   });
@@ -856,8 +862,12 @@ describe("journée de guichet", () => {
     await expect(api.tiers.creerEntreprise(base, { ...sig, naissance: "" }, [sig])).rejects.toThrow("date de naissance");
     await expect(api.tiers.creerEntreprise(base, sig, [{ ...sig, qualite: "" }])).rejects.toThrow("qualité ou pouvoir");
     await expect(api.tiers.creerEntreprise(base, { ...sig, quartier: "" }, [sig])).rejects.toThrow("adresse");
+    // copies de la pièce et du pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
+    await expect(api.tiers.creerEntreprise(base, sig, [{ ...sig, copiePiece: "" }])).rejects.toThrow("Signataire 1 : copie de la pièce d'identité à charger");
+    await expect(api.tiers.creerEntreprise(base, { ...sig, copiePouvoir: undefined }, [sig])).rejects.toThrow("Dirigeant : copie du pouvoir de représentation à charger");
     const t = await api.tiers.creerEntreprise(base, { ...sig, signature: undefined }, [sig]);
-    expect(t).toMatchObject({ type: "morale", nom: "Boulangerie Kinsaku SARL", zone: "Matete", specimen: true, signataires: [{ nom: "Ilunga", specimen: true }], dirigeant: { specimen: false } });
+    expect(t).toMatchObject({ type: "morale", nom: "Boulangerie Kinsaku SARL", zone: "Matete", specimen: true, signataires: [{ nom: "Ilunga", specimen: true, copiePiece: true }],
+      dirigeant: { specimen: false, copiePiece: true, copiePouvoir: true } });
     expect((await api.tiers.rechercher("boulangerie")).map((x) => x.id)).toContain(t.id);
   });
 
@@ -872,11 +882,12 @@ describe("journée de guichet", () => {
       [{ ...sig, pieceNumero: "OP8" }, { ...sig, nom: "Mbuyi", pieceNumero: "OP7" }]);
     await api.tiers.changerSpecimen(e.id, { copiePiece: PNG, justificatifAdresse: PNG });   // statuts et registre (loi 22/068, art. 34)
     await connecter("jpmukendi"); await api.tiers.viser(e.id); await api.tiers.viser(g.id); await connecter("bkasongo");
-    const garde = (r: Representant) => ({ ...r, photo: undefined, signature: undefined, existant: { photo: r.photo, specimen: r.specimen } });
+    const garde = (r: Representant) => ({ ...r, photo: undefined, signature: undefined, copiePiece: undefined, copiePouvoir: undefined,
+      existant: { photo: r.photo, specimen: r.specimen, copiePiece: r.copiePiece, copiePouvoir: r.copiePouvoir } });
     const nouveau = { ...REP, nom: "Kabila", postnom: "", prenom: "Rose", pieceType: "Carte d'électeur", pieceNumero: "9-0412-0001", pieceExpire: "2031-01-01" };
     const te = (await api.tiers.lire(e.id))!;
     const dirigeant = garde(te.dirigeant!);
-    await expect(api.tiers.modifier(e.id, te, { dirigeant, signataires: [...te.signataires.map(garde), garde({ ...nouveau, photo: false, specimen: false })] })).rejects.toThrow("Signataire 2 : inconnu");
+    await expect(api.tiers.modifier(e.id, te, { dirigeant, signataires: [...te.signataires.map(garde), garde({ ...nouveau, photo: false, specimen: false, copiePiece: false, copiePouvoir: false })] })).rejects.toThrow("Signataire 2 : inconnu");
     await expect(api.tiers.modifier(e.id, { ...te, registre: "" }, { dirigeant, signataires: te.signataires.map(garde) })).rejects.toThrow("registre");
     await expect(api.tiers.modifier(e.id, te, { signataires: te.signataires.map(garde) })).rejects.toThrow("Dirigeant : à remplir");   // loi 22/068, art. 34 (E1)
     const m = await api.tiers.modifier(e.id, { ...te, centreActivite: "Lemba" }, { dirigeant, signataires: [...te.signataires.map(garde), nouveau] });
@@ -885,6 +896,12 @@ describe("journée de guichet", () => {
     const mg = await api.tiers.modifier(g.id, { ...tg, nbFemmes: 20 }, { membres: tg.membres.slice(1).map(garde) });
     expect([mg.nbFemmes, mg.membres.map((x) => x.nom), mg.statut]).toEqual([20, ["Mbuyi"], "modifie_a_revalider"]);
     expect(mg.representantsRetires?.map((x) => [x.nom, x.specimen])).toEqual([["Ilunga", true]]);   // E8 : retiré, gardé avec sa signature (loi 22/068, art. 48)
+    // registre T45 : un dirigeant enregistré sans copie (avant la règle) est gardé tel quel ; une autre pièce exige les copies
+    _etat().tiers.find((x) => x.id === e.id)!.dirigeant = { ...te.dirigeant!, copiePiece: false, copiePouvoir: false };
+    const ancien = (await api.tiers.lire(e.id))!;
+    expect((await api.tiers.modifier(e.id, ancien, { dirigeant: garde(ancien.dirigeant!), signataires: ancien.signataires.map(garde) })).statut).toBe("modifie_a_revalider");
+    await expect(api.tiers.modifier(e.id, ancien, { dirigeant: { ...garde(ancien.dirigeant!), pieceNumero: "OP10" }, signataires: ancien.signataires.map(garde) }))
+      .rejects.toThrow("Dirigeant : copie de la pièce d'identité à charger");
   });
 
   it("fiche de l'entreprise (S38) : forme juridique et listes de S14, bénéficiaire effectif personne physique (Instr. BCC 15, art. 18)", async () => {

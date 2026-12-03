@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { MentionExemplaire, PiedDocument, TeteA4, useEntete, useImpression, type EnteteDoc, type Exemplaire } from "../composants/Documents";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { enClair } from "../lib/enclair";
-import { api, IMAGE_MAX, ageAu, MAJORITE } from "../donnees/api";
+import { api, IMAGE_MAX, ageAu, MAJORITE, type RepresentantSaisi } from "../donnees/api";
 import type { Representant, Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { vers } from "./registre";
@@ -10,6 +10,7 @@ import { jourOuvert, jourDe } from "../lib/dates";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, Textes, type Boite, Lecture, Paginee } from "../composants";
 import { lireMontant, montant, type Devise } from "@design/montant.js";
 import { aDesParts, mots } from "../lib/vocabulaire";
+import { ChampsRepresentant } from "./Membres";
 
 type Ctx = Awaited<ReturnType<typeof api.referentiel.contexte>>;
 const nomComplet = (t: { nom: string; postnom: string; prenom: string }) => [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ");
@@ -62,7 +63,9 @@ export function VisaClient({ initial, fait }: { initial?: Tiers; fait?: () => vo
   const [intitule, setIntitule] = useState("");
   const [dateVisa, setDateVisa] = useState("");
   const [admission, setAdmission] = useState({ le: "", reference: "" });   // écart E05
-  const [mineur, setMineur] = useState({ emancipationReference: "", representantLegal: "" });   // écart E18
+  const [mineur, setMineur] = useState({ emancipationReference: "" });   // écart E18
+  // représentant légal identifié comme un client, copies de sa pièce et de l'acte qui fonde son pouvoir (Instr. BCC 15, art. 12, al. 2, 16 et 29)
+  const [rep, setRep] = useState<RepresentantSaisi>(REP_VIDE);
   const [auxiliaire, setAuxiliaire] = useState(false);   // écart E20
   const [refus, setRefus] = useState<string | null>(null);   // A5
   const [recherche, setRecherche] = useState(false);
@@ -88,13 +91,13 @@ export function VisaClient({ initial, fait }: { initial?: Tiers; fait?: () => vo
     setT(x); setIntitule(x.intitule || nomComplet(x));
     setDateVisa(j?.statut === "ouverte" ? j.date : ""); setRecherche(false);
   }
-  function annuler() { setT(null); setIntitule(""); setDateVisa(""); setAdmission({ le: "", reference: "" }); setMineur({ emancipationReference: "", representantLegal: "" }); setAuxiliaire(false); }
+  function annuler() { setT(null); setIntitule(""); setDateVisa(""); setAdmission({ le: "", reference: "" }); setMineur({ emancipationReference: "" }); setRep(REP_VIDE); setAuxiliaire(false); }
   function viser() {
     if (!t) { setBoite({ type: "erreur", message: "Rechercher d'abord le client." }); return; }
     const m = t.premierDepot ?? 0;
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
       try {
-        setT(await api.tiers.viser(t.id, { dateVisa, intitule, premierDepot: m, ...(admission.le || admission.reference ? { admissionLe: admission.le, admissionReference: admission.reference } : {}), ...mineur, ...(auxiliaire ? { auxiliaire } : {}) }));
+        setT(await api.tiers.viser(t.id, { dateVisa, intitule, premierDepot: m, ...(admission.le || admission.reference ? { admissionLe: admission.le, admissionReference: admission.reference } : {}), ...mineur, representantLegal: rep.nom.trim() || rep.pieceNumero.trim() || rep.copiePiece ? rep : null, ...(auxiliaire ? { auxiliaire } : {}) }));
         fait?.();
         setBoite({ type: "succes", message: "Enregistré avec succès !" });
       } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
@@ -131,7 +134,13 @@ export function VisaClient({ initial, fait }: { initial?: Tiers; fait?: () => vo
             {t && vise && t.auxiliaire && <p className="aide">Membre auxiliaire</p>}
             {t && !vise && t.type === "physique" && t.naissance && ageAu(t.naissance, dateVisa || jourOuvert()) < MAJORITE && <fieldset className="pile cadre-champs">
               <legend>Client mineur</legend>
-              {(!aDesParts(ctx.institution) || auxiliaire) && <Champ libelle="Représentant légal : nom, qualité (père, mère ou tuteur), pièce">{(p) => <input {...p} className="saisie" value={mineur.representantLegal} onChange={(e) => setMineur({ ...mineur, representantLegal: e.target.value })} />}</Champ>}
+              {(!aDesParts(ctx.institution) || auxiliaire) && <fieldset className="pile cadre-champs">
+                <legend>Représentant légal</legend>
+                <ChampsRepresentant r={rep} maj={(p) => setRep({ ...rep, ...p })} ctx={ctx} qualite />
+                <DepotCopie titre="Copie de la pièce d'identité" valeur={rep.copiePiece} onChange={(v) => setRep({ ...rep, copiePiece: v })} erreur={(x) => setBoite({ type: "erreur", message: x })} />
+                <DepotCopie titre="Copie de l'acte de naissance ou de la décision de tutelle" valeur={rep.copiePouvoir} onChange={(v) => setRep({ ...rep, copiePouvoir: v })}
+                  erreur={(x) => setBoite({ type: "erreur", message: x })} />
+              </fieldset>}
               <Champ libelle="Émancipation : référence de la décision du Tribunal pour enfants">{(p) => <input {...p} className="saisie code" value={mineur.emancipationReference} onChange={(e) => setMineur({ ...mineur, emancipationReference: e.target.value })} />}</Champ>
             </fieldset>}
             {t && vise && (t.representantLegal || t.emancipationReference) && <p className="aide">{t.emancipationReference ? `Émancipé : ${t.emancipationReference}` : `Représentant légal : ${t.representantLegal}`}</p>}
@@ -754,6 +763,20 @@ export function ResiliationClient() {
 }
 
 /** Choisir une image (PNG ou JPEG, 300 Ko au plus) et la lire en données */
+const REP_VIDE: RepresentantSaisi = { nom: "", postnom: "", prenom: "", pieceType: "", pieceNumero: "", pieceExpire: "" };
+
+/** Dépôt d'une copie obligatoire (pièce d'identité, pouvoir) : Choisir un fichier, aperçu (Instr. BCC 15, art. 12, al. 2 et 29) */
+export function DepotCopie({ titre, valeur, onChange, erreur }: { titre: string; valeur?: string; onChange: (v: string) => void; erreur: (m: string) => void }) {
+  return (
+    <fieldset className="pile cadre-champs">
+      <legend>{titre} *</legend>
+      <div className="actions-ligne"><label className="bouton secondaire">Choisir un fichier<input className="sr-only" type="file" accept="image/png,image/jpeg" aria-label={`Choisir : ${titre}`}
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) lireImage(f).then(onChange, (x) => erreur(x instanceof Error ? x.message : String(x))); }} /></label></div>
+      <div className="cadre-signature apercu-grand">{valeur ? <img src={valeur} alt={`Aperçu : ${titre}`} /> : <p className="muet">Aucune image déposée</p>}</div>
+    </fieldset>
+  );
+}
+
 export function lireImage(f: File): Promise<string> {
   return new Promise((ok, ko) => {
     if (!/^image\/(png|jpeg)$/.test(f.type)) { ko(new Error("Image PNG ou JPEG seulement.")); return; }

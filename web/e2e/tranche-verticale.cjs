@@ -46,6 +46,13 @@ const OUT = process.argv[2];
     await z.getByLabel("Date d'expiration : *").fill('10012030'); await z.getByLabel('Autorité de délivrance : *').fill('DGM');
     await z.getByLabel('Province : *').selectOption('Kinshasa'); await z.getByLabel('Ville ou territoire : *').selectOption('Kinshasa');
     await z.getByLabel('Commune, secteur ou chefferie : *').selectOption('Matete'); await z.getByLabel('Quartier ou groupement : *').selectOption('Kinsaku');
+    // copies de la pièce et, avec la qualité, du pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
+    for (const quoi of ["Copie de la pièce d'identité", ...(qualite ? ['Copie du pouvoir'] : [])]) {
+      await z.getByLabel('Choisir :', { exact: true }).selectOption(quoi);
+      await z.getByLabel('Fichier :', { exact: true }).setInputFiles({ name: 'copie.png', mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+      await z.getByRole('button', { name: 'Charger' }).click();
+    }
   };
   // Succès : un message qui disparaît seul (registre T121) ; une confirmation n'est demandée que pour ce qui engage
   // Point bloquant B12 : un document tiré en PDF comme le fait lib/imprimer.ts (page à part, styles de l'application ; ticket coupé à sa hauteur)

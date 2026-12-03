@@ -166,9 +166,12 @@ function PersonnesLiees({ liees, onChange, effectifs, onEffectifs, controles = {
   );
 }
 
-/** Photo et signature : Choisir, Choisir Photo ou Signature, Charger (p. 48 à 51) */
-function ChargementImages({ images, onChange, erreur }: { images: Images; onChange: (i: Images) => void; erreur: (m: string) => void }) {
-  const [quoi, setQuoi] = useState<"photo" | "signature">("photo");
+/** Photo et signature : Choisir, Choisir Photo ou Signature, Charger (p. 48 à 51). Copie de la pièce, et du pouvoir avec qualite, d'un représentant
+ *  (Instr. BCC 15, art. 12, al. 2, 16 et 29 ; loi 22/068, art. 33, al. 2). */
+type Quoi = "photo" | "signature" | "copiePiece" | "copiePouvoir";
+function ChargementImages({ images, onChange, erreur, qualite }: { images: Images; onChange: (i: Images) => void; erreur: (m: string) => void; qualite?: boolean }) {
+  const [quoi, setQuoi] = useState<Quoi>("photo");
+  const choix: [Quoi, string][] = [["photo", "Photo"], ["signature", "Signature"], ["copiePiece", "Copie de la pièce d'identité"], ...(qualite ? [["copiePouvoir", "Copie du pouvoir"]] as [Quoi, string][] : [])];
   const [fichier, setFichier] = useState<File | null>(null);
   const [cle, setCle] = useState(0);   // vide le champ fichier après chargement
   function charger() {
@@ -185,15 +188,14 @@ function ChargementImages({ images, onChange, erreur }: { images: Images; onChan
   return (
     <>
       <div className="formulaire">
-        <Champ libelle="Choisir :">{(p) => <select {...p} className="saisie" value={quoi} onChange={(e) => setQuoi(e.target.value as "photo" | "signature")}>
-          <option value="photo">Photo</option><option value="signature">Signature</option></select>}</Champ>
+        <Champ libelle="Choisir :">{(p) => <select {...p} className="saisie" value={quoi} onChange={(e) => setQuoi(e.target.value as Quoi)}>
+          {choix.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}</Champ>
         <Champ libelle="Fichier :">{(p) => <div className="ligne-champ"><label className="bouton secondaire">Choisir un fichier<input {...p} key={cle} className="sr-only" type="file" accept="image/png,image/jpeg" onChange={(e) => setFichier(e.target.files?.[0] ?? null)} /></label><span>{fichier?.name ?? ""}</span></div>}</Champ>
         <div className="champ"><span className="libelle-vide" aria-hidden="true">&nbsp;</span>
           <button className="bouton secondaire" type="button" disabled={!fichier} onClick={charger}>Charger</button></div>
       </div>
       <div className="formulaire">
-        <figure className="apercu"><figcaption>Photo</figcaption>{images.photo ? <img src={images.photo} alt="Photo chargée" /> : <span className="muet">Aucune</span>}</figure>
-        <figure className="apercu"><figcaption>Signature</figcaption>{images.signature ? <img src={images.signature} alt="Signature chargée" /> : <span className="muet">Aucune</span>}</figure>
+        {choix.map(([k, l]) => <figure key={k} className="apercu"><figcaption>{l}</figcaption>{images[k] ? <img src={images[k]} alt={`Aperçu : ${l}`} /> : <span className="muet">Aucune</span>}</figure>)}
       </div>
     </>
   );
@@ -247,10 +249,11 @@ function RepriseFiche({ reprendre }: { reprendre: (r: Partial<RepresentantSaisi>
         <div className="champ"><span className="libelle-vide" aria-hidden="true">&nbsp;</span><button className="bouton secondaire" type="button" onClick={() => void chercher()}>Rechercher</button></div>
       </div>
       {trouves && (trouves.length === 0 ? <p className="muet">Aucun membre trouvé : saisir la personne ci-dessous.</p> : (
-        <ul className="liste-simple">{trouves.map((x) => <li key={x.id}><button className="bouton secondaire" type="button" onClick={() => { reprendre({
+        <ul className="liste-simple">{trouves.map((x) => <li key={x.id}><button className="bouton secondaire" type="button" onClick={async () => { const copie = (await api.tiers.images(x.id))?.copiePiece; reprendre({
           nom: x.nom, postnom: x.postnom, prenom: x.prenom, pieceType: x.pieceType, pieceNumero: x.pieceNumero, pieceExpire: x.pieceExpire, naissance: x.naissance,
           lieuNaissance: x.lieuNaissance, pieceDelivreeLe: x.pieceDelivreeLe, pieceLieu: x.pieceLieu, pieceAutorite: x.pieceAutorite, piecePays: x.piecePays,
-          pays: x.pays, province: x.province, ville: x.ville, commune: x.commune, quartier: x.quartier, rue: x.rue, numeroRue: x.numeroRue, personneExposee: x.personneExposee });
+          pays: x.pays, province: x.province, ville: x.ville, commune: x.commune, quartier: x.quartier, rue: x.rue, numeroRue: x.numeroRue, personneExposee: x.personneExposee,
+          ...(copie ? { copiePiece: copie } : {}) });
           setTrouves(null); setQ(""); }}>Reprendre : {x.numero} {nomComplet(x)}</button></li>)}</ul>))}
     </fieldset>
   );
@@ -281,7 +284,8 @@ function ListeRepresentants({ fiche: titre, ajouter, liste, onChange, ctx, quali
               }}>
             <RepriseFiche reprendre={(p) => setFiche({ ...fiche, ...p })} />
             <ChampsRepresentant r={fiche} maj={(p) => setFiche({ ...fiche, ...p })} ctx={ctx} qualite={qualite} />
-            <ChargementImages key={liste.length} images={{ photo: fiche.photo, signature: fiche.signature }} onChange={(i) => setFiche({ ...fiche, ...i })} erreur={erreur} />
+            <ChargementImages key={liste.length} images={{ photo: fiche.photo, signature: fiche.signature, copiePiece: fiche.copiePiece, copiePouvoir: fiche.copiePouvoir }}
+              onChange={(i) => setFiche({ ...fiche, ...i })} erreur={erreur} qualite={qualite} />
             <div className="actions-onglets">
               <button className="bouton secondaire" type="button" onClick={() => setFiche(null)}>Fermer</button>
               <button className="bouton" type="submit">Enregistrer</button>
@@ -677,7 +681,9 @@ export function EnrolementEntreprise() {
       {c.onglet === 3 && <>
         <Rubrique titre="Dirigeant">
           <label className="case"><input type="checkbox" checked={avecDirigeant} onChange={(e) => setAvecDirigeant(e.target.checked)} /><span>Renseigner Dirigeant</span></label>
-          {avecDirigeant && <><RepriseFiche reprendre={(p) => setDirigeant({ ...dirigeant, ...p })} /><ChampsRepresentant r={dirigeant} maj={(p) => setDirigeant({ ...dirigeant, ...p })} ctx={ctx} qualite exposee /></>}
+          {avecDirigeant && <><RepriseFiche reprendre={(p) => setDirigeant({ ...dirigeant, ...p })} /><ChampsRepresentant r={dirigeant} maj={(p) => setDirigeant({ ...dirigeant, ...p })} ctx={ctx} qualite exposee />
+            <ChargementImages images={{ photo: dirigeant.photo, signature: dirigeant.signature, copiePiece: dirigeant.copiePiece, copiePouvoir: dirigeant.copiePouvoir }}
+              onChange={(i) => setDirigeant({ ...dirigeant, ...i })} erreur={c.erreur} qualite /></>}
         </Rubrique>
         <Rubrique titre="Signataires"><ListeRepresentants fiche="Signataire" ajouter="+Ajouter" liste={signataires} onChange={setSignataires} ctx={ctx} qualite erreur={c.erreur} /></Rubrique>
         <Rubrique titre="Personnes liées et bénéficiaires effectifs">
@@ -746,7 +752,7 @@ export function EnrolementGroupe() {
 /** Onglets de la capture p. 56 (client physique) ; entreprise et groupe : ceux de leur enrôlement, sans l'onglet Photo, repris par S49 (registre S46-2) */
 const TITRES_MODIFICATION = { physique: "Modification : personne physique", morale: "Modification : entreprise", groupe: "Modification : groupe" } as const;
 /** Signataire ou membre déjà enregistré : gardé tel quel, avec ses images, ou retiré */
-const gardeRepresentant = ({ photo, specimen, ...r }: Tiers["signataires"][number]): RepresentantSaisi => ({ ...r, existant: { photo, specimen } });
+const gardeRepresentant = ({ photo, specimen, copiePiece, copiePouvoir, ...r }: Tiers["signataires"][number]): RepresentantSaisi => ({ ...r, existant: { photo, specimen, copiePiece, copiePouvoir } });
 
 /** Interdiction judiciaire d'émettre ou de se faire délivrer un instrument de paiement, notée sur la fiche (loi 18/019, art. 91 ; Instr. BCC 52, art. 10) */
 function InterdictionJudiciaire({ t, x, setX, setBoite }: { t: Tiers; x: Tiers["interdiction"]; setX: (v: Tiers["interdiction"]) => void; setBoite: (b: Boite) => void }) {
@@ -810,7 +816,7 @@ export function MiseAJourClient() {
   async function choisir(x: Tiers) {
     setT(x); setF({ ...x }); setImages({}); setApparente(x.apparente ?? ""); setIcu(x.icu ?? ""); setOnglet(0); setRecherche(false);
     setAvecDirigeant(!!x.dirigeant);
-    setDirigeant(x.dirigeant ? (({ photo: _p, specimen: _s, ...r }) => r)(x.dirigeant) : REPRESENTANT_VIDE);
+    setDirigeant(x.dirigeant ? (({ photo: _p, specimen: _s, copiePiece: _c, copiePouvoir: _v, ...r }) => r)(x.dirigeant) : REPRESENTANT_VIDE);
     setListe((x.type === "groupe" ? x.membres : x.signataires).map(gardeRepresentant));
     setLiees(await lire(x.liees)); setEffectifs(await lire(x.beneficiairesEffectifs ?? []));
     setSolidaires(x.type === "groupe" ? await lire((await api.groupes.duTiers(x.id)).map((m) => m.tiersId)) : []);
@@ -884,7 +890,9 @@ export function MiseAJourClient() {
               {genre === "morale" && <>
                 <Rubrique titre="Dirigeant">
                   <label className="case"><input type="checkbox" checked={avecDirigeant} onChange={(e) => setAvecDirigeant(e.target.checked)} /><span>Renseigner Dirigeant</span></label>
-                  {avecDirigeant && <><RepriseFiche reprendre={(p) => setDirigeant({ ...dirigeant, ...p })} /><ChampsRepresentant r={dirigeant} maj={(p) => setDirigeant({ ...dirigeant, ...p })} ctx={ctx} qualite exposee /></>}
+                  {avecDirigeant && <><RepriseFiche reprendre={(p) => setDirigeant({ ...dirigeant, ...p })} /><ChampsRepresentant r={dirigeant} maj={(p) => setDirigeant({ ...dirigeant, ...p })} ctx={ctx} qualite exposee />
+            <ChargementImages images={{ photo: dirigeant.photo, signature: dirigeant.signature, copiePiece: dirigeant.copiePiece, copiePouvoir: dirigeant.copiePouvoir }}
+              onChange={(i) => setDirigeant({ ...dirigeant, ...i })} erreur={erreur} qualite /></>}
                 </Rubrique>
                 <Rubrique titre="Signataires"><ListeRepresentants fiche="Signataire" ajouter="+Ajouter" liste={liste} onChange={setListe} ctx={ctx} qualite erreur={erreur} /></Rubrique>
               </>}
