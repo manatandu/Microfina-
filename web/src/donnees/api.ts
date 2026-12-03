@@ -3919,22 +3919,32 @@ const dossiers = {
     Object.assign(x, { statut: "approuvee", montantApprouve: m, approuvePar: u.id, approuveLe: jourDossier(), accordConseilRef: conseil, accordBccRef: bcc, accordFaitiereRef: fref, decisionMembres: membres, decisionPv: pv });
     creerCreditDemande(x); enregistrer(); return vueDemande(x);
   },
-  /** B29 : appel d'un refus de la Commission de crédit devant le Conseil d'administration, dans une COOPEC (Instr. BCC 007, art. 18). Comme dossiers.appel. */
+  /** B29 : appel d'une décision de la Commission de crédit devant le Conseil d'administration, dans une COOPEC (Instr. BCC 007, art. 18 ; loi 002/2002,
+   *  art. 43) : un refus (registre T107), ou un montant inférieur au montant demandé tant que le crédit attend ses visas (registre T370). Comme dossiers.appel. */
   appel(id: number, d: { decision?: string; reference?: string; montantApprouve?: number }) {
     const u = exiger();
     if (!estCoopec()) throw new ErreurMetier("L'appel devant le Conseil d'administration est propre aux coopératives (Instr. BCC 007, art. 18).");
     const x = E.demandes.find((y) => y.id === id);
-    if (!x || x.statut !== "rejetee" || x.refusNiveau !== "comite" || x.appelDecision) throw new ErreurMetier("Seul un refus de la Commission de crédit, pas encore porté en appel, se porte devant le Conseil d'administration.");
+    if (!x || !appelPossible(x)) throw new ErreurMetier("Seule une décision de la Commission de crédit (refus, ou montant inférieur au montant demandé), pas encore portée en appel, se porte devant le Conseil d'administration.");
     if (d.decision !== "accorde" && d.decision !== "confirme") throw new ErreurMetier("À remplir : Décision du Conseil d'administration.");
     const ref = (d.reference ?? "").trim();
     if (!ref) throw new ErreurMetier("À remplir : Référence de la décision du Conseil d'administration.");
-    Object.assign(x, { appelDecision: d.decision, appelReference: ref, appelLe: jourDossier() });
-    if (d.decision === "accorde") {
+    const j = jourDossier();
+    if (d.decision === "accorde" && x.statut === "mise_en_place") {   // montant réduit par la Commission (registre T370) : tout se contrôle avant d'écrire
+      const m = d.montantApprouve;
+      if (!Number.isInteger(m) || m! < 1) throw new ErreurMetier("Montant approuvé : un nombre entier, 1 ou plus.");
+      if (m! <= x.montantApprouve! || m! > x.montant) throw new ErreurMetier("Montant approuvé : plus que le montant approuvé par la Commission de crédit, au plus le montant demandé.");
+      controlerCommissaire(x.tiersId, j);   // Instr. BCC 19, art. 23 (registre T366)
+      // le crédit déjà né compte dans l'encours : seule la hausse s'ajoute, avec les références gardées sur la demande (Instr. BCC 002 ; Instr. BCC 0011, art. 8)
+      controlerPlafonds(x.tiersId, Math.round((m! - x.montantApprouve!) * coursDe(x.devise, j)), !!E.tiers.find((t) => t.id === x.tiersId)!.apparente, x.accordBccRef ?? "", x.accordFaitiereRef ?? "");
+      Object.assign(x, { appelDecision: d.decision, appelReference: ref, appelLe: j, montantApprouve: m });
+      recalculerCredit(x);
+    } else if (d.decision === "accorde") {
       const m = d.montantApprouve ?? x.montant;
       if (m > x.montant) throw new ErreurMetier("Montant approuvé : pas plus que le montant demandé.");
-      controlerCommissaire(x.tiersId, jourDossier());   // Instr. BCC 19, art. 23 (registre T366)
-      Object.assign(x, { statut: "approuvee", montantApprouve: m }); creerCreditDemande(x);
-    }
+      controlerCommissaire(x.tiersId, j);   // Instr. BCC 19, art. 23 (registre T366)
+      Object.assign(x, { appelDecision: d.decision, appelReference: ref, appelLe: j, statut: "approuvee", montantApprouve: m }); creerCreditDemande(x);
+    } else Object.assign(x, { appelDecision: d.decision, appelReference: ref, appelLe: j });
     void u; enregistrer(); return vueDemande(x);
   },
 };
@@ -3973,6 +3983,26 @@ function infosCreditDemande(d: Record<string, unknown>, t: Tiers, p: Record<stri
   if (ligne && !(E.budget["lignes"] ?? []).some((y) => y.id === ligne && y.actif)) throw new ErreurMetier("Ligne de financement inconnue.");
   return { differe: s.differe, objetId: objet.id, usagePrecis: String(d.usagePrecis ?? "").trim().slice(0, 200), compteEpargneId: s.epargneObligatoire ? ce : null,
     compteSolidariteId: fonds && !commun ? cs : null, assureurId: assureur, ligneBudgetId: ligne };
+}
+/** Une décision de la Commission de crédit pas encore portée en appel : un refus, ou un montant approuvé inférieur au montant demandé dont le crédit attend
+ *  encore ses visas (loi 002/2002, art. 43 ; Instr. BCC 007, art. 18 ; registres T107, T370). Comme dossiers.appel_possible */
+function appelPossible(x: DemandeCredit) {
+  if (x.appelDecision) return false;
+  if (x.statut === "rejetee") return x.refusNiveau === "comite";
+  return x.statut === "mise_en_place" && x.montantApprouve != null && x.montantApprouve < x.montant && E.credits.find((c) => c.demandeId === x.id)?.statut === "mis_en_place";
+}
+/** Appel accordé contre un montant réduit (registre T370) : le crédit, qui attend ses visas, reprend le nouveau montant et se recalcule comme à sa naissance.
+ *  Comme mise_en_place.recalculer */
+function recalculerCredit(x: DemandeCredit) {
+  const c = E.credits.find((y) => y.demandeId === x.id);
+  if (!c || c.statut !== "mis_en_place") throw new ErreurMetier("Le crédit n'attend plus ses visas : son montant ne change plus.");
+  const p = E.produitsCredit.find((y) => y.id === x.produitId)!;
+  const s = simulationCredit.simuler({ produitId: x.produitId, montant: x.montantApprouve!, duree: x.duree, differe: x.differe ?? 0, dateDeblocage: jourDossier() });
+  const fonds = chargeCredit(p.solidariteNature, p.solidariteValeur, x.montantApprouve!);
+  Object.assign(c, { montant: x.montantApprouve!, nombreTraites: s.nombreTraites, differe: s.differe, periodicite: s.periodicite, dateEffet: s.dateEffet, dateDebut: s.dateDebut,
+    compteEpargneId: s.epargneObligatoire ? x.compteEpargneId ?? null : null, compteSolidariteId: fonds && p.solidariteDestination !== "commun" ? x.compteSolidariteId ?? null : null,
+    epargneObligatoire: s.epargneObligatoire, fondsSolidarite: fonds, frais: s.frais, assurance: s.assurance, tegR: s.tegR, tegA: s.tegA, fraisDetail: s.fraisLignes,
+    echeancier: s.echeancier.map((l) => ({ rang: l.rang, date: l.date, capital: l.capital, interet: l.interet })) });
 }
 /** Le crédit naît à la décision ; la vérification et la décision tiennent les deux premiers visas (plan d'allègement, point 6.1). Comme dossiers.creer_credit. */
 function creerCreditDemande(x: DemandeCredit) {
@@ -4126,15 +4156,21 @@ const visasCredit = {
     const n = niveauVisa(niveau);
     if (avis !== "accepte" && avis !== "refuse") throw new ErreurMetier("À remplir : Avis.");
     dateVisa(du, "Du"); dateVisa(au, "A");
-    return E.visasCredit.filter((v) => v.niveau === n && v.avis === avis && v.le >= du && v.le <= au).map((v) => ({ ...ligneVisa(E.credits.find((c) => c.id === v.creditId)!),
-      visaLe: v.le, visePar: nomUtilisateur(v.par), motif: v.motif, membres: v.membres, referencePv: v.referencePv, creditId: v.creditId,
-      appel: v.appelDecision ? `${v.appelDecision === "accorde" ? "Accordé" : "Refus confirmé"} (${v.appelReference ?? ""})` : "" as string, demandeId: null as number | null }))
+    return E.visasCredit.filter((v) => v.niveau === n && v.avis === avis && v.le >= du && v.le <= au).map((v) => {
+      const c = E.credits.find((y) => y.id === v.creditId)!;
+      // décision de la Commission à un montant inférieur au montant demandé : appel devant le Conseil (loi 002/2002, art. 43 ; registre T370). Comme le serveur
+      const x = n === "comite" && avis === "accepte" ? E.demandes.find((y) => y.id === c.demandeId) : undefined;
+      const appel = x?.appelDecision ? `${x.appelDecision === "accorde" ? "Accordé" : "Décision confirmée"} (${x.appelReference ?? ""})`
+        : v.appelDecision ? `${v.appelDecision === "accorde" ? "Accordé" : "Refus confirmé"} (${v.appelReference ?? ""})` : "";
+      return { ...ligneVisa(c), visaLe: v.le, visePar: nomUtilisateur(v.par), motif: v.motif, membres: v.membres, referencePv: v.referencePv, creditId: v.creditId,
+        appel, demandeId: (x?.id ?? null) as number | null, appelPossible: !!x && appelPossible(x) }; })
       .concat(avis === "refuse" && n !== "service_financier" ? E.demandes.filter((x) => x.refusNiveau === n && (n === "comite" ? x.approuveLe ?? "" : x.controleLe ?? "") >= du
         && (n === "comite" ? x.approuveLe ?? "" : x.controleLe ?? "") <= au).map((x) => ({ id: 0, numero: x.numero, dateDemande: x.creeLe, compte: "", client: titulaire(E.tiers.find((t) => t.id === x.tiersId)!),
           montant: x.montant, devise: x.devise, duree: x.duree, produit: String(E.produitsCredit.find((p) => p.id === x.produitId)?.nom ?? ""), agentId: x.saisiPar, agent: nomUtilisateur(x.saisiPar),
           groupe: "", visaLe: (n === "comite" ? x.approuveLe : x.controleLe) ?? "", visePar: nomUtilisateur((n === "comite" ? x.approuvePar : x.controlePar) ?? undefined),
           motif: (n === "comite" ? x.decisionMotif : x.verificationMotif) ?? "", membres: x.decisionMembres ?? [], referencePv: x.decisionPv ?? "", creditId: 0,
-          appel: x.appelDecision ? `${x.appelDecision === "accorde" ? "Accordé" : "Refus confirmé"} (${x.appelReference ?? ""})` : "", demandeId: x.id as number | null })) : []);   // plan 6.1
+          appel: x.appelDecision ? `${x.appelDecision === "accorde" ? "Accordé" : "Refus confirmé"} (${x.appelReference ?? ""})` : "", demandeId: x.id as number | null,
+          appelPossible: false })) : []);   // plan 6.1
   },
   /** B29 : appel d'un refus de la Commission de crédit devant le Conseil d'administration, dans une COOPEC (Instr. BCC 007, art. 18). Comme visas_credit.appel. */
   appel(id: number, d: { decision?: string; reference?: string }) {

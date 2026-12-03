@@ -3089,7 +3089,7 @@ describe("journée de guichet", () => {
   it("vérification et décision (plan 6.1) : un refus arrête la demande, aucun crédit ; commission unanime ; appel au Conseil (B29 ; Instr. BCC 007, art. 18)", async () => {
     const did = await demandeVerifiee();
     await connecter("jpmukendi");
-    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-7" })).rejects.toThrow("Seul un refus");
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-7" })).rejects.toThrow("Seule une décision de la Commission");
     await expect(api.dossiers.approuver(did, { montantApprouve: 100000000, avis: "accepte" })).rejects.toThrow("trois membres");
     const m = [{ nom: "Mbala", avis: "accepte" }, { nom: "Ilunga", avis: "refuse" }, { nom: "Kabeya", avis: "accepte" }];
     const r = await api.dossiers.approuver(did, { membres: m, motif: "Capacité insuffisante" });
@@ -3098,11 +3098,42 @@ describe("journée de guichet", () => {
     await expect(api.dossiers.appel(did, { decision: "accorde", reference: " " })).rejects.toThrow("Référence de la décision");
     const a = await api.dossiers.appel(did, { decision: "accorde", reference: "CA-7" });
     expect([a.statut, a.appel]).toEqual(["mise_en_place", "accorde"]);   // comme le serveur
-    await expect(api.dossiers.appel(did, { decision: "confirme", reference: "CA-8" })).rejects.toThrow("Seul un refus");
+    await expect(api.dossiers.appel(did, { decision: "confirme", reference: "CA-8" })).rejects.toThrow("Seule une décision de la Commission");
     const h = await api.visasCredit.historique("comite", "refuse", "2026-01-01", "2026-12-31");
     expect([h[0]!.demandeId, h[0]!.appel]).toEqual([did, "Accordé (CA-7)"]);
     await connecter("lkabeya");
     expect((await api.visasCredit.aViser("service_financier")).map((x) => x.id)).toEqual([a.creditId]);
+  });
+
+  it("appel au Conseil contre un montant approuvé inférieur au montant demandé (V037-2 ; loi 002/2002, art. 43 ; Instr. BCC 007, art. 18 ; T370)", async () => {
+    const did = await demandeVerifiee();
+    await connecter("jpmukendi");
+    const cid = (await api.dossiers.approuver(did, { montantApprouve: 60000000, ...DECISION })).creditId!;
+    const E = _etat(), x = E.demandes.find((y) => y.id === did)!, c = E.credits.find((y) => y.id === cid)!;
+    const montants = () => [x.montantApprouve, c.montant, c.echeancier.reduce((s, l) => s + l.capital, 0)];
+    const hist = async () => (await api.visasCredit.historique("comite", "accepte", "2026-01-01", "2026-12-31")).map((h) => [h.demandeId, h.appelPossible, h.appel]);
+    expect([montants(), await hist()]).toEqual([[60000000, 60000000, 60000000], [[did, true, ""]]]);
+    E.institution.profil = "societe_microfinance";
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 90000000 })).rejects.toThrow("propre aux coopératives");
+    E.institution.profil = "coopec";
+    await api.dossiers.appel(did, { decision: "confirme", reference: "CA-8" });   // confirmé : la décision de la Commission reste
+    expect([montants(), await hist()]).toEqual([[60000000, 60000000, 60000000], [[did, false, "Décision confirmée (CA-8)"]]]);
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 90000000 })).rejects.toThrow("Seule une décision de la Commission");
+    Object.assign(x, { appelDecision: undefined, appelReference: undefined, appelLe: undefined });   // autre appel, pour la suite
+    const borne = "Montant approuvé : plus que le montant approuvé par la Commission de crédit, au plus le montant demandé.";
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 60000000 })).rejects.toThrow(borne);
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 100000001 })).rejects.toThrow(borne);
+    expect(await hist()).toEqual([[did, true, ""]]);   // refus : rien n'est écrit
+    const r = await api.dossiers.appel(did, { decision: "accorde", reference: "CA-9", montantApprouve: 90000000 });
+    expect([r.montantApprouve, r.statut, r.creditId]).toEqual([90000000, "mise_en_place", cid]);
+    expect([montants(), await hist()]).toEqual([[90000000, 90000000, 90000000], [[did, false, "Accordé (CA-9)"]]]);
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-10", montantApprouve: 100000000 })).rejects.toThrow("Seule une décision de la Commission");
+    Object.assign(x, { appelDecision: undefined, appelReference: undefined, appelLe: undefined });
+    await connecter("lkabeya");
+    await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" });   // visé : son montant ne change plus
+    await connecter("jpmukendi");
+    expect(await hist()).toEqual([[did, false, ""]]);
+    await expect(api.dossiers.appel(did, { decision: "accorde", reference: "CA-10", montantApprouve: 100000000 })).rejects.toThrow("Seule une décision de la Commission");
   });
 
   it("commissaire aux comptes client (V010-1 ; Instr. BCC 19, art. 23) : aucun crédit dès la signature du mandat ou douze mois avant la prise d'effet ; dépôts libres", async () => {

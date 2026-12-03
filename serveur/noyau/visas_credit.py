@@ -125,9 +125,15 @@ def historique(u, niveau: str, avis: str, du: str, au: str) -> list[dict]:
     ag_d, pa_d = clause(u, "(select t.agence_id from tiers t where t.id = demande_credit.tiers_id)")
     for v in lignes(f"""select v.*, c.* from visa_credit v join credit c on c.id = v.credit_id where c.institution_id = %s and v.niveau = %s and v.avis = %s
                        and jour_agence(v.le) between %s and %s{ag} order by v.le""", (u["institution_id"], niveau, avis, d1, d2, *pa)):
+        appel = ({"accorde": "Accordé", "confirme": "Refus confirmé"}[v["appel_decision"]] + f" ({v['appel_reference']})") if v.get("appel_decision") else ""
+        # décision de la Commission à un montant inférieur au montant demandé : appel devant le Conseil (loi 002/2002, art. 43 ; registre T370)
+        x = une("select * from demande_credit where id = %s", (v["demande_id"],)) if niveau == "comite" and avis == "accepte" and v["demande_id"] else None
+        if x and x["appel_decision"]:
+            appel = {"accorde": "Accordé", "confirme": "Décision confirmée"}[x["appel_decision"]] + f" ({x['appel_reference']})"
+        from .dossiers import appel_possible
         sortie.append({**ligne(v), "visaLe": v["le"].date().isoformat(), "visePar": valeur("select nom from utilisateur where id = %s", (v["par"],)) or "",
                        "motif": v["motif"] or "", "membres": json_lu(v["membres"]) or [], "referencePv": v["reference_pv"] or "", "creditId": v["credit_id"],
-                       "appel": ({"accorde": "Accordé", "confirme": "Refus confirmé"}[v["appel_decision"]] + f" ({v['appel_reference']})") if v.get("appel_decision") else ""})
+                       "appel": appel, "demandeId": x["id"] if x else None, "appelPossible": bool(x) and appel_possible(x)})
     if avis == "refuse" and niveau in ("responsable_credit", "comite"):   # refus à la vérification ou à la décision : le crédit n'est pas né (plan 6.1)
         for x in lignes(f"""select * from demande_credit where institution_id = %s and refus_niveau = %s and
                            (case when refus_niveau = 'comite' then jour_agence(approuve_le) else jour_agence(controle_le) end) between %s and %s{ag_d} order by id""",
@@ -140,7 +146,7 @@ def historique(u, niveau: str, avis: str, du: str, au: str) -> list[dict]:
                            "agent": valeur("select nom from utilisateur where id = %s", (x["saisi_par"],)) or "", "groupe": "",
                            "visaLe": (le.date() if hasattr(le, "date") else le).isoformat(), "visePar": valeur("select nom from utilisateur where id = %s", (par,)) or "",
                            "motif": (x["decision_motif"] if niveau == "comite" else x["verification_motif"]) or "", "membres": json_lu(x["decision_membres"]) or [],
-                           "referencePv": x["decision_pv"] or "", "creditId": None, "demandeId": x["id"],
+                           "referencePv": x["decision_pv"] or "", "creditId": None, "demandeId": x["id"], "appelPossible": False,
                            "appel": ({"accorde": "Accordé", "confirme": "Refus confirmé"}[x["appel_decision"]] + f" ({x['appel_reference']})") if x["appel_decision"] else ""})
     return sortie
 

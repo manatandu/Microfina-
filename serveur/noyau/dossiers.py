@@ -521,16 +521,30 @@ def creer_credit(u, did: int) -> int:
     return did
 
 
+def appel_possible(x: dict) -> bool:
+    """Une décision de la Commission de crédit pas encore portée en appel : un refus, ou un montant approuvé inférieur au montant demandé dont le crédit
+    attend encore ses visas (loi 002/2002, art. 43 ; Instr. BCC 007, art. 18 ; registres T107, T370)"""
+    if x["appel_decision"]:
+        return False
+    if x["statut"] == "rejetee":
+        return x["refus_niveau"] == "comite"
+    return x["statut"] == "mise_en_place" and x["montant_approuve"] is not None and x["montant_approuve"] < x["montant_demande"] \
+        and valeur("select statut from credit where demande_id = %s", (x["id"],)) == "mis_en_place"
+
+
 def appel(u, did: int, d) -> dict:
-    """B29 : appel d'un refus de la Commission de crédit devant le Conseil d'administration, dans une COOPEC (Instr. BCC 007, art. 18).
-    Accordé : la décision devient favorable et le crédit naît ; confirmé : le refus reste (registre T107)."""
+    """B29 : appel d'une décision de la Commission de crédit devant le Conseil d'administration, dans une COOPEC (Instr. BCC 007, art. 18 ; loi 002/2002,
+    art. 43 : « contre une décision de la Commission de Crédit »). Refus accordé : la décision devient favorable et le crédit naît ; confirmé : le refus
+    reste (registre T107). Montant inférieur au montant demandé, crédit pas encore visé : accordé, le montant monte et le crédit se recalcule ; confirmé,
+    rien ne change (registre T370)."""
     exiger(u)
     d = d if isinstance(d, dict) else {}
     if not est_coopec(u):
         raise ErreurMetier("L'appel devant le Conseil d'administration est propre aux coopératives (Instr. BCC 007, art. 18).")
     x = une("select * from demande_credit where id = %s and institution_id = %s for update", (did, u["institution_id"]))
-    if not x or x["statut"] != "rejetee" or x["refus_niveau"] != "comite" or x["appel_decision"]:
-        raise ErreurMetier("Seul un refus de la Commission de crédit, pas encore porté en appel, se porte devant le Conseil d'administration.")
+    if not x or not appel_possible(x):
+        raise ErreurMetier("Seule une décision de la Commission de crédit (refus, ou montant inférieur au montant demandé), pas encore portée en appel, "
+                           "se porte devant le Conseil d'administration.")
     if d.get("decision") not in ("accorde", "confirme"):
         raise ErreurMetier("À remplir : Décision du Conseil d'administration.")
     ref = texte(d, "reference")
@@ -538,7 +552,19 @@ def appel(u, did: int, d) -> dict:
         raise ErreurMetier("À remplir : Référence de la décision du Conseil d'administration.")
     executer("update demande_credit set appel_decision = %s, appel_reference = %s, appel_le = %s, appel_par = %s where id = %s",
              (d["decision"], ref, jour(u), u["id"], did))
-    if d["decision"] == "accorde":
+    if d["decision"] == "accorde" and x["statut"] == "mise_en_place":     # montant réduit par la Commission (registre T370)
+        m = entier(d, "montantApprouve", "Montant approuvé", 1)
+        if m <= x["montant_approuve"] or m > x["montant_demande"]:
+            raise ErreurMetier("Montant approuvé : plus que le montant approuvé par la Commission de crédit, au plus le montant demandé.")
+        j = jour(u)
+        controler_commissaire(u, x["tiers_id"], j)                     # Instr. BCC 19, art. 23 (registre T366)
+        # le crédit déjà né compte dans l'encours : seule la hausse s'ajoute, avec les références gardées sur la demande (Instr. BCC 002 ; Instr. BCC 0011, art. 8)
+        controler_plafonds(u, x["tiers_id"], round((m - x["montant_approuve"]) * cours(x["devise"], j)), valeur("select apparente from tiers where id = %s", (x["tiers_id"],)),
+                           x["accord_bcc_ref"], x["accord_faitiere_ref"] or "")
+        executer("update demande_credit set montant_approuve = %s where id = %s", (m, did))
+        from .mise_en_place import recalculer
+        recalculer(u, did)
+    elif d["decision"] == "accorde":
         m = entier(d, "montantApprouve", "Montant approuvé", 1) if d.get("montantApprouve") not in (None, "") else x["montant_demande"]
         if m > x["montant_demande"]:
             raise ErreurMetier("Montant approuvé : pas plus que le montant demandé.")

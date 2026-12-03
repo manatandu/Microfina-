@@ -99,6 +99,29 @@ def creer_depuis_demande(u, x: dict) -> int:
     return cid
 
 
+def recalculer(u, did: int) -> int:
+    """Appel accordé contre un montant réduit par la Commission de crédit (loi 002/2002, art. 43 ; registre T370) : le crédit, qui attend encore ses
+    visas, reprend le nouveau montant approuvé ; il se recalcule comme à sa naissance (creer_depuis_demande), échéancier compris. Rien n'est encore écrit
+    en comptabilité : le crédit n'est pas débloqué."""
+    x = une("select * from demande_credit where id = %s", (did,))
+    c = une("select * from credit where demande_id = %s for update", (did,))
+    if not c or c["statut"] != "mis_en_place":
+        raise ErreurMetier("Le crédit n'attend plus ses visas : son montant ne change plus.")
+    p = une("select * from produit_credit where id = %s", (x["produit_id"],))
+    s = simuler(u, {"produitId": p["id"], "montant": x["montant_approuve"], "duree": x["duree_mois"], "differe": x["differe_mois"] or 0, "dateDeblocage": jour(u).isoformat()})
+    fonds = charge(p["solidarite_nature"], p["solidarite_valeur"], x["montant_approuve"])
+    executer("""update credit set montant = %s, date_effet = %s, date_debut = %s, nb_echeances = %s, periodicite = %s, differe_mois = %s, compte_epargne_id = %s,
+                compte_solidarite_id = %s, epargne_obligatoire = %s, fonds_solidarite = %s, frais = %s, assurance = %s, teg_r = %s, teg_a = %s, frais_detail = %s
+                where id = %s""",
+             (x["montant_approuve"], s["dateEffet"], s["dateDebut"], s["nombreTraites"], s["periodicite"], s["differe"],
+              x["compte_epargne_id"] if s["epargneObligatoire"] else None, x["compte_solidarite_id"] if fonds and p["solidarite_destination"] == "membre" else None,
+              s["epargneObligatoire"], fonds, s["frais"], s["assurance"], s["tegR"], s["tegA"], Jsonb(s["fraisLignes"]), c["id"]))
+    executer("delete from echeance where credit_id = %s", (c["id"],))
+    for l in s["echeancier"]:
+        executer("insert into echeance (credit_id, rang, date_due, capital, interet) values (%s, %s, %s, %s, %s)", (c["id"], l["rang"], l["date"], l["capital"], l["interet"]))
+    return c["id"]
+
+
 def mettre_en_place(u, did: int, d) -> dict:
     """2.16 à 2.23 ; registre S89-1 à S89-9"""
     exiger(u)

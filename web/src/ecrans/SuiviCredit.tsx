@@ -48,11 +48,13 @@ export function HistoriqueVisas() {
   const [l, setL] = useState<Awaited<ReturnType<typeof api.visasCredit.historique>>>([]);
   const [boite, setBoite] = useState<Boite | null>(null);
   const COL = ["N° credit", "Date demande", "Intitulé", "Montant pret", "Durée", "Produit", "Agent de crédit", "Visé le", "Visé par", "Motif"];
-  // B29 : appel d'un refus de la Commission de crédit devant le Conseil d'administration (Instr. BCC 007, art. 18)
-  const [appel, setAppel] = useState<{ id: number; numero: string; decision: string; reference: string; demande?: boolean } | null>(null);
-  const refusCommission = f.niveau === "comite" && f.avis === "refuse";
+  // B29 : appel d'une décision de la Commission de crédit devant le Conseil d'administration (Instr. BCC 007, art. 18 ; loi 002/2002, art. 43) : un refus,
+  // ou un montant inférieur au montant demandé (registre T370)
+  const [appel, setAppel] = useState<{ id: number; numero: string; decision: string; reference: string; demande?: boolean; reduit?: boolean; montant?: string } | null>(null);
+  const refusCommission = f.niveau === "comite" && f.avis === "refuse", decisionCommission = f.niveau === "comite";
   const enregistrerAppel = () => appel && setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer la décision du Conseil d'administration ?", oui: async () => {
-    try { if (appel.demande) await api.dossiers.appel(appel.id, { decision: appel.decision, reference: appel.reference });   // refus à la décision (plan 6.1)
+    try { if (appel.reduit) await api.dossiers.appel(appel.id, { decision: appel.decision, reference: appel.reference, montantApprouve: lireMontant(appel.montant ?? "") ?? undefined });
+      else if (appel.demande) await api.dossiers.appel(appel.id, { decision: appel.decision, reference: appel.reference });   // refus à la décision (plan 6.1)
       else await api.visasCredit.appel(appel.id, { decision: appel.decision, reference: appel.reference }); setAppel(null); await rechercher(); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
     catch (x) { setBoite({ type: "erreur", message: message(x) }); } } });
   async function rechercher() { try { setL(await api.visasCredit.historique(f.niveau, f.avis, f.du, f.au)); } catch (x) { setBoite({ type: "erreur", message: message(x) }); } }
@@ -74,18 +76,20 @@ export function HistoriqueVisas() {
             l.map((x) => [x.numero, fr(x.dateDemande), x.client, montant(x.montant, x.devise as Devise), x.duree, x.produit, x.agent, fr(x.visaLe), x.visePar, x.motif]))}>Exporter</button>
         </div></Recherche>
         <Paginee lignes={l} colonnes={(x) => [x.numero, null, x.client, null, null, x.produit, x.agent, null, null, null]}>{(v) => (<div className="defile-x"><table className="grille">
-          <thead><tr>{COL.map((t, i) => <th key={t} scope="col" className={i === 3 || i === 4 ? "num" : undefined}>{t}</th>)}{refusCommission && <th scope="col">Appel</th>}</tr>
-            <LigneFiltres titres={["N° credit", null, "Intitulé", null, null, "Produit", "Agent de crédit", null, null, null, ...(refusCommission ? [null] : [])]} /></thead>
+          <thead><tr>{COL.map((t, i) => <th key={t} scope="col" className={i === 3 || i === 4 ? "num" : undefined}>{t}</th>)}{decisionCommission && <th scope="col">Appel</th>}</tr>
+            <LigneFiltres titres={["N° credit", null, "Intitulé", null, null, "Produit", "Agent de crédit", null, null, null, ...(decisionCommission ? [null] : [])]} /></thead>
           <tbody>{v.length === 0 && <tr><td colSpan={11}>Aucune ligne.</td></tr>}
             {v.map((x, i) => <tr key={i}><td className="code">{x.numero}</td><td className="chiffres">{fr(x.dateDemande)}</td><td>{x.client}</td>
               <td className="num chiffres">{montant(x.montant, x.devise as Devise)}</td><td className="num chiffres">{x.duree}</td><td>{x.produit}</td><td>{x.agent}</td>
               <td className="chiffres">{fr(x.visaLe)}</td><td>{x.visePar}</td><td>{x.motif}</td>
-              {refusCommission && <td>{x.appel || <button className="bouton secondaire" type="button" onClick={() => setAppel(x.demandeId ? { id: x.demandeId, numero: x.numero, decision: "", reference: "", demande: true } : { id: x.creditId, numero: x.numero, decision: "", reference: "" })}>Appel au Conseil</button>}</td>}</tr>)}</tbody>
+              {refusCommission && <td>{x.appel || <button className="bouton secondaire" type="button" onClick={() => setAppel(x.demandeId ? { id: x.demandeId, numero: x.numero, decision: "", reference: "", demande: true } : { id: x.creditId, numero: x.numero, decision: "", reference: "" })}>Appel au Conseil</button>}</td>}
+              {decisionCommission && !refusCommission && <td>{x.appel || (x.appelPossible && x.demandeId && <button className="bouton secondaire" type="button" onClick={() => setAppel({ id: x.demandeId!, numero: x.numero, decision: "", reference: "", reduit: true, montant: "" })}>Appel au Conseil</button>)}</td>}</tr>)}</tbody>
         </table></div>)}</Paginee>
         {appel && <Formulaire envoyer={enregistrerAppel}><fieldset className="pile cadre-champs champs-a-gauche"><legend>Appel devant le Conseil d'administration, crédit {appel.numero}</legend>
           <Champ libelle="Décision du Conseil : *">{(p) => <select {...p} className="saisie" value={appel.decision} onChange={(e) => setAppel({ ...appel, decision: e.target.value })}><option value=""></option>
-            <option value="accorde">Accordé</option><option value="confirme">Refus confirmé</option></select>}</Champ>
+            <option value="accorde">Accordé</option><option value="confirme">{appel.reduit ? "Décision confirmée" : "Refus confirmé"}</option></select>}</Champ>
           <Champ libelle="Référence : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={appel.reference} onChange={(e) => setAppel({ ...appel, reference: e.target.value })} />}</Champ>
+          {appel.reduit && appel.decision === "accorde" && <Champ libelle="Montant approuvé *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" required value={appel.montant ?? ""} onChange={(e) => setAppel({ ...appel, montant: e.target.value })} />}</Champ>}
           <div className="actions-onglets"><button className="bouton" type="submit">Enregistrer</button>
             <button className="bouton secondaire" type="button" onClick={() => setAppel(null)}>Annuler</button></div>
         </fieldset></Formulaire>}

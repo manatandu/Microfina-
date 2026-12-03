@@ -2267,18 +2267,58 @@ def test_appel_au_conseil(clients, journee):
     chef, compta = clients["chef"], clients["compta"]
     _, did, _ = demande_verifiee(clients)
     appel = lambda d: chef.post(f"/api/credit/dossiers/{did}/appel", d, **H)
-    assert "Seul un refus" in appel({"decision": "accorde", "reference": "CA-7"}).json()["message"]
+    assert "Seule une décision de la Commission" in appel({"decision": "accorde", "reference": "CA-7"}).json()["message"]
     m = [{"nom": "Mbala", "avis": "accepte"}, {"nom": "Ilunga", "avis": "refuse"}, {"nom": "Kabeya", "avis": "accepte"}]
     assert chef.post(f"/api/credit/dossiers/{did}/approbation", {"membres": m, "motif": "Capacité insuffisante"}, **H).json()["statut"] == "rejetee"
     assert "Décision du Conseil" in appel({"reference": "CA-7"}).json()["message"]
     assert "Référence de la décision" in appel({"decision": "accorde", "reference": " "}).json()["message"]
     r = appel({"decision": "accorde", "reference": "CA-7"}).json()
     assert (r["statut"], r["appel"]) == ("mise_en_place", "accorde") and r["creditId"]
-    assert "Seul un refus" in appel({"decision": "confirme", "reference": "CA-8"}).json()["message"]
+    assert "Seule une décision de la Commission" in appel({"decision": "confirme", "reference": "CA-8"}).json()["message"]
     assert [x["id"] for x in clients["cc"].get("/api/credit/visas?niveau=service_financier", **H).json()] == [r["creditId"]]
     h = chef.get("/api/credit/visas-historique?niveau=comite&avis=refuse&du=2026-01-01&au=2026-12-31", **H).json()
     assert (h[0]["demandeId"], h[0]["appel"]) == (did, "Accordé (CA-7)")
     assert clients["cc"].post(f"/api/credit/visas/{r['creditId']}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+
+
+def test_appel_montant_reduit(clients, journee):
+    """V037-2 : tout membre se pourvoit devant le Conseil d'administration contre une décision de la Commission de crédit (loi 002/2002, art. 43 ;
+    Instr. BCC 007, art. 18), donc aussi contre un montant approuvé inférieur au montant demandé, tant que le crédit attend ses visas. Accordé : le
+    montant monte, au plus au montant demandé, et le crédit se recalcule ; confirmé : rien ne change (registre T370)"""
+    from noyau.bd import executer
+    chef = clients["chef"]
+    _, did, _ = demande_verifiee(clients)
+    appel = lambda d: chef.post(f"/api/credit/dossiers/{did}/appel", d, **H)
+    r = chef.post(f"/api/credit/dossiers/{did}/approbation", {"montantApprouve": 60000000, **DECISION}, **H)
+    assert r.status_code == 200, r.content
+    cid = r.json()["creditId"]
+    montants = lambda: (ident("select montant_approuve from demande_credit where id = %s", (did,)), ident("select montant from credit where id = %s", (cid,)),
+                        ident("select sum(capital) from echeance where credit_id = %s", (cid,)))
+    hist = lambda: [(x["demandeId"], x["appelPossible"], x["appel"]) for x in chef.get("/api/credit/visas-historique?niveau=comite&avis=accepte&du=2026-01-01&au=2026-12-31", **H).json()]
+    assert montants() == (60000000, 60000000, 60000000) and hist() == [(did, True, "")]
+    executer("update institution set profil = 'societe_microfinance'")
+    assert "propre aux coopératives" in appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 90000000}).json()["message"]
+    executer("update institution set profil = 'coopec'")
+    # confirmé : la décision de la Commission reste
+    r = appel({"decision": "confirme", "reference": "CA-8"})
+    assert r.status_code == 200, r.content
+    assert montants() == (60000000, 60000000, 60000000) and hist() == [(did, False, "Décision confirmée (CA-8)")]
+    assert "Seule une décision de la Commission" in appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 90000000}).json()["message"]
+    executer("update demande_credit set appel_decision = null, appel_reference = null, appel_le = null, appel_par = null where id = %s", (did,))   # autre appel, pour la suite
+    borne = "Montant approuvé : plus que le montant approuvé par la Commission de crédit, au plus le montant demandé."
+    assert appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 60000000}).json()["message"] == borne
+    assert appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 100000001}).json()["message"] == borne
+    assert hist() == [(did, True, "")]                                  # refus : rien n'est écrit
+    r = appel({"decision": "accorde", "reference": "CA-9", "montantApprouve": 90000000})
+    assert r.status_code == 200, r.content
+    assert (r.json()["montantApprouve"], r.json()["statut"], r.json()["creditId"]) == (90000000, "mise_en_place", cid)
+    assert montants() == (90000000, 90000000, 90000000) and hist() == [(did, False, "Accordé (CA-9)")]
+    assert "Seule une décision de la Commission" in appel({"decision": "accorde", "reference": "CA-10", "montantApprouve": 100000000}).json()["message"]
+    # le crédit visé par le service financier : son montant ne change plus
+    executer("update demande_credit set appel_decision = null, appel_reference = null, appel_le = null, appel_par = null where id = %s", (did,))
+    assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+    assert hist() == [(did, False, "")]
+    assert "Seule une décision de la Commission" in appel({"decision": "accorde", "reference": "CA-10", "montantApprouve": 100000000}).json()["message"]
 
 
 def test_commissaire_aux_comptes(clients, journee):
