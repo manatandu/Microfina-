@@ -5033,7 +5033,8 @@ def test_perte_proroge_contentieux(clients, journee):
 
 def test_engagement_signature(clients, journee):
     """S100 (p. 121) : engagement par signature en hors bilan (0012 contre 090), frais = montant × pourcentage + forfait prélevés sur le compte épargne
-    (727), garantie saisie bloquée sur le compte garanti ; plafond par client avec les crédits (Instr. BCC 002, art. 23 et 28 ; CR-14, CR-22)"""
+    (715, sous-compte du terme : PCCI, compte 71 ; registre T340), garantie saisie bloquée sur le compte garanti ; plafond par client avec les crédits
+    (Instr. BCC 002, art. 23 et 28 ; CR-14, CR-22)"""
     agent, chef, caisse = clients["agent"], clients["chef"], clients["caisse"]
     solde = lambda n: ident("select coalesce(sum(case when l.sens = 'D' then l.montant_devise else -l.montant_devise end), 0) from ligne_ecriture l join compte c on c.id = l.compte_id where c.numero like %s", (n + '%',))
     k = T("0412-000318")
@@ -5064,7 +5065,7 @@ def test_engagement_signature(clients, journee):
     assert (e["consultationCrLe"], e["consultationCrRef"]) == ("2026-11-04", "CR-2026-0101")
     assert lignes_bd("select code, date_debut::text, date_fin, commentaire from consentement where tiers_id = %s and commentaire like 'Engagement%%'", (k,)) == \
         [("CS-2026-0101", "2026-11-03", None, "Engagement par signature ES-001")]
-    assert (solde("0012"), solde("090"), solde("727")) == (50000000, -50000000, -e["frais"])
+    assert (solde("0012"), solde("090"), solde("7152"), solde("727")) == (50000000, -50000000, -e["frais"], 0)     # 6 mois : court terme
     c2 = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["id"] == ce["id"])
     assert c2["disponible"] == ce["disponible"] - e["frais"] - 200000
     assert "déjà utilisée" in refus(base)
@@ -5094,6 +5095,9 @@ def test_engagement_signature(clients, journee):
     assert r2.json()["accordBccRef"] == "BCC/2026/40"
     assert [x["accordBccRef"] for x in agent.get("/api/credit/engagements", **H).json()] == ["BCC/2026/40", ""]
     assert lignes_bd("select montant from incident where type = 'depassement_limite' and description like %s", ("%Référence BCC : BCC/2026/40",)) == [(50000000,)]
+    r3 = agent.post("/api/credit/engagements", {**b2, "reference": "ES-003", "consentementRef": "CS-2026-0103", "duree": 24, "accordBccRef": "BCC/2026/41"}, **H)
+    assert r3.status_code == 200, r3.content
+    assert (solde("7151"), solde("7152"), solde("727")) == (-r3.json()["frais"], -e["frais"] - r2.json()["frais"], 0)     # 24 mois : moyen terme
 
 
 def test_engagement_apparente_conseil(clients, journee):

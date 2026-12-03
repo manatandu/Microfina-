@@ -1,5 +1,5 @@
 // S100 : Crédit > Engagement par signature (manuel Microfina++, p. 121, capture « Création engagement par signature ») : cadres Bénéficiaire et Détails,
-// Enregistrer, Annuler, Imprimer ; grille des engagements (gabarit liste). Registre S100-1 à S100-7, CR-22, CR-14 ; PCCI hors bilan 00 et 090, compte 727 ;
+// Enregistrer, Annuler, Imprimer ; grille des engagements (gabarit liste). Registre S100-1 à S100-7, CR-22, CR-14 ; PCCI hors bilan 00 et 090, compte 715 ;
 // Instr. BCC 002, art. 23, 25 à 29.
 import { enClair } from "../lib/enclair";
 import { useState } from "react";
@@ -130,9 +130,9 @@ export default function EngagementSignature() {
               <td>{x.clotureLe ? `${x.motifFin} le ${fr(x.clotureLe)}` : x.utilise ? `Payé : ${montant(x.utilise, x.devise as Devise)}` : ""}</td></tr>)}</tbody>
         </table></div>)}</Paginee>
         <Textes sources={["Manuel Microfina++, p. 121 : 11-Engagement par signature, N° Client recherché, champs (*) renseignés, Enregistrer, puis Imprimer, ou Annuler en cas d'erreur ; capture",
-          "Registre S100-1 à S100-7 : fin de l'engagement à l'échéance, à la mainlevée ou par mise en jeu de la garantie (le hors bilan est soldé, la garantie libérée ou utilisée) ; hors bilan 0001 (financement) ou 0012 (aval, caution) contre 090 ; frais = montant × pourcentage + forfait, prélevés sur le compte épargne au profit du compte 727 ; garantie saisie, bloquée sur le compte garanti ; liste rouge et gel des avoirs",
+          "Registre S100-1 à S100-7 : fin de l'engagement à l'échéance, à la mainlevée ou par mise en jeu de la garantie (le hors bilan est soldé, la garantie libérée ou utilisée) ; hors bilan 0001 (financement) ou 0012 (aval, caution) contre 090 ; frais = montant × pourcentage + forfait, prélevés sur le compte épargne au profit du compte 715, sous-compte du terme (registre T340) ; garantie saisie, bloquée sur le compte garanti ; liste rouge et gel des avoirs",
           "Instr. BCC 002, art. 23, 25 à 29 ; loi 002/2002, art. 59 et 60 : l'engagement par signature compte dans les risques et les plafonds par client avec les crédits (CR-14, CR-22)",
-          "PCCI : comptes d'engagements donnés 00 (0001, 0012) et compte général 090 ; 727 Autres commissions"]} />
+          "PCCI : comptes d'engagements donnés 00 (0001, 0012) et compte général 090 ; 715 Commissions sur opérations avec la clientèle ou les membres (7150 long, 7151 moyen, 7152 court terme)"]} />
       </Formulaire>
       <Fiche titre="Recherche d'un client" ouverte={recherche} fermer={() => setRecherche(false)}>
         <RechercheClient source={async (x) => (x ? await api.tiers.rechercher(x) : [])} choisir={(x) => { void choisir(x); setRecherche(false); }} fermer={() => setRecherche(false)} />

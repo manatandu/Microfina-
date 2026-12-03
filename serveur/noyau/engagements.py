@@ -5,7 +5,8 @@ web/src/donnees/api.ts (engagements). Registre S100-1 à S100-7, CR-22, CR-14.
 [imprimer] ou [Annuler] en cas d'erreur. »
 - Hors bilan : débit 0001 (engagement de financement) ou 0012 (aval, caution : garantie donnée en faveur de la clientèle), crédit 090
   (PCCI, comptes 00 et 090).
-- Frais à payer = montant × pourcentage + forfait, prélevés sur le Compte Epargne au profit du compte 727 (autres commissions).
+- Frais à payer = montant × pourcentage + forfait, prélevés sur le Compte Epargne au profit du compte 715, sous-compte du terme de l'engagement
+  (7152 court, 7151 moyen, 7150 long terme : PCCI, compte 71, « y compris les crédits hors bilan »).
 - Garantie saisie par l'agent (décision du porteur, 20/11/2026), bloquée sur le Compte Garanti.
 - L'engagement compte dans les risques du client : plafonds par client et des apparentés (Instr. BCC 002, art. 23, 25 à 29 ; loi 002/2002, art. 59 et 60).
 - Société de microfinance, entreprise de microcrédit : l'engagement d'une personne apparentée porte la référence de l'approbation préalable du Conseil
@@ -17,12 +18,14 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from .cloison import clause
+from .deblocage import terme
 from .bd import ErreurMetier, executer, lignes, une, valeur
 from .releves import client, entete
 from .services import compte_actif, comptes_du_tiers, cours, est_coopec, exiger, journee_courante, nouvelle_piece, poster, titulaire
 
 MOTIFS = {"echeance": "Échéance", "mainlevee": "Mainlevée", "mise_en_jeu": "Mise en jeu de la garantie"}
 TYPES = {"financement": ("Engagement de financement", "0001"), "aval": ("Aval", "0012"), "caution": ("Caution", "0012")}
+COMMISSION_TERME = {1: "7152", 2: "7151", 3: "7150"}    # PCCI, compte 715 : commissions sur crédits à court, moyen, long terme (terme : registre S21-2)
 
 
 def jour(u) -> date:
@@ -175,7 +178,7 @@ def enregistrer(u, p) -> dict:
     lg = [{"compte": compte, "contrat": k, "sens": "D", "devise": dv, "montant": m}, {"compte": "090", "contrat": k, "sens": "C", "devise": dv, "montant": m}]
     if frais:
         lg += [{"compte": ce["pcci"], "contrat": f"depot:{ce['id']}", "sens": "D", "devise": dv, "montant": frais},
-               {"compte": "727", "contrat": k, "sens": "C", "devise": dv, "montant": frais}]
+               {"compte": COMMISSION_TERME[terme(duree)], "contrat": k, "sens": "C", "devise": dv, "montant": frais}]
     eid = poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=f"{libelle} {ref}, {titulaire(tid)}", piece=nouvelle_piece(u, "OD", j),
                  evenement="engagement_signature", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=lg)
     bid = valeur("insert into blocage (compte_id, montant, motif, pose_par) values (%s, %s, %s, %s) returning id",

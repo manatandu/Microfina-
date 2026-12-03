@@ -5033,7 +5033,7 @@ const engagements = {
     const [libelle, compte] = TYPES_ENGAGEMENT[type!]!, k = `engagement:${ref}`;
     const ln = (c: string, sens: "D" | "C", v: number, contrat = k): Ligne => ({ compte: c, contrat, sens, devise: dv, montant: v, montantCdf: cdf(v, dv) });
     const lg = [ln(compte, "D", m), ln("090", "C", m)];
-    if (frais) lg.push(ln(ce.pcci, "D", frais, `depot:${ce.id}`), ln("727", "C", frais));
+    if (frais) lg.push(ln(ce.pcci, "D", frais, `depot:${ce.id}`), ln(["7152", "7151", "7150"][termeCredit(duree) - 1]!, "C", frais));   // PCCI, compte 715, sous-compte du terme
     const e = poster({ evenement: "engagement_signature", journal: "OD", journeeId: jourDeblocage().id, libelle: `${libelle} ${ref}, ${titulaire(E.tiers.find((t) => t.id === tid)!)}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
     let bid: number | null = null;
     if (garantie) { bid = prochain(E.blocages); E.blocages.push({ id: bid, compteId: cg.id, montant: garantie, motif: `Garantie de l'engagement par signature ${ref}`, debut: j, posePar: u.id, fin: "", levePar: null, motifLevee: "" }); }

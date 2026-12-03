@@ -3677,7 +3677,7 @@ describe("journée de guichet", () => {
     expect([c.statut, E.provisionsCredit.find((x) => x.creditId === cid && x.nature === "radiation")!.autorisationBccRef]).toEqual(["passe_en_perte", "BCC/2026/77"]);
   });
 
-  it("engagement par signature (S100, p. 121) : hors bilan 0012/090, frais au compte 727, garantie bloquée, plafond par client (Instr. BCC 002, art. 23 et 28 ; CR-22)", async () => {
+  it("engagement par signature (S100, p. 121) : hors bilan 0012/090, frais au compte 715 du terme (registre T340), garantie bloquée, plafond par client (Instr. BCC 002, art. 23 et 28 ; CR-22)", async () => {
     await journeeOuverte();
     await connecter("bkasongo");
     const b = await api.engagements.beneficiaire(1);
@@ -3706,7 +3706,7 @@ describe("journée de guichet", () => {
     expect(_etat().consentements.filter((c) => c.tiersId === 1 && c.commentaire.startsWith("Engagement")).map((c) => [c.code, c.dateDebut, c.dateFin, c.commentaire]))
       .toEqual([["CS-2026-0101", "2026-11-03", "", "Engagement par signature ES-001"]]);
     const solde = (n: string) => _etat().ecritures.flatMap((x) => x.lignes).filter((x) => x.compte.startsWith(n)).reduce((t, x) => t + (x.sens === "D" ? x.montant : -x.montant), 0);
-    expect([solde("0012"), solde("090"), solde("727")]).toEqual([50000000, -50000000, -e.frais]);
+    expect([solde("0012"), solde("090"), solde("7152"), solde("727")]).toEqual([50000000, -50000000, -e.frais, 0]);   // PCCI, compte 715 : 6 mois, court terme
     expect((await api.engagements.beneficiaire(1)).comptes.find((x) => x.id === ce.id)!.disponible).toBe(ce.disponible - e.frais - 200000);
     await expect(api.engagements.enregistrer(base)).rejects.toThrow("déjà utilisée");
     // Au-delà du plafond, l'accord préalable de la BCC, sa référence notée (Instr. BCC 002, art. 28, al. 2 ; registres S100-5, T321), comme le serveur
@@ -3715,9 +3715,12 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     const b2 = { ...base, reference: "ES-002", garantie: 0, consentementRef: "CS-2026-0102" };
     await expect(api.engagements.enregistrer(b2)).rejects.toThrow("Plafond par emprunteur");
-    expect((await api.engagements.enregistrer({ ...b2, accordBccRef: " BCC/2026/40 " })).accordBccRef).toBe("BCC/2026/40");
+    const e2 = await api.engagements.enregistrer({ ...b2, accordBccRef: " BCC/2026/40 " });
+    expect(e2.accordBccRef).toBe("BCC/2026/40");
     expect((await api.engagements.lister()).map((x) => x.accordBccRef)).toEqual(["BCC/2026/40", ""]);
     expect((_etat().incidents ?? []).filter((x) => x.description.endsWith("Référence BCC : BCC/2026/40")).length).toBe(1);
+    const e3 = await api.engagements.enregistrer({ ...b2, reference: "ES-003", consentementRef: "CS-2026-0103", duree: 24, accordBccRef: "BCC/2026/41" });
+    expect([solde("7151"), solde("7152"), solde("727")]).toEqual([-e3.frais, -e.frais - e2.frais, 0]);   // 24 mois : moyen terme, au 7151
   });
 
   it("engagement par signature d'une personne apparentée : accord préalable du Conseil d'administration, société de microfinance (Conformité C3, V024-3 ; Instr. BCC 51, art. 2 et 8), comme le serveur", async () => {
