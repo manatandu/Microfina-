@@ -6299,10 +6299,14 @@ function radiationsCr(au: string) {
   for (const c of E.credits.filter((x) => x.debloqueLe)) parTiers.set(c.tiersId, [...(parTiers.get(c.tiersId) ?? []), c]);
   const out: { type: string; objetId: number; date: string; tiersId: number; reference: string; montant: number | null; devise: string }[] = [];
   for (const [tid, cs] of parTiers) {
-    if (!cs.every((c) => c.statut === "solde" || c.statut === "passe_en_perte")) continue;
-    const fins = cs.map((c) => c.radieLe || E.remboursementsCredit.filter((r) => r.creditId === c.id).map((r) => r.date).sort().at(-1) || "").filter(Boolean).sort();
-    const fin = fins.at(-1);
-    if (!fin || E.engagementsSignature.some((e) => e.tiersId === tid && e.dateFin >= au)) continue;
+    // Art. 6 et art. 3, 9° (registre T277) : crédits tous soldés (un crédit passé en perte garde son encours), engagements tous terminés ;
+    // le délai court du dernier remboursement ou de la dernière fin d'engagement
+    if (!cs.every((c) => c.statut === "solde")) continue;
+    const es = E.engagementsSignature.filter((e) => e.tiersId === tid);
+    if (es.some((e) => !e.clotureLe)) continue;
+    const rb = cs.flatMap((c) => E.remboursementsCredit.filter((r) => r.creditId === c.id).map((r) => r.date)).sort().at(-1);
+    if (!rb) continue;
+    const fin = [rb, ...es.map((e) => e.clotureLe || e.dateFin)].sort().at(-1)!;
     const d = plusTroisAns(fin);
     if (d <= au) out.push({ type: "radiation", objetId: tid, date: d, tiersId: tid, reference: "", montant: null, devise: "" });
   }
@@ -6373,7 +6377,7 @@ const centraleRisques = {
       if (e.type === "remboursement") { const r = E.remboursementsCredit.find((x) => x.id === e.objetId)!, c = E.credits.find((x) => x.id === r.creditId)!;
         const apres = E.remboursementsCredit.some((x) => x.creditId === c.id && (x.date > r.date || (x.date === r.date && x.id > r.id)));
         if (c.statut === "solde" && !apres) libelle = "Remboursement total"; }
-      return [{ type: e.type, typeLibelle: libelle, objetId: e.objetId, date: e.date, enRetard: !dc && jour > e.date, tiersId: t.id, membre: t.numero, client: titulaire(t),
+      return [{ type: e.type, typeLibelle: libelle, objetId: e.objetId, date: e.date, enRetard: !dc && jour > e.date && e.type !== "radiation", tiersId: t.id, membre: t.numero, client: titulaire(t),
         reference: e.reference, montant: e.montant, devise: e.devise as string, declareLe: dc?.declareLe ?? "", referenceDeclaration: dc?.reference ?? "" }];
     });
   },

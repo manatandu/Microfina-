@@ -28,13 +28,15 @@ def plus_trois_ans(d: date) -> date:
 
 
 def radiations(i: int, au: date) -> list[dict]:
-    """Art. 6 : clients sans crédit ni engagement en cours, dont le dernier crédit est soldé ou passé en perte depuis au moins trois ans"""
+    """Art. 6 et art. 3, 9° : clients à encours nul depuis au moins trois ans, sans nouvel engagement. Tous leurs crédits sont soldés (un crédit passé en
+    perte garde son encours) et tous leurs engagements par signature ont pris fin ; le délai court du dernier remboursement ou de la dernière fin
+    d'engagement (registre T277)"""
     out = []
-    for r in lignes("""select c.tiers_id, max(coalesce(c.radie_le, (select max(r.date_reglement) from remboursement r where r.credit_id = c.id))) as fin
-                       from credit c where c.institution_id = %s and c.debloque_le is not null group by c.tiers_id
-                       having bool_and(c.statut in ('solde', 'passe_en_perte'))""", (i,)):
-        if not r["fin"] or valeur("select 1 from engagement_signature where tiers_id = %s and date_fin >= %s", (r["tiers_id"], au)):
-            continue
+    for r in lignes("""select c.tiers_id, greatest(max(rb.fin), (select max(coalesce(e.cloture_le, e.date_fin)) from engagement_signature e where e.tiers_id = c.tiers_id)) as fin
+                       from credit c left join lateral (select max(r.date_reglement) as fin from remboursement r where r.credit_id = c.id) rb on true
+                       where c.institution_id = %s and c.debloque_le is not null group by c.tiers_id
+                       having bool_and(c.statut = 'solde') and max(rb.fin) is not null
+                       and not exists (select 1 from engagement_signature e where e.tiers_id = c.tiers_id and e.cloture_le is null)""", (i,)):
         d = plus_trois_ans(r["fin"])
         if d <= au:
             out.append({"type": "radiation", "objet": r["tiers_id"], "d": d, "tiers": r["tiers_id"], "ref": "", "montant": None, "devise": ""})
@@ -151,7 +153,8 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
         if r["type"] == "remboursement" and valeur("""select c.statut = 'solde' and not exists (select 1 from remboursement x where x.credit_id = r.credit_id and (x.date_reglement, x.id) > (r.date_reglement, r.id))
                                                      from remboursement r join credit c on c.id = r.credit_id where r.id = %s""", (r["objet"],)):
             libelle = "Remboursement total"
-        sortie.append({"type": r["type"], "typeLibelle": libelle, "objetId": r["objet"], "date": r["d"].isoformat(), "enRetard": not dc and jour > r["d"],
+        sortie.append({"type": r["type"], "typeLibelle": libelle, "objetId": r["objet"], "date": r["d"].isoformat(),
+                       "enRetard": not dc and jour > r["d"] and r["type"] != "radiation",   # radiation facultative (« peuvent les radier », art. 6 ; T277)
                        "tiersId": r["tiers"], "membre": valeur("select numero from tiers where id = %s", (r["tiers"],)), "client": titulaire(r["tiers"]),
                        "reference": r["ref"] or "", "montant": r["montant"], "devise": r["devise"] or "",
                        "declareLe": dc["declare_le"].isoformat() if dc else "", "referenceDeclaration": dc["reference"] if dc else ""})

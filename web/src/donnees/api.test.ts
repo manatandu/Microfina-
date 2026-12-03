@@ -2787,6 +2787,26 @@ describe("journée de guichet", () => {
     await expect(api.centraleRisques.declarer({ evenements: [{ type: "impaye", objetId: cid * 10000 + 1 }], date: "2026-11-05", reference: "CR-IMP-2" })).rejects.toThrow("Événement inconnu");
   });
 
+  it("Centrale des risques : radiation à encours nul depuis trois ans, sans engagement en cours, jamais en retard (registre T277 ; Instr. BCC 05, annexe I, art. 6), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!;
+    E.remboursementsCredit.push({ id: 901, creditId: cid, ecritureId: 0, operationId: null, date: "2022-06-01", montant: 1000, repartition: { capital: 1000 }, modifie: false,
+      mandataire: "Moi-même", mode: "caisse", compteBancaireId: null, saisiPar: 3 });
+    c.statut = "solde";                                                   // crédit soldé le 01/06/2022
+    const rad = async (au: string) => { await connecter("jpmukendi"); return (await api.centraleRisques.evenements("2020-01-01", au)).filter((x) => x.type === "radiation").map((x) => [x.date, x.enRetard]); };
+    expect(await rad("2026-11-05")).toEqual([["2025-06-01", false]]);    // trois ans après, jamais en retard
+    arreterFondsPropres("2026-11-01", 100000000000);
+    await connecter("bkasongo");
+    const ce = (await api.engagements.beneficiaire(c.tiersId)).comptes.find((x) => x.devise === "CDF")!;
+    const e = await api.engagements.enregistrer({ tiersId: c.tiersId, reference: "ES-R1", type: "caution", description: "Caution", montant: 1000000, duree: 6,
+      compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-05", consultationCrRef: "CR-R1" });
+    expect(await rad("2030-12-31")).toEqual([]);                          // engagement en cours : pas de radiation
+    E.engagementsSignature.find((x) => x.id === e.id)!.clotureLe = "2023-06-01";
+    expect(await rad("2026-11-05")).toEqual([["2026-06-01", false]]);    // engagement terminé un an après le solde : la radiation recule d'autant
+    Object.assign(c, { statut: "passe_en_perte", radieLe: "2021-01-01" });
+    expect(await rad("2031-12-31")).toEqual([]);                          // crédit passé en perte : encours non nul, jamais radié
+  });
+
   it("Centrale des risques : un refus du service financier n'autorise rien, rien ne se déclare (registre T276), comme le serveur", async () => {
     const cid = await creditMisEnPlace();
     await connecter("lkabeya");

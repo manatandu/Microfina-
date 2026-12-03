@@ -4504,6 +4504,34 @@ def test_centrale_risques(clients, journee):
     assert caisse.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).status_code == 403
 
 
+def test_centrale_radiation(clients, journee):
+    """Registre T277 : radiation d'un client à encours nul depuis trois ans, sans engagement en cours (Instr. BCC 05, annexe I, art. 6 et art. 3, 9°).
+    Un crédit passé en perte garde son encours ; la radiation, facultative, n'est jamais « en retard »"""
+    from django.db import connection
+    chef, agent = clients["chef"], clients["agent"]
+    cid = credit_debloque(clients, journee)
+    k = T("0412-000318")
+    rad = lambda au: [(x["date"], x["enRetard"]) for x in chef.get(f"/api/conformite/centrale-risques?du=2020-01-01&au={au}", **H).json() if x["type"] == "radiation"]
+    r = clients["caisse"].post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), "mandataire": "Moi-même", "montant": 5000000, "coupures": {"20000": 2, "10000": 1}}, **H)
+    assert r.status_code == 200, r.content
+    with connection.cursor() as cur:                                     # crédit soldé le 01/06/2022
+        cur.execute("update remboursement set date_reglement = '2022-06-01' where credit_id = %s", (cid,))
+        cur.execute("update credit set statut = 'solde' where id = %s", (cid,))
+    assert rad("2026-11-05") == [("2025-06-01", False)]                  # trois ans après, jamais en retard
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    e = agent.post("/api/credit/engagements", {"tiersId": k, "reference": "ES-R1", "type": "caution", "description": "Caution", "montant": 1000000, "duree": 6,
+                                               "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-05", "consultationCrRef": "CR-R1"}, **H)
+    assert e.status_code == 200, e.content
+    assert rad("2030-12-31") == []                                       # engagement en cours : pas de radiation
+    with connection.cursor() as cur:                                     # engagement terminé un an après le solde : la radiation recule d'autant
+        cur.execute("update engagement_signature set cloture_le = '2023-06-01' where id = %s", (e.json()["id"],))
+    assert rad("2026-11-05") == [("2026-06-01", False)]
+    with connection.cursor() as cur:                                     # crédit passé en perte : encours non nul, jamais radié
+        cur.execute("update credit set statut = 'passe_en_perte', radie_le = '2021-01-01' where id = %s", (cid,))
+    assert rad("2031-12-31") == []
+
+
 def test_centrale_autorisation_refusee(clients, journee):
     """Registre T276 : un refus du service financier arrête le crédit ; rien n'est autorisé, rien ne se déclare (Instr. BCC 05, annexe I, art. 3, 6°)"""
     chef = clients["chef"]
