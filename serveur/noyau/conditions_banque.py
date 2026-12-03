@@ -9,7 +9,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from .bd import ErreurMetier, lignes
 from .depots_terme import TAUX_IRC_PHYSIQUE
 from .frais import FONDEMENTS
-from .produits_credit import CATEGORIES, PERIODICITES
+from .produits_credit import CATEGORIES, DESTINATIONS, PERIODICITES
 from .releves import entete
 from .services import exiger, journee_courante
 
@@ -24,7 +24,8 @@ def etat(u: dict) -> dict:
     j = journee_courante(u)
     per = dict(PERIODICITES)
     epargne = [{"code": r["code"], "libelle": r["libelle"], "devise": r["devise"].strip(), "categorie": r["categorie_compte"] or "", "soldeMinimum": r["solde_minimum"],
-                "retraitMaxJour": r["retrait_max_jour"], "calculInteret": bool(r["calcul_interet"]), "tenueCompte": r["tenue_compte"], "tauxInteret": _n(r["taux_interet"])}
+                "retraitMaxJour": r["retrait_max_jour"], "calculInteret": bool(r["calcul_interet"]), "tenueCompte": r["tenue_compte"], "tauxInteret": _n(r["taux_interet"]),
+                "tauxNegociable": bool(r["taux_negociable"])}   # V021-1 : taux du DAT, du produit, négociable ou non (registres T142, T358)
                for r in lignes("select * from produit_epargne where institution_id = %s and actif and not supprime order by code", (i,))]
     credit = []
     for r in lignes("select * from produit_credit where institution_id = %s and actif order by numero", (i,)):
@@ -32,6 +33,8 @@ def etat(u: dict) -> dict:
                        "modeCalcul": r["mode_calcul"] or "", "periodicite": per.get(r["periodicite"], r["periodicite"] or ""), "tauxDiffere": _n(r["taux_differe"]),
                        "penaliteRetard": _n(r["penalite_retard"]), "penaliteAnticipation": _n(r["penalite_anticipation"]),
                        "epargne": {"nature": r["epargne_nature"] or "", "valeur": _n(r["epargne_valeur"])}, "assurance": {"nature": r["assurance_nature"] or "", "valeur": _n(r["assurance_valeur"])},
+                       "solidarite": {"nature": r["solidarite_nature"] or "", "valeur": _n(r["solidarite_valeur"]),
+                                      "destination": DESTINATIONS.get(r["solidarite_destination"] or "", "")},   # V021-4 (registre T358)
                        "frais": [{"type": f["type_frais"], "nature": f["nature"], "valeur": float(f["valeur"])}
                                  for f in lignes("select * from produit_credit_frais where produit_id = %s order by id", (r["id"],))]})
     frais = []

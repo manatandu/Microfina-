@@ -640,6 +640,17 @@ describe("journée de guichet", () => {
     expect([f.operation, f.nature, f.fondement]).toEqual(["ADHESION", "Montant", "Part sociale (loi 002/2002, art. 22, 2°)"]);
     expect([f.part, e.frais.filter((x) => x.part).length]).toEqual([true, e.frais.filter((x) => x.libelle === "Part sociale standard").length]);   // publiée à part (SP01-4)
     expect(e.epargne.every((p) => "tauxInteret" in p)).toBe(true);   // le taux, pas « Oui » ou « Non » (Instr. BCC 40, art. 2)
+    // V021-1, V021-4 : taux du DAT, du produit, négociable ou non ; taux différé et fonds de solidarité (Instr. BCC 40, art. 2 et 6 ; registre T358), comme le serveur
+    for (const [numero, code, tauxNegociable] of [[6, "DAT6", true], [7, "DAT7", false]] as const)
+      await api.produitsEpargne.enregistrer({ numero, code, famille: "EPARGNE", libelle: code, devise: "CDF", soldeMinimum: 0, nbMaxComptes: 1, tauxInteret: "6",
+        operer: true, depotCheque: false, caution: false, nantissement: false, calculerInteret: true, soldeNegatif: false, repartitionGroupe: false, actif: true, tauxNegociable });
+    await api.produitsCredit.enregistrer(PRODUIT_CREDIT);
+    Object.assign(_etat().produitsCredit[0]!, { solidariteNature: "Taux", solidariteValeur: 1, solidariteDestination: "commun" });
+    const e2 = await api.conditionsBanque.etat();
+    expect(["DAT6", "DAT7"].map((c) => e2.epargne.find((p) => p.code === c)!.tauxNegociable)).toEqual([true, false]);
+    const p0 = e2.credit.find((p) => p.numero === String(_etat().produitsCredit[0]!.numero))!;
+    expect(p0.solidarite).toEqual({ nature: "Taux", valeur: 1, destination: "Mis en commun" });
+    expect("tauxDiffere" in p0).toBe(true);
   });
 
   it("V019-6 : barème des taux créditeurs et TEG du mois ; TEG moyen par catégorie, TEG individuels sans le client (Instr. BCC 38, art. 16 ; registre T357), comme le serveur", async () => {

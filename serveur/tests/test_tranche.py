@@ -4621,6 +4621,20 @@ def test_conditions_de_banque(clients, journee):
     assert (f["operation"], f["nature"], f["fondement"]) == ("ADHESION", "Montant", "Part sociale (loi 002/2002, art. 22, 2°)")
     assert f["part"] is True and all(not x["part"] for x in e["frais"] if x["libelle"] != "Part sociale standard")   # publiée à part (registre SP01-4)
     assert all("tauxInteret" in p for p in e["epargne"])                                                      # le taux, pas « Oui » ou « Non » (Instr. BCC 40, art. 2)
+    # V021-1, V021-4 : taux du DAT, du produit, négociable ou non ; taux différé et fonds de solidarité des produits de crédit (Instr. BCC 40, art. 2 et 6 ; registre T358)
+    chef = clients["chef"]
+    for numero, code, negociable in ((6, "DAT6", True), (7, "DAT7", False)):
+        assert chef.post("/api/produits-epargne", {"numero": numero, "code": code, "famille": "EPARGNE", "libelle": code, "devise": "CDF", "soldeMinimum": 0, "nbMaxComptes": 1,
+                         "tauxInteret": "6", "operer": True, "depotCheque": False, "caution": False, "nantissement": False, "calculerInteret": True, "soldeNegatif": False,
+                         "repartitionGroupe": False, "actif": True, "tauxNegociable": negociable}, **H).status_code == 200
+    assert chef.post("/api/produits-credit", {**PRODUIT, "numero": "L001", "nom": "L001", "solidariteNature": "Taux", "solidariteValeur": 1, "solidariteDestination": "membre"}, **H).status_code == 200
+    assert chef.post("/api/produits-credit", {**PRODUIT, "numero": "L002", "nom": "L002"}, **H).status_code == 200
+    e = chef.get("/api/parametrage/conditions-banque", **H).json()
+    d = {p["code"]: p["tauxNegociable"] for p in e["epargne"]}
+    assert (d["DAT6"], d["DAT7"]) == (True, False)
+    c = {p["nom"]: p for p in e["credit"]}
+    assert c["L001"]["solidarite"] == {"nature": "Taux", "valeur": 1.0, "destination": "Rendu au membre"} and c["L001"]["tauxDiffere"] is not None
+    assert c["L002"]["solidarite"]["valeur"] in (None, 0.0) and c["L002"]["solidarite"]["destination"] in ("", "Rendu au membre")
 
 
 def test_retenues_a_reverser(clients, journee):

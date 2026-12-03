@@ -6153,11 +6153,13 @@ const conditionsBanque = {
     const per = Object.fromEntries(fixeCredit("periodicites").map((r) => [String(r.code), String(r.libelle)]));
     const epargne = E.produits.filter((p) => p.actif && !p.supprime).sort((a, b) => a.code.localeCompare(b.code)).map((p) => ({ code: p.code, libelle: p.libelle, devise: p.devise,
       categorie: p.categorie ?? "", soldeMinimum: p.soldeMinimum, retraitMaxJour: p.retraitMaxJour, calculInteret: p.calculerInteret, tenueCompte: p.tenueCompte,
-      tauxInteret: p.tauxInteret === undefined || p.tauxInteret === null || String(p.tauxInteret) === "" ? null : Number(String(p.tauxInteret).replace(",", ".")) }));
+      tauxInteret: p.tauxInteret === undefined || p.tauxInteret === null || String(p.tauxInteret) === "" ? null : Number(String(p.tauxInteret).replace(",", ".")),
+      tauxNegociable: !!p.tauxNegociable }));   // V021-1 (registres T142, T358)
     const credit = E.produitsCredit.filter((p) => p.actif !== false).sort((a, b) => String(a.numero).localeCompare(String(b.numero))).map((p) => ({ numero: String(p.numero ?? ""), nom: String(p.nom ?? ""),
       devise: String(p.devise ?? ""), tauxInteret: nb(p.tauxInteret), typeInteret: String(p.typeInteret ?? ""), modeCalcul: String(p.modeCalcul ?? ""),
       periodicite: per[String(p.periodicite ?? "")] ?? String(p.periodicite ?? ""), tauxDiffere: nb(p.tauxDiffere), penaliteRetard: nb(p.penaliteRetard), penaliteAnticipation: nb(p.penaliteAnticipation),
       epargne: { nature: String(p.epargneNature ?? ""), valeur: nb(p.epargneValeur) }, assurance: { nature: String(p.assuranceNature ?? ""), valeur: nb(p.assuranceValeur) },
+      solidarite: { nature: String(p.solidariteNature ?? ""), valeur: nb(p.solidariteValeur), destination: OPTIONS_PRODUIT_CREDIT.destinations[String(p.solidariteDestination ?? "")] ?? "" },   // V021-4 (registre T358)
       frais: p.frais.map((f) => ({ type: f.typeFrais, nature: f.nature, valeur: f.valeur })) }));
     const frais = E.frais.flatMap((f) => [...E.paramOperations.filter((x) => x.fraisId === f.id).map((x) => ({ x, pour: x.sousType })), ...E.paramAdhesion.filter((x) => x.fraisId === f.id).map((x) => ({ x, pour: x.typeMembre }))]
       .map(({ x, pour }) => ({ libelle: f.libelle, operation: f.typeOperation, pour, nature: x.nature, valeur: x.valeur, part: f.fondement === "part_sociale", fondement: FONDEMENTS_FRAIS[f.fondement ?? ""] ?? "À renseigner", autorisationBcc: f.autorisationBcc ?? "" })));
