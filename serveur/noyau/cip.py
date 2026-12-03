@@ -11,7 +11,8 @@ from .fuseau import jour_agence
 
 TYPES = {"ouverture_compte": "Ouverture de compte", "cloture_compte": "Clôture de compte", "nouveau_client": "Nouveau client", "modification_client": "Client modifié",
          "saisie_blocage": "Saisie, blocage ou avis à tiers détenteur", "incident_paiement": "Incident de paiement",
-         "regularisation_incident": "Régularisation d'un incident de paiement"}
+         "regularisation_incident": "Régularisation d'un incident de paiement", "interdiction_judiciaire": "Interdiction judiciaire",
+         "levee_interdiction_judiciaire": "Levée d'une interdiction judiciaire"}
 # Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur déclarés immédiatement ; les blocages en garantie d'un crédit
 # ou d'un engagement par signature sont des sûretés, pas des mesures conservatoires : ils n'entrent pas
 HORS_GARANTIE = """b.garantie_de is null and not exists (select 1 from engagement_signature e where e.blocage_id = b.id
@@ -68,6 +69,13 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       union all
       select 'regularisation_incident', i.id, i.regularise_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null """ + INCIDENT + """
         and i.regularise_le between %(du)s and %(au)s
+      union all
+      select 'interdiction_judiciaire', x.id, jour_agence(x.notee_le), x.tiers_id, t.numero, null, null, null, null from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
+        where x.institution_id = %(i)s and jour_agence(x.notee_le) between %(du)s and %(au)s
+      union all
+      select 'levee_interdiction_judiciaire', x.id, jour_agence(x.mainlevee_notee_le), x.tiers_id, t.numero, null, null, null, null
+        from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
+        where x.institution_id = %(i)s and x.mainlevee_notee_le is not null and jour_agence(x.mainlevee_notee_le) between %(du)s and %(au)s
       order by 3, 1, 2""", p)
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     j = journee_courante(u)
@@ -123,7 +131,9 @@ def declarer(u: dict, d: dict) -> list[dict]:
                "saisie_blocage": "select jour_agence(b.debut) from blocage b join compte_depot c on c.id = b.compte_id where b.id = %s and c.institution_id = %s and "
                                  + HORS_GARANTIE,
                "incident_paiement": "select constate_le from incident where id = %s and institution_id = %s and type = 'incident_paiement'",
-               "regularisation_incident": "select regularise_le from incident where id = %s and institution_id = %s and type = 'incident_paiement'"}[type_]
+               "regularisation_incident": "select regularise_le from incident where id = %s and institution_id = %s and type = 'incident_paiement'",
+               "interdiction_judiciaire": "select jour_agence(notee_le) from interdiction_judiciaire where id = %s and institution_id = %s",
+               "levee_interdiction_judiciaire": "select jour_agence(mainlevee_notee_le) from interdiction_judiciaire where id = %s and institution_id = %s"}[type_]
         de = valeur(sql, (oid, u["institution_id"]))
         if not de:
             raise ErreurMetier("Événement inconnu.")

@@ -412,6 +412,8 @@ def rembourser_epargne(u, cid: int, p) -> dict:
     ordre = (p or {}).get("ordreClient").strip() if isinstance((p or {}).get("ordreClient"), str) else ""
     if not ordre:
         raise ErreurMetier("À remplir : Ordre du client (Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client).")
+    from .interdictions import refuser
+    refuser(u, c["tiers_id"])                                        # loi 18/019, art. 91
     m = (p or {}).get("montant")
     if isinstance(m, int) and not isinstance(m, bool) and m > k["disponible"]:
         raise ErreurMetier("Montant à payer : plus que le solde disponible du compte.")

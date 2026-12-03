@@ -193,6 +193,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "conformite.leverGel": [
 "SC01"
 ],
+"conformite.leverInterdiction": [
+"S46"
+],
 "conformite.mettreEnAttente": [
 "SC01"
 ],
@@ -200,6 +203,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "SC02"
 ],
 "conformite.noterIcu": [
+"S46"
+],
+"conformite.noterInterdiction": [
 "S46"
 ],
 "conformite.rapprocherListesGel": [

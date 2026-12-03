@@ -3690,6 +3690,74 @@ describe("journée de guichet", () => {
     expect(_etat().ecritures.flatMap((e) => e.lignes).filter((l) => l.compte.startsWith("421")).reduce((t, l) => t + (l.sens === "D" ? l.montant : -l.montant), 0)).toBe(40000);
     expect(await soldeCdfGrandLivre()).toBe(0);
   });
+
+  it("interdiction judiciaire (loi 18/019, art. 91 ; Instr. BCC 52, art. 10) : notée sur la fiche, ordres du client refusés tant qu'elle court, notification et levée à la CIP", async () => {
+    await journeeOuverte();
+    const k0 = compteDe("0412-000318", "CDF"), r0 = compteDe("0412-000319", "CDF");
+    await connecter("bkasongo");
+    const b = { prononceeLe: "2026-10-20", dureeAns: 3, reference: "RP 145/2026" };
+    await expect(api.conformite.noterInterdiction(k0.tid, {})).rejects.toThrow("À remplir : Interdiction judiciaire prononcée le, Durée (ans), Référence.");
+    await expect(api.conformite.noterInterdiction(k0.tid, { ...b, dureeAns: 1 })).rejects.toThrow("de deux à cinq ans");
+    await expect(api.conformite.noterInterdiction(k0.tid, { ...b, dureeAns: 6 })).rejects.toThrow("de deux à cinq ans");
+    await expect(api.conformite.noterInterdiction(k0.tid, { ...b, prononceeLe: "2026-11-06" })).rejects.toThrow("journée ouverte");
+    expect(await api.conformite.noterInterdiction(k0.tid, b)).toMatchObject({ prononceeLe: "2026-10-20", dureeAns: 3, reference: "RP 145/2026", enCours: true });
+    await expect(api.conformite.noterInterdiction(k0.tid, b)).rejects.toThrow("déjà en cours");
+    expect([(await api.tiers.lire(k0.tid))!.interdiction!.enCours, (await api.tiers.lire(r0.tid))!.interdiction]).toEqual([true, null]);
+    await connecter("engalula");
+    await expect(api.conformite.noterInterdiction(r0.tid, b)).rejects.toThrow("Droit manquant");
+    await connecter("plumbala");
+    const msg = "Client 0412-000318 : interdiction judiciaire en cours, il ne peut établir ni ordre de virement ni autorisation de prélèvement (loi 18/019, art. 91).";
+    const cc = { onglet: "dav", emetteurId: k0.c.id, recepteurId: r0.c.id, montant: 2000, ordreClient: "Ordre de virement du 05/11/2026" };
+    const v = { type: "prelevement", date: "2026-11-05", compteDepotId: k0.c.id, ordreClient: "Clause 4", lignes: [{ compte: "72700000", libelle: "Commission", montant: 500 }] };
+    const dom = { mode: "domiciliation", compteInstitutionId: k0.c.id, total: 3000, ordreClient: "Convention n° 12", lignes: [{ compteDepotId: r0.c.id, montant: 3000, commission: 0 }] };
+    const pa = { mode: "prelevement", compteInstitutionId: r0.c.id, lignes: [{ compteDepotId: k0.c.id, montant: 1500, autorisation: "AP-2026-031" }] };
+    const essais = [() => api.operationsCompta.enregistrerCompteACompte({ cle: cle(), ...cc }), () => api.operationsCompta.enregistrerVirement({ cle: cle(), ...v }),
+      () => api.operationsCompta.enregistrerMensuel({ cle: cle(), ...dom }), () => api.operationsCompta.enregistrerMensuel({ cle: cle(), ...pa })];
+    for (const f of essais) await expect(f()).rejects.toThrow(msg);
+    expect((await api.operationsCompta.enregistrerVirement({ cle: cle(), type: "virement", compteDepotId: k0.c.id, lignes: [{ compte: "61000000", libelle: "Intérêts", montant: 300 }] })).credit).toBe(300);
+    expect((await api.operationsCompta.enregistrerCompteACompte({ cle: cle(), ...cc, emetteurId: r0.c.id, recepteurId: k0.c.id })).montant).toBe(2000);   // le client reste bénéficiaire
+    await connecter("bkasongo");
+    await expect(api.conformite.leverInterdiction(k0.tid, {})).rejects.toThrow("À remplir : Mainlevée le, Référence.");
+    await expect(api.conformite.leverInterdiction(k0.tid, { mainleveeLe: "2026-10-19", reference: "Arrêt 12" })).rejects.toThrow("précède");
+    await expect(api.conformite.leverInterdiction(k0.tid, { mainleveeLe: "2026-11-06", reference: "Arrêt 12" })).rejects.toThrow("journée ouverte");
+    await expect(api.conformite.leverInterdiction(r0.tid, { mainleveeLe: "2026-11-05", reference: "x" })).rejects.toThrow("Aucune interdiction");
+    expect(await api.conformite.leverInterdiction(k0.tid, { mainleveeLe: "2026-11-05", reference: "Arrêt 12" })).toMatchObject({ mainleveeLe: "2026-11-05", mainleveeReference: "Arrêt 12", enCours: false });
+    await expect(api.conformite.leverInterdiction(k0.tid, { mainleveeLe: "2026-11-05", reference: "Arrêt 12" })).rejects.toThrow("Aucune interdiction");
+    await connecter("plumbala");
+    for (const f of essais) expect((await f()).id).toBeGreaterThan(0);
+    await connecter("bkasongo");
+    expect(await api.conformite.noterInterdiction(k0.tid, { ...b, prononceeLe: "2026-11-05", dureeAns: 2 })).toMatchObject({ enCours: true });   // une nouvelle, après la levée
+    await connecter("jpmukendi");
+    const l = (await api.conformite.cip("2026-11-01", "2026-11-30")).filter((e) => ["interdiction_judiciaire", "levee_interdiction_judiciaire"].includes(e.type));
+    expect(l.map((e) => [e.type, e.typeLibelle, e.membre, e.date, e.echeance]).sort()).toEqual([
+      ["interdiction_judiciaire", "Interdiction judiciaire", "0412-000318", "2026-11-05", "2026-11-09"],
+      ["interdiction_judiciaire", "Interdiction judiciaire", "0412-000318", "2026-11-05", "2026-11-09"],
+      ["levee_interdiction_judiciaire", "Levée d'une interdiction judiciaire", "0412-000318", "2026-11-05", "2026-11-09"]]);
+    const j = _etat().interdictionsJudiciaires![0]!.id;
+    await api.conformite.declarerCip({ evenements: [{ type: "interdiction_judiciaire", objetId: j }, { type: "levee_interdiction_judiciaire", objetId: j }], date: "2026-11-05", reference: "CIP-J1" });
+  });
+
+  it("interdiction judiciaire (loi 18/019, art. 91) : prélèvement S53 et remboursement par prélèvement (S106) refusés", async () => {
+    const cid = await creditDebloque();
+    await connecter("jpmukendi");
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
+      compte: "56010002", numeroBancaire: "R-CDF-1", devise: "CDF" });
+    await connecter("plumbala");
+    const tid = _etat().credits.find((x) => x.id === cid)!.tiersId;
+    const k = (await api.remboursementsCredit.comptesClient(tid)).find((x) => x.devise === "CDF" && x.disponible >= 1000)!;
+    const s53 = { type: "prelevement_client" as const, date: "2026-11-05", compteBancaireId: (await api.banqueOperations.lire()).comptes[0]!.id, compteDepotId: k.id, libelle: "Facture",
+      montant: 1000, ordreClient: "Ordre écrit du 05/11/2026", ...PARTIES };
+    await connecter("bkasongo");
+    await api.conformite.noterInterdiction(tid, { prononceeLe: "2026-11-01", dureeAns: 5, reference: "RP 9/2026" });
+    await connecter("plumbala");
+    await expect(api.banqueOperations.enregistrerVirement({ ...s53, cle: cle() })).rejects.toThrow("interdiction judiciaire en cours");
+    await expect(api.remboursementsCredit.rembourserEpargne(cid, { mandataire: "Moi-même", compteId: k.id, montant: 1000, ordreClient: "Ordre écrit" })).rejects.toThrow("(loi 18/019, art. 91)");
+    await connecter("bkasongo");
+    await api.conformite.leverInterdiction(tid, { mainleveeLe: "2026-11-05", reference: "Arrêt 3" });
+    await connecter("plumbala");
+    expect((await api.banqueOperations.enregistrerVirement({ ...s53, cle: cle() })).type).toBe("prelevement_client");
+  });
   it("factures des fournisseurs (S107, p. 124 à 128 et 147 à 153) : commande et tranches, facture, visa, validation, règlement par chèque et en espèces (S141), déclaration de taxe (S108)", async () => {
     sansDonneesDemo();
     const { j, s } = await journeeOuverte();

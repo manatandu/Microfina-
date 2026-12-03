@@ -377,8 +377,12 @@ def groupe_creer(request, corps: dict = Body(...)):
 
 @api.get("/tiers/{tid}")
 def tiers_lire(request, tid: int):
-    u(request)
-    return s.lire_tiers(tid)
+    qui = u(request)
+    t = s.lire_tiers(tid)
+    if t:
+        from . import interdictions
+        t["interdiction"] = interdictions.de_tiers(qui, tid)          # loi 18/019, art. 91
+    return t
 
 
 @api.post("/tiers")
@@ -3327,6 +3331,18 @@ def conformite_cip_consultation(request, corps: dict = Body(...)):
 @api.post("/conformite/cip/icu/{tid}")
 def cip_icu(request, tid: int, corps: dict = Body(...)):
     return cip.noter_icu(u(request), tid, corps)
+
+
+@api.post("/conformite/cip/interdictions/{tid}")
+def cip_interdiction(request, tid: int, corps: dict = Body(...)):
+    from . import interdictions                                           # loi 18/019, art. 91 ; Instr. BCC 52, art. 10
+    return interdictions.noter(u(request), tid, corps)
+
+
+@api.post("/conformite/cip/interdictions/{tid}/mainlevee")
+def cip_interdiction_mainlevee(request, tid: int, corps: dict = Body(...)):
+    from . import interdictions
+    return interdictions.mainlevee(u(request), tid, corps)
 
 
 # ---------- Écart E07 : plaintes (Instr. BCC 39) ----------

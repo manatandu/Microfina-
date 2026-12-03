@@ -167,6 +167,13 @@ export interface Tiers {
   emancipationReference?: string; representantLegal?: string;   // écart E18 : mineur (Code de la famille, art. 219, 221, 289)
   membresSolidaires?: number[];   // plan 3.12 : membres d'un groupement solidaire, fiches existantes (saisie seulement, lus par groupes.duTiers)
   icu?: string;   // écart E06 : identifiant client unique de la BCC (Instr. BCC 52, art. 13)   // écart E05 : décision d'admission (loi 002/2002, art. 22, 6°)
+  interdiction?: { id: number; prononceeLe: string; dureeAns: number; reference: string; mainleveeLe: string; mainleveeReference: string; enCours: boolean } | null;   // lecture de la fiche (loi 18/019, art. 91)
+}
+
+/** Interdiction judiciaire d'émettre ou de se faire délivrer un instrument de paiement (loi 18/019, art. 89 à 92 ; Instr. BCC 52, art. 10) */
+export interface InterdictionJudiciaire {
+  id: number; tiersId: number; prononceeLe: string; dureeAns: number; reference: string; noteeLe: string; noteePar: number;
+  mainleveeLe?: string; mainleveeReference?: string; mainleveePar?: number; mainleveeNoteeLe?: string;
 }
 
 export interface CompteDepot {
@@ -454,6 +461,7 @@ export interface Etat {
   journalActivite?: { id: number; le: string; utilisateurId: number; login: string; agenceId: number | null; activite: string }[];   // registre T269
   impressions?: { document: string; objet: number; exemplaire: number; par: number; le: string }[];   // point bloquant B12 : original puis duplicatas (registre T215)
   declarationsCip: { type: string; objetId: number; dateEvenement: string; declareLe: string; reference: string; declarePar: number }[];
+  interdictionsJudiciaires?: InterdictionJudiciaire[];   // loi 18/019, art. 91
   consultationsSrcc?: { compteId: number; consulteLe: string; reponse: string; par: number }[];   // registre E06-2 (Instr. BCC 52, art. 13)   // écart E06   // S46, S42, S43
   banques: { id: number; code: string; libelle: string; compteLiaison: string; adresse: string }[];   // S58
   budget: Record<string, LigneBudget[]>;

@@ -748,6 +748,33 @@ const TITRES_MODIFICATION = { physique: "Modification : personne physique", mora
 /** Signataire ou membre déjà enregistré : gardé tel quel, avec ses images, ou retiré */
 const gardeRepresentant = ({ photo, specimen, ...r }: Tiers["signataires"][number]): RepresentantSaisi => ({ ...r, existant: { photo, specimen } });
 
+/** Interdiction judiciaire d'émettre ou de se faire délivrer un instrument de paiement, notée sur la fiche (loi 18/019, art. 91 ; Instr. BCC 52, art. 10) */
+function InterdictionJudiciaire({ t, x, setX, setBoite }: { t: Tiers; x: Tiers["interdiction"]; setX: (v: Tiers["interdiction"]) => void; setBoite: (b: Boite) => void }) {
+  const [le, setLe] = useState(""), [duree, setDuree] = useState(""), [ref, setRef] = useState("");
+  const [levee, setLevee] = useState(""), [refLevee, setRefLevee] = useState("");
+  const confirmer = (faire: () => Promise<Tiers["interdiction"]>) => setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
+    try { setX(await faire()); setLe(""); setDuree(""); setRef(""); setLevee(""); setRefLevee(""); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+    catch (e) { setBoite({ type: "erreur", message: message(e) }); }
+  } });
+  if (x?.enCours) return <>
+    <Champ libelle="Interdiction judiciaire prononcée le :">{(p) => <Lecture {...p} value={x.prononceeLe} />}</Champ>
+    <Champ libelle="Durée (ans) :">{(p) => <Lecture {...p} value={String(x.dureeAns)} />}</Champ>
+    <Champ libelle="Référence :">{(p) => <Lecture {...p} value={x.reference} />}</Champ>
+    <ChampDate libelle="Mainlevée le : *" valeur={levee} onChange={setLevee} />
+    <Champ libelle="Référence : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={refLevee} onChange={(e) => setRefLevee(e.target.value)} />}</Champ>
+    <div className="actions-onglets"><button className="bouton secondaire" type="button"
+      onClick={() => confirmer(() => api.conformite.leverInterdiction(t.id, { mainleveeLe: levee, reference: refLevee }))}>Mainlevée</button></div>
+  </>;
+  return <>
+    <ChampDate libelle="Interdiction judiciaire prononcée le : *" valeur={le} onChange={setLe} />
+    <Champ libelle="Durée (ans) : *">{(p) => <input {...p} className="saisie code court" inputMode="numeric" autoComplete="off" value={duree}
+      onChange={(e) => /^\d?$/.test(e.target.value.trim()) && setDuree(e.target.value.trim())} />}</Champ>
+    <Champ libelle="Référence : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={ref} onChange={(e) => setRef(e.target.value)} />}</Champ>
+    <div className="actions-onglets"><button className="bouton secondaire" type="button"
+      onClick={() => confirmer(() => api.conformite.noterInterdiction(t.id, { prononceeLe: le, dureeAns: duree ? Number(duree) : undefined, reference: ref }))}>Noter</button></div>
+  </>;
+}
+
 /** Mise à jour : la même fiche que « Nouveau membre », ouverte en modification depuis la fiche du membre ; Enregistrer et Annuler (plan d'allègement, point 3.2).
  *  La modification reste validée par une autre personne (Membres à viser, 3.6). */
 export function MiseAJourClient() {
@@ -765,6 +792,7 @@ export function MiseAJourClient() {
   const [images, setImages] = useState<Images>({});
   const [apparente, setApparente] = useState("");
   const [icu, setIcu] = useState("");   // identifiant client unique donné par la BCC (Instr. BCC 52, art. 13 ; plan 3.16)
+  const [interdiction, setInterdiction] = useState<Tiers["interdiction"]>(null);   // loi 18/019, art. 91
   const [onglet, setOnglet] = useState(0);
   const [recherche, setRecherche] = useState(false);
   const [boite, setBoite] = useState<Boite | null>(null);
@@ -786,9 +814,10 @@ export function MiseAJourClient() {
     setListe((x.type === "groupe" ? x.membres : x.signataires).map(gardeRepresentant));
     setLiees(await lire(x.liees)); setEffectifs(await lire(x.beneficiairesEffectifs ?? []));
     setSolidaires(x.type === "groupe" ? await lire((await api.groupes.duTiers(x.id)).map((m) => m.tiersId)) : []);
+    setInterdiction((await api.tiers.lire(x.id))?.interdiction ?? null);
     setControles(Object.fromEntries((x.beneficiairesEffectifs ?? []).map((id, i) => [id, x.controleEffectifs?.[i] ?? CONTROLE_VIDE])));
   }
-  function vider() { setT(null); setF(null); setSolidaires([]); setLiees([]); setEffectifs([]); setControles({}); setListe([]); setImages({}); setOnglet(0); }
+  function vider() { setT(null); setF(null); setInterdiction(null); setSolidaires([]); setLiees([]); setEffectifs([]); setControles({}); setListe([]); setImages({}); setOnglet(0); }
   function terminer() {
     if (!t || !f) { setBoite({ type: "erreur", message: "Rechercher d'abord le membre." }); return; }
     const d = { ...f, liees: liees.map((x) => x.id), ...(t.type === "morale" ? { beneficiairesEffectifs: effectifs.map((x) => x.id), controleEffectifs: versControles(effectifs, controles) } : {}) };
@@ -843,6 +872,7 @@ export function MiseAJourClient() {
                 </div>
                 <div className="pile">
                   <Champ libelle="ICU (BCC) :">{(p) => <input {...p} className="saisie code" autoComplete="off" value={icu} onChange={(e) => setIcu(e.target.value)} />}</Champ>
+                  <InterdictionJudiciaire key={t.id} t={t} x={interdiction} setX={setInterdiction} setBoite={setBoite} />
                   <SuiviCommercial f={f} maj={maj} ctx={ctx} zoneRequise={genre === "morale"} />
                 </div>
               </div>

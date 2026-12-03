@@ -10,7 +10,7 @@ import {
   type ChequeClient, type ChequeInstitution, type Chequier, type DepotTerme, type ImmoBien, type PaieEmploye, type BulletinPaie, type PlanEpargne, type ClotureCompte, type RuptureDat, type Examen, type Plainte, type Emprunt, type Operation, type OperationBanque, type OperationCompta, type LigneOc, type ChargeFacture, type CommandeFournisseur, type FactureFournisseur, type ReglementFournisseur, type TypeOperationBanque, type Role, type SessionCaisse, type Tiers, type Utilisateur,
   type Representant, type Frais, type ParamFrais, type ParamAdhesion, type CompteInstitution, type OptionsCompte,
   type RegleNumerotation, type RegleNumeroCompte, type Produit, type AgentAgence, type ProduitEpargne, type LigneLieu, type NiveauLieu, type LigneBudget, type CriteresAtypiques, type GelAvoirs,
-  type AnalyseFinanciere, type DemandeCredit, type CreditPret, type GarantieCredit, type NantissementMateriel, type RemboursementCredit, type VisaCredit, type BalanceAgee, type Adresse, type Procuration, type DonneurOrdre, type BeneficiaireVirement,
+  type AnalyseFinanciere, type DemandeCredit, type CreditPret, type GarantieCredit, type NantissementMateriel, type RemboursementCredit, type VisaCredit, type BalanceAgee, type Adresse, type Procuration, type DonneurOrdre, type BeneficiaireVirement, type InterdictionJudiciaire,
 } from "./types";
 import { DROITS_LECTURES, DROITS_METHODES } from "./droits.gen";
 import registreEcrans from "../ecrans/registre.json";
@@ -906,7 +906,7 @@ function modifierPhysique(t: Tiers, d: NouveauTiers, ctx: CtxControle) {
 }
 
 const tiers = {
-  lire: (id: number) => E.tiers.find((t) => t.id === id) ?? null,
+  lire: (id: number): Tiers | null => { const t = E.tiers.find((x) => x.id === id); return t ? { ...t, interdiction: interdictions.deTiers(id) } : null; },
   rechercher(q: string): Tiers[] {
     const t = q.trim().toLowerCase();
     if (!t) return [];
@@ -1790,6 +1790,49 @@ function ordreDuClient(v: unknown, texte = ORDRE_DEPOT): string {
   return ordre;
 }
 /** Loi 18/019, art. 42 et 58 : le prélèvement s'exécute sur l'autorisation de prélèvement émise par le payeur. Comme noyau/virements.py. */
+/** Interdiction judiciaire (loi 18/019, art. 89 à 92 ; Instr. BCC 52, art. 10). Art. 91 : incapacité d'établir ou de se faire délivrer un instrument de paiement ;
+ *  deux à cinq ans ; sans mainlevée, la faculté revient cinq ans après le prononcé. Mêmes règles que serveur/noyau/interdictions.py */
+const interdictions = {
+  jour: () => journees.courante()?.date ?? aujourdhui(),
+  fin: (le: string) => { const a = Number(le.slice(0, 4)) + 5, md = le.slice(5) === "02-29" ? "02-28" : le.slice(5); return `${a}-${md}`; },
+  derniere: (tid: number) => [...(E.interdictionsJudiciaires ?? [])].filter((x) => x.tiersId === tid).sort((a, b) => b.prononceeLe.localeCompare(a.prononceeLe) || b.id - a.id)[0],
+  court(x: InterdictionJudiciaire | undefined, j: string) { return !!x && x.prononceeLe <= j && j < interdictions.fin(x.prononceeLe) && !(x.mainleveeLe && x.mainleveeLe <= j); },
+  deTiers(tid: number) {
+    const x = interdictions.derniere(tid);
+    return x ? { id: x.id, prononceeLe: x.prononceeLe, dureeAns: x.dureeAns, reference: x.reference, mainleveeLe: x.mainleveeLe ?? "", mainleveeReference: x.mainleveeReference ?? "",
+      enCours: interdictions.court(x, interdictions.jour()) } : null;
+  },
+  /** Aucun ordre de virement ni autorisation de prélèvement d'un client frappé d'interdiction judiciaire (art. 91) */
+  refuser(tid: number) {
+    if (interdictions.court(interdictions.derniere(tid), interdictions.jour()))
+      throw new ErreurMetier(`Client ${E.tiers.find((t) => t.id === tid)?.numero ?? ""} : interdiction judiciaire en cours, il ne peut établir ni ordre de virement ni autorisation de prélèvement (loi 18/019, art. 91).`);
+  },
+  noter(tid: number, d: { prononceeLe?: string; dureeAns?: number; reference?: string }) {
+    const u = exiger();
+    if (!E.tiers.some((t) => t.id === tid)) throw new ErreurMetier("Client introuvable.");
+    const le = /^\d{4}-\d{2}-\d{2}$/.test(d.prononceeLe ?? "") ? d.prononceeLe! : "", ref = (d.reference ?? "").trim(), duree = Number.isInteger(d.dureeAns) ? d.dureeAns! : null;
+    const manque = ([["Interdiction judiciaire prononcée le", !!le], ["Durée (ans)", duree !== null], ["Référence", !!ref]] as const).filter(([, ok]) => !ok).map(([n]) => n);
+    if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
+    if (duree! < 2 || duree! > 5) throw new ErreurMetier("Durée (ans) : de deux à cinq ans (loi 18/019, art. 91).");
+    const j = interdictions.jour();
+    if (le > j) throw new ErreurMetier("La date du prononcé ne peut pas dépasser la journée ouverte.");
+    if (interdictions.court(interdictions.derniere(tid), j)) throw new ErreurMetier("Une interdiction judiciaire est déjà en cours pour ce client.");
+    const l = (E.interdictionsJudiciaires ??= []);
+    l.push({ id: prochain(l), tiersId: tid, prononceeLe: le, dureeAns: duree!, reference: ref, noteeLe: j, noteePar: u.id });
+    enregistrer(); return interdictions.deTiers(tid);
+  },
+  mainlevee(tid: number, d: { mainleveeLe?: string; reference?: string }) {
+    const u = exiger(), x = interdictions.derniere(tid);
+    if (!x || x.mainleveeLe) throw new ErreurMetier("Aucune interdiction judiciaire à lever pour ce client.");
+    const le = /^\d{4}-\d{2}-\d{2}$/.test(d.mainleveeLe ?? "") ? d.mainleveeLe! : "", ref = (d.reference ?? "").trim();
+    const manque = ([["Mainlevée le", !!le], ["Référence", !!ref]] as const).filter(([, ok]) => !ok).map(([n]) => n);
+    if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
+    if (le > interdictions.jour()) throw new ErreurMetier("La date de la mainlevée ne peut pas dépasser la journée ouverte.");
+    if (le < x.prononceeLe) throw new ErreurMetier("La mainlevée précède le prononcé de l'interdiction.");
+    Object.assign(x, { mainleveeLe: le, mainleveeReference: ref, mainleveePar: u.id, mainleveeNoteeLe: interdictions.jour() });
+    enregistrer(); return interdictions.deTiers(tid);
+  },
+};
 function autorisationPrelevement(v: unknown, numero: string): string {
   const a = typeof v === "string" ? v.trim() : "";
   if (!a) throw new ErreurMetier(`Compte ${numero} : à remplir : Autorisation de prélèvement (loi 18/019, art. 42 et 58).`);
@@ -2063,6 +2106,7 @@ function enregistrerOperationBanque(d: SaisieOperationBanque, client: boolean): 
       if (d.type === "prelevement_client") {                 // S53-2 : comme un retrait (S74), sur le disponible
         if (d.montant > soldeContrat(`depot:${c.id}`, c.devise, "C") - bloqueDe(c) - sortiesEnAttente(c)) throw new ErreurMetier("Solde disponible insuffisant sur le compte du client.");
         o.ordreClient = ordreDuClient(d.ordreClient);
+        interdictions.refuser(c.tiersId);                    // loi 18/019, art. 91
       }
       Object.assign(o, { compteDepotId: c.id, libelle, ...partiesVirement(d, d.type === "virement_client", d.type === "prelevement_client") });   // A12
     } else if (d.type === "banque_caisse") {
@@ -4690,6 +4734,7 @@ const creancesRadiees = {
     if (k.devise !== c.devise) throw new ErreurMetier("Le compte du client n'est pas dans la devise du crédit.");
     const ordre = typeof p.ordreClient === "string" ? p.ordreClient.trim() : "";
     if (!ordre) throw new ErreurMetier("À remplir : Ordre du client (Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client).");
+    interdictions.refuser(c.tiersId);   // loi 18/019, art. 91
     if (!Number.isInteger(p.montant) || p.montant! <= 0) throw new ErreurMetier("À remplir : Montant de la rentrée.");
     if (p.montant! > resteRadie(c)) throw new ErreurMetier("Montant de la rentrée : au plus ce qui reste suivi en hors bilan.");
     const solde = soldeContrat(`depot:${k.id}`, k.devise, "C");
@@ -5293,6 +5338,7 @@ const remboursementsCredit = {
     // T1 : pas de prélèvement sur un dépôt sans l'ordre du client (Code civil, livre III, art. 185, 2° ; loi 11/020, art. 48)
     const ordre = typeof p.ordreClient === "string" ? p.ordreClient.trim() : "";
     if (!ordre) throw new ErreurMetier("À remplir : Ordre du client (Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client).");
+    interdictions.refuser(c.tiersId);   // loi 18/019, art. 91
     const solde = soldeContrat(`depot:${k.id}`, k.devise, "C");
     if (Number.isInteger(p.montant) && p.montant > solde - bloqueDe(k, solde) - sortiesEnAttente(k)) throw new ErreurMetier("Montant à payer : plus que le solde disponible du compte.");
     const { rb } = enregistrerRemboursement(c, dateReglement(p.dateReglement), p.montant, p.repartition, { compte: k.pcci, contrat: `depot:${k.id}` }, "OD", u.id, mand,
@@ -6225,7 +6271,8 @@ const atypiques = {
 };
 // Écart E06 : Centrale des incidents de paiement (Instr. BCC 52, art. 10 à 15). Mêmes règles que noyau/cip.py.
 const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de compte", cloture_compte: "Clôture de compte", nouveau_client: "Nouveau client", modification_client: "Client modifié",
-  saisie_blocage: "Saisie, blocage ou avis à tiers détenteur", incident_paiement: "Incident de paiement", regularisation_incident: "Régularisation d'un incident de paiement" };
+  saisie_blocage: "Saisie, blocage ou avis à tiers détenteur", incident_paiement: "Incident de paiement", regularisation_incident: "Régularisation d'un incident de paiement",
+  interdiction_judiciaire: "Interdiction judiciaire", levee_interdiction_judiciaire: "Levée d'une interdiction judiciaire" };
 /** Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur ; les blocages en garantie d'un crédit ou d'un engagement par signature n'entrent pas (comme cip.HORS_GARANTIE) */
 const horsGarantie = (b: Blocage) => b.garantieDe == null && !(E.engagementsSignature ?? []).some((e) => e.blocageId === b.id || (e.compteGarantiId === b.compteId && b.motif === `Garantie de l'engagement par signature ${e.reference}`));
 /** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) */
@@ -6245,6 +6292,11 @@ function evenementsCip() {
     const base = { objetId: i.id, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise };
     ev.push({ type: "incident_paiement", date: i.constateLe!, ...base });
     if (i.regulariseLe) ev.push({ type: "regularisation_incident", date: i.regulariseLe, ...base }); }
+  // Loi 18/019, art. 91 ; Instr. BCC 52, art. 10 : l'interdiction judiciaire notée et sa levée
+  for (const x of E.interdictionsJudiciaires ?? []) {
+    ev.push({ type: "interdiction_judiciaire", objetId: x.id, date: x.noteeLe, tiersId: x.tiersId, compte: "", produit: "", devise: "" });
+    if (x.mainleveeNoteeLe) ev.push({ type: "levee_interdiction_judiciaire", objetId: x.id, date: x.mainleveeNoteeLe, tiersId: x.tiersId, compte: "", produit: "", devise: "" });
+  }
   for (const t of E.tiers) if (t.dateVisa) ev.push({ type: "nouveau_client", objetId: t.id, date: t.dateVisa, tiersId: t.id, compte: "", produit: "", devise: "" });
   for (const m of E.modifications) if (m.valideLe) ev.push({ type: "modification_client", objetId: m.id, date: m.valideLe, tiersId: m.tiersId, compte: "", produit: "", devise: "" });
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
@@ -6868,6 +6920,8 @@ const conformite = {
   declarerCip: (d: Parameters<typeof cip.declarer>[0]) => cip.declarer(d),
   noterConsultationCip: (d: Parameters<typeof cip.noterConsultation>[0]) => cip.noterConsultation(d),
   noterIcu: (tid: number, d: { icu: string }) => cip.noterIcu(tid, d),
+  noterInterdiction: (tid: number, d: Parameters<typeof interdictions.noter>[1]) => interdictions.noter(tid, d),
+  leverInterdiction: (tid: number, d: Parameters<typeof interdictions.mainlevee>[1]) => interdictions.mainlevee(tid, d),
   enregistrerPpe: (tid: number, d: Parameters<typeof ppe.enregistrer>[1]) => ppe.enregistrer(tid, d),
   ppeQualites: () => { lectureAdmin(["SC01"]); return QUALITES_PPE; },
   informerPpe: (tid: number, d: { date: string; reference: string }) => ppe.informer(tid, d),
@@ -7688,6 +7742,7 @@ const operationsCompta = {
     const date = dateOperationOc(d.date), c = compteClientOc(d.compteDepotId, "N° Compte"), l = lignesComptaOc(d), total = l.reduce((t, x) => t + x.montant, 0);
     if (d.type === "prelevement" && total > disponibleOc(c)) throw new ErreurMetier("Solde disponible insuffisant sur le compte du client.");
     const ordre = d.type === "prelevement" ? { ordreClient: ordreDuClient(d.ordreClient) } : {};
+    if (d.type === "prelevement") interdictions.refuser(c.tiersId);   // loi 18/019, art. 91
     // A12 : contrepartie bancaire (PCCI, compte 56), virement entre institutions (loi 22/068, art. 57 et 61). Comme le serveur.
     const bancaire = l.some((x) => (x.compte ?? "").startsWith("56"));
     return nouvelleOc(u, cle, d.type, date, l[0]!.libelle!, total, c.devise, { compteDepotId: c.id, lignes: l, ...ordre, ...partiesVirement(d, d.type === "virement" && bancaire, d.type === "prelevement" && bancaire) });
@@ -7705,6 +7760,7 @@ const operationsCompta = {
     if (!m || m <= 0) throw new ErreurMetier("Montant : un montant supérieur à zéro.");
     if (m > disponibleOc(e)) throw new ErreurMetier("Solde disponible insuffisant sur le compte de l'émetteur.");
     const ordreClient = ordreDuClient(d.ordreClient, ORDRE_PAYEUR);   // loi 18/019, art. 42 : l'ordre de virement du titulaire du compte débité
+    interdictions.refuser(e.tiersId);   // art. 91 : pas d'ordre de virement d'un interdit judiciaire
     return nouvelleOc(u, cle, tontine ? "tontine_dav" : "compte_a_compte", date, `Virement du compte ${e.numero} au compte ${r.numero}`, m, e.devise, { compteDepotId: e.id, compteDepotDestId: r.id, ordreClient });
   },
   /** S116, onglet Opération diverse (p. 134 et 135 ; texte p. 161) : initiée en comptabilité, visée (S113) puis payée en caisse (S82) */
@@ -7753,6 +7809,7 @@ const operationsCompta = {
     const inst = compteClientOc(d.compteInstitutionId, "Compte interne de l'institution");
     // Loi 18/019, art. 42 : domiciliation, l'ordre du client qui paie les salaires ; prélèvement automatique, l'autorisation de chaque payeur (art. 58)
     const ordre = type === "domiciliation" ? { ordreClient: ordreDuClient(d.ordreClient, ORDRE_PAYEUR) } : {};
+    if (type === "domiciliation") interdictions.refuser(inst.tiersId);   // art. 91 : le compte débité
     const brut = Array.isArray(d.lignes) ? d.lignes : [];
     if (!brut.length) throw new ErreurMetier("Liste des Client : au moins un compte.");
     const l: LigneOc[] = [], vus = new Set<number>();
@@ -7766,6 +7823,7 @@ const operationsCompta = {
       vus.add(c.id);
       l.push({ compteDepotId: c.id, numero: c.numero, client: E.tiers.find((t) => t.id === c.tiersId)?.numero ?? "", intitule: titulaireOc(c.tiersId), montant: m,
         ...(type === "prelevement_auto" ? { autorisation: autorisationPrelevement(x.autorisation, c.numero) } : {}) });
+      if (type === "prelevement_auto") interdictions.refuser(c.tiersId);
     }
     const total = l.reduce((t, x) => t + x.montant, 0);
     if (type === "domiciliation") {

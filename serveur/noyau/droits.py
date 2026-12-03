@@ -104,6 +104,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/conformite/cip/declarations", ["SC02"]),
     (r"/conformite/cip/consultations", ["SC02"]),      # registre E06-2 : consultation préalable du SRCC (Instr. BCC 52, art. 13)
     (r"/conformite/cip/icu/\d+", ["S46"]),   # l'ICU se note dans la fiche du membre (plan 3.16)
+    (r"/conformite/cip/interdictions/\d+(/mainlevee)?", ["S46"]),   # interdiction judiciaire, dans la fiche du membre (loi 18/019, art. 91)
     (r"/conformite/centrale-risques/declarations", ["SC02"]),
     (r"/plaintes(/\d+/reponse)?", ["SC03"]),
     (r"/epargne/dat/\d+/annulation", ["S65"]),

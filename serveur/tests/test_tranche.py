@@ -4337,6 +4337,85 @@ def test_centrale_incidents(clients, journee):
                                                          "reference": "CIP-I1"}, **H).status_code == 200
 
 
+def test_interdiction_judiciaire(clients, journee):
+    """Loi 18/019, art. 91 : l'interdiction judiciaire, notée sur la fiche (S46), interdit d'établir un ordre de virement ou une autorisation de prélèvement,
+    pour deux à cinq ans, jusqu'à la mainlevée ; Instr. BCC 52, art. 10 : sa notification et sa levée vont à la CIP endéans deux jours ouvrables"""
+    agent, compta, chef = clients["agent"], clients["compta"], clients["chef"]
+    kalala, autre = T("0412-000318"), T("0412-000319")
+    I = f"/api/conformite/cip/interdictions/{kalala}"
+    def refus(c, route, corps):
+        r = c.post(route, corps, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
+    b = {"prononceeLe": "2026-10-20", "dureeAns": 3, "reference": "RP 145/2026"}
+    assert refus(agent, I, {}) == "À remplir : Interdiction judiciaire prononcée le, Durée (ans), Référence."
+    assert "de deux à cinq ans" in refus(agent, I, {**b, "dureeAns": 1}) and "de deux à cinq ans" in refus(agent, I, {**b, "dureeAns": 6})
+    assert "journée ouverte" in refus(agent, I, {**b, "prononceeLe": "2026-11-06"})
+    assert clients["caisse"].post(I, b, **H).status_code == 403
+    x = agent.post(I, b, **H).json()
+    assert (x["prononceeLe"], x["dureeAns"], x["reference"], x["enCours"]) == ("2026-10-20", 3, "RP 145/2026", True)
+    assert "déjà en cours" in refus(agent, I, b)
+    assert agent.get(f"/api/tiers/{kalala}", **H).json()["interdiction"]["enCours"] is True
+    assert agent.get(f"/api/tiers/{autre}", **H).json()["interdiction"] is None
+    # Tant qu'elle court : ni ordre de virement, ni autorisation de prélèvement du client
+    comptes = lambda tid: compta.get(f"{OC}/comptes/{tid}", **H).json()
+    k = next(x for x in comptes(kalala) if x["devise"] == "CDF" and x["famille"] == "EPARGNE")
+    r = next(x for x in comptes(autre) if x["devise"] == "CDF")
+    msg = "Client 0412-000318 : interdiction judiciaire en cours, il ne peut établir ni ordre de virement ni autorisation de prélèvement (loi 18/019, art. 91)."
+    cc = {"onglet": "dav", "emetteurId": k["id"], "recepteurId": r["id"], "montant": 2000, "ordreClient": "Ordre de virement du 05/11/2026"}
+    v = {"type": "prelevement", "date": "2026-11-05", "compteDepotId": k["id"], "ordreClient": "Clause 4", "lignes": [{"compte": "72700000", "libelle": "Commission", "montant": 500}]}
+    dom = {"mode": "domiciliation", "compteInstitutionId": k["id"], "total": 3000, "ordreClient": "Convention n° 12", "lignes": [{"compteDepotId": r["id"], "montant": 3000, "commission": 0}]}
+    pa = {"mode": "prelevement", "compteInstitutionId": r["id"], "lignes": [{"compteDepotId": k["id"], "montant": 1500, "autorisation": "AP-2026-031"}]}
+    cas = [(f"{OC}/compte-a-compte", cc), (f"{OC}/virement", v), (f"{OC}/mensuel", dom), (f"{OC}/mensuel", pa)]
+    for route, corps in cas:
+        assert refus(compta, route, {"cle": cle(), **corps}) == msg, route
+    vi = {"cle": cle(), "type": "virement", "compteDepotId": k["id"], "lignes": [{"compte": "61000000", "libelle": "Intérêts", "montant": 300}]}
+    assert compta.post(f"{OC}/virement", vi, **H).status_code == 200                       # un virement reçu reste permis
+    assert compta.post(f"{OC}/compte-a-compte", {"cle": cle(), **cc, "emetteurId": r["id"], "recepteurId": k["id"]}, **H).status_code == 200
+    # Mainlevée
+    L = I + "/mainlevee"
+    assert refus(agent, L, {}) == "À remplir : Mainlevée le, Référence."
+    assert "précède" in refus(agent, L, {"mainleveeLe": "2026-10-19", "reference": "Arrêt 12"})
+    assert "journée ouverte" in refus(agent, L, {"mainleveeLe": "2026-11-06", "reference": "Arrêt 12"})
+    assert "Aucune interdiction" in refus(agent, f"/api/conformite/cip/interdictions/{autre}/mainlevee", {"mainleveeLe": "2026-11-05", "reference": "x"})
+    m = agent.post(L, {"mainleveeLe": "2026-11-05", "reference": "Arrêt 12"}, **H).json()
+    assert (m["mainleveeLe"], m["mainleveeReference"], m["enCours"]) == ("2026-11-05", "Arrêt 12", False)
+    assert "Aucune interdiction" in refus(agent, L, {"mainleveeLe": "2026-11-05", "reference": "Arrêt 12"})
+    for route, corps in cas:
+        assert compta.post(route, {"cle": cle(), **corps}, **H).status_code == 200, route
+    # Une nouvelle interdiction peut être notée une fois la précédente levée
+    assert agent.post(I, {**b, "prononceeLe": "2026-11-05", "dureeAns": 2}, **H).json()["enCours"] is True
+    # CIP (Instr. BCC 52, art. 10) : notification et levée, datées du jour où elles sont notées
+    from noyau.bd import executer
+    executer("update interdiction_judiciaire set notee_le = '2026-11-05 10:00+01'")
+    executer("update interdiction_judiciaire set mainlevee_notee_le = '2026-11-05 11:00+01' where mainlevee_le is not null")
+    l = [(e["type"], e["typeLibelle"], e["membre"], e["date"], e["echeance"]) for e in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json()
+         if e["type"] in ("interdiction_judiciaire", "levee_interdiction_judiciaire")]
+    assert sorted(l) == [("interdiction_judiciaire", "Interdiction judiciaire", "0412-000318", "2026-11-05", "2026-11-09")] * 2 + \
+        [("levee_interdiction_judiciaire", "Levée d'une interdiction judiciaire", "0412-000318", "2026-11-05", "2026-11-09")]
+    j = ident("select min(id) from interdiction_judiciaire")
+    ev = [{"type": "interdiction_judiciaire", "objetId": j}, {"type": "levee_interdiction_judiciaire", "objetId": j}]
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-05", "reference": "CIP-J1"}, **H).status_code == 200
+
+
+def test_interdiction_judiciaire_banque_et_credit(clients, journee):
+    """Loi 18/019, art. 91 : le prélèvement S53 et le remboursement par prélèvement (S106) refusés au client frappé d'interdiction judiciaire"""
+    chef, compta, agent = clients["chef"], clients["compta"], clients["agent"]
+    cid = credit_debloque(clients, journee)
+    tid = ident("select tiers_id from credit where id = %s", (cid,))
+    k = next(x for x in compta.get(f"/api/credit/remboursement/comptes/{tid}", **H).json() if x["devise"] == "CDF" and x["disponible"] >= 1000)
+    bid = chef.post("/api/banques", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": ""}, **H).json()["banques"][0]["id"]
+    j = chef.get("/api/banques").json()["journaux"][0]["id"]
+    cdf = next(c["id"] for c in chef.post("/api/banques/comptes", {"banqueId": bid, "compte": "56010002", "numeroBancaire": "R-CDF-1", "devise": "CDF", "journalId": j,
+                                                                  "contactNom": "Mutombo"}, **H).json()["comptes"])
+    s53 = {"type": "prelevement_client", "date": "2026-11-05", "compteBancaireId": cdf, "compteDepotId": k["id"], "libelle": "Facture", "montant": 1000,
+           "ordreClient": "Ordre écrit du 05/11/2026", "beneficiaire": {"nom": "Regideso", "compte": "RAW-77-CDF"}}
+    rb = {"mandataire": "Moi-même", "compteId": k["id"], "montant": 1000, "ordreClient": "Ordre écrit du 05/11/2026"}
+    assert agent.post(f"/api/conformite/cip/interdictions/{tid}", {"prononceeLe": "2026-11-01", "dureeAns": 5, "reference": "RP 9/2026"}, **H).status_code == 200
+    for route, corps in (("/api/banque/virements", {"cle": cle(), **s53}), (f"/api/comptabilite/remboursement/{cid}", rb)):
+        r = compta.post(route, corps, **H)
+        assert r.status_code == 422 and "interdiction judiciaire en cours" in r.json()["message"] and "art. 91" in r.json()["message"], (route, r.content)
+    assert agent.post(f"/api/conformite/cip/interdictions/{tid}/mainlevee", {"mainleveeLe": "2026-11-05", "reference": "Arrêt 3"}, **H).status_code == 200
+    assert compta.post("/api/banque/virements", {"cle": cle(), **s53}, **H).status_code == 200
+
 def test_visa_sans_copie_piece(clients, journee):
     """Écart E03, décision du porteur (15/11/2026) : pas de visa d'une personne physique sans copie de sa pièce (Instr. BCC 15, art. 12 et 29)"""
     agent, chef = clients["agent"], clients["chef"]

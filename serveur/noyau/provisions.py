@@ -286,6 +286,8 @@ def rentree(u, cid: int, p) -> list[dict]:
     ordre = p.get("ordreClient").strip() if isinstance(p.get("ordreClient"), str) else ""
     if not ordre:
         raise ErreurMetier("À remplir : Ordre du client (Code civil, livre III, art. 185, 2° : pas de prélèvement sur un dépôt sans l'ordre du client).")
+    from .interdictions import refuser
+    refuser(u, c["tiers_id"])                                        # loi 18/019, art. 91
     m = p.get("montant")
     if not isinstance(m, int) or isinstance(m, bool) or m <= 0:
         raise ErreurMetier("À remplir : Montant de la rentrée.")

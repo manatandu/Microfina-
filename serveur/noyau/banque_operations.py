@@ -162,7 +162,7 @@ def enregistrer(u, d, client: bool = False) -> dict:
         if ligne_budget and not une("select 1 from budget_ligne where id = %s and institution_id = %s and actif", (ligne_budget, i)):
             raise ErreurMetier("Ligne budgétaire inconnue.")
     elif type_ in ("virement_client", "prelevement_client"):       # S53 (p. 61)
-        c = une("""select c.id, c.statut, trim(c.devise) as devise, t.statut as statut_client from compte_depot c join tiers t on t.id = c.tiers_id
+        c = une("""select c.id, c.tiers_id, c.statut, trim(c.devise) as devise, t.statut as statut_client from compte_depot c join tiers t on t.id = c.tiers_id
                    where c.id = %s and t.institution_id = %s for update of c""", (entier(d, "compteDepotId"), i)) if entier(d, "compteDepotId") else None
         if not c:
             raise ErreurMetier("À remplir : N° Compte du client.")
@@ -180,7 +180,9 @@ def enregistrer(u, d, client: bool = False) -> dict:
             if montant > solde_contrat(f"depot:{c['id']}", c["devise"], "C") - bloque - sorties_en_attente(c["id"]):
                 raise ErreurMetier("Solde disponible insuffisant sur le compte du client.")
             from .virements import ordre_du_client
+            from .interdictions import refuser
             ordre = ordre_du_client(d)
+            refuser(u, c["tiers_id"])                        # loi 18/019, art. 91
         compte_client = c["id"]
     elif type_ == "banque_caisse":
         guichet = entier(d, "guichetId")
