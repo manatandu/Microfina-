@@ -2935,6 +2935,24 @@ describe("journée de guichet", () => {
     expect((await api.remboursementsCredit.ajouterMemo(cid, { texte: "Client prévenu" }))[0]!.texte).toBe("Client prévenu");
   });
 
+  it("déblocage en espèces au seuil (Instr. BCC 15 bis, art. 4, 6 et 7 ; registre E01-5) : transmis à l'examen renforcé, autorisé, puis débloqué", async () => {
+    const cid = await creditVise();
+    await connecter("engalula");
+    await api.deblocage.encaisserFrais(cid);
+    const net = (await api.deblocage.detail(cid)).retenues.net, s = (await api.caisses.duCaissier())!, cp = billets(await api.caisses.theorique(s.id, "CDF"), net);
+    const Ec = _etat(); Ec.coursListe = Ec.coursListe.map((x) => (x.devise === "USD" ? { ...x, cours: 0.3 } : x));   // essai : le net remis dépasse 10 000 USD
+    await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: cp })).rejects.toThrow("Examen renforcé requis");
+    const e = await api.conformite.demander({ cle: cle(), type: "deblocage_credit", tiersId: 1, compteId: null, montant: net, devise: "CDF", motif: "" });
+    expect([e.statut, e.typeLibelle]).toEqual(["a_examiner", "Déblocage de crédit"]);
+    await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: cp })).rejects.toThrow("attend la conformité");
+    await connecter("rngoy");
+    await api.conformite.examiner(e.id, { decision: "autorise", origineFonds: "Crédit octroyé", destinationFonds: "Fonds de commerce", objet: "Déblocage du crédit" });
+    await connecter("engalula");
+    expect((await api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: cp })).type).toBe("deblocage_credit");
+    await connecter("rngoy");
+    expect((await api.conformite.lister("autorise"))[0]!.operationFaite).toBe(true);
+  });
+
   it("remettant (Instr. BCC 15, art. 9, 12, 29 et 61 ; loi 22/068, art. 32) : celui qui verse pour le titulaire au seuil de l'examen est identifié, copie de sa pièce", async () => {
     const cid = await creditDebloque();
     const c = _etat().credits.find((x) => x.id === cid)!;

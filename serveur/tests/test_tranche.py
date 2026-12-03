@@ -3809,6 +3809,29 @@ def test_remettant_identifie(clients, journee):
     assert caisse.post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), **rb, "mandataire": "Le titulaire"}, **H).status_code == 200
 
 
+def test_examen_deblocage_credit(clients, journee):
+    """Instr. BCC 15 bis, art. 4 (l'octroi des crédits est une opération), art. 6 et 7 ; registre E01-5 : le déblocage en espèces au seuil est transmis
+    à l'examen renforcé, autorisé par la conformité, puis lié à l'opération"""
+    from noyau.bd import executer
+    caisse, conf = clients["caisse"], clients["conf"]
+    cid = credit_vise(clients)
+    caisse.post(f"/api/credit/deblocage/{cid}/frais", **H)
+    net = caisse.get(f"/api/credit/deblocage/{cid}", **H).json()["retenues"]["net"]
+    cp, _ = billets(caisse.get(f"/api/caisses/{journee[1]['id']}/theorique?devise=CDF", **H).json(), net)
+    executer("update cours_change set cours = 0.3 where devise = 'USD'")             # essai : avec un dollar à 0,30 CDF, le net remis dépasse 10 000 USD
+    r = caisse.post(f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp}, **H)
+    assert r.status_code == 422 and "Examen renforcé requis" in r.json()["message"], r.content
+    e = caisse.post("/api/conformite/examens", {"cle": cle(), "type": "deblocage_credit", "tiersId": T("0412-000318"), "compteId": None, "montant": net, "devise": "CDF"}, **H)
+    assert e.status_code == 200 and e.json()["typeLibelle"] == "Déblocage de crédit", e.content
+    assert "attend la conformité" in caisse.post(f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp}, **H).json()["message"]
+    a = conf.post(f"/api/conformite/examens/{e.json()['id']}/examen", {"decision": "autorise", "origineFonds": "Crédit octroyé", "destinationFonds": "Fonds de commerce",
+                                                                     "objet": "Déblocage du crédit"}, **H)
+    assert a.status_code == 200, a.content
+    o = caisse.post(f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp}, **H)
+    assert o.status_code == 200 and o.json()["type"] == "deblocage_credit", o.content
+    assert conf.get("/api/conformite/examens?statut=autorise", **H).json()[0]["operationFaite"] is True
+
+
 def test_examen_renforce(clients, journee):
     """Écart E01 : espèces de 10 000 USD ou plus (loi 22/068, art. 23 ; Instr. BCC 15, art. 61 et 62 ; Instr. BCC 15 bis, art. 5 à 7)"""
     caisse, chef = clients["caisse"], clients["chef"]

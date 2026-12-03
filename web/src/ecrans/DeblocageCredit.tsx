@@ -9,6 +9,7 @@ import { vers } from "./registre";
 import { api } from "../donnees/api";
 import type { Operation } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
+import { boiteOperation } from "../lib/examen";
 import { nouvelleCle } from "../lib/cle";
 import { fr } from "../lib/dates";
 import { montant, montantEnLettres, type Comptage, type Devise } from "@design/montant.js";
@@ -95,7 +96,6 @@ export function DeblocageGuichet() {
   const { s, j, d, stock, piece } = donnees;
   if (!s || s.statut !== "ouverte") return <><OngletsGuichet /><Attention>Aucune caisse ouverte à votre nom. <Link to={vers("S09")}>Ouvrir une caisse</Link>.</Attention></>;
   const dv = (d?.devise ?? fait?.devise ?? "CDF") as Devise;
-  const erreur = (x: unknown) => setBoite({ type: "erreur", message: message(x) });
   const effacer = () => { setCid(null); setCoupures({}); setCle(nouvelleCle()); setFait(null); };
   function debloquer() {
     if (!d) return;
@@ -103,7 +103,7 @@ export function DeblocageGuichet() {
     setBoite({ type: "confirmation", message: recapitulatif(`Déblocage du crédit ${d.numero}`, [["Client", `${d.client} (${d.membre})`], ["Prêt", montant(d.montant, dv)],
       ["Retenues", montant(d.montant - r.net, dv)], ["Montant remis", montant(r.net, dv)], ["En lettres", montantEnLettres(r.net, dv)], ["Remis à", d.client]]), oui: async () => {
       try { const o = await api.deblocage.debloquerCaisse(d.id, { cle, coupures }); setFait(o); setFiche("recu"); }
-      catch (x) { erreur(x); }
+      catch (x) { setBoite(boiteOperation(x, { type: "deblocage_credit", tiersId: d.tiersId, compteId: null, montant: r.net, devise: dv, motif: "" }, setBoite)); }
     } });
   }
   return (
