@@ -3501,8 +3501,9 @@ function tauxPeriode(flux: number[]) {
   for (let i = 0; i < 200; i++) { const m = (bas + haut) / 2; if (f(bas) * f(m) <= 0) haut = m; else bas = m; }
   return (bas + haut) / 2;
 }
-/** TEG du prêt minimum puis du prêt maximum du produit (montant, durée, différé minimum), par la simulation S84 ; aucun pour un taux réglementé
- *  ou bonifié (Instr. BCC 38, art. 5, 6, 9 ; plan d'allègement, point 2.16). Identique au serveur (produits_credit.teg_indicatif). */
+/** TEG du prêt minimum puis du prêt maximum du produit (montant, durée, différé minimum), par la simulation S84, hors frais de constitution des
+ *  garanties (Instr. BCC 38, art. 10, al. 2 ; registre T352) ; aucun pour un taux réglementé ou bonifié (Instr. BCC 38, art. 5, 6, 9 ; plan
+ *  d'allègement, point 2.16). Identique au serveur (produits_credit.teg_indicatif). */
 function tegIndicatif(p: ProduitCreditVue): number[] | null {
   const n = (k: string) => Number(String(p[k] ?? "").replace(",", "."));
   const out: number[] = [];
@@ -3515,6 +3516,10 @@ function tegIndicatif(p: ProduitCreditVue): number[] | null {
   }
   return out;
 }
+/** Frais de constitution des garanties (Instr. BCC 40, art. 9) : retenus sur le prêt, exclus du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352),
+ *  comme le serveur (simulation_credit.FRAIS_GARANTIES) */
+const FRAIS_GARANTIES = ["Frais d'hypothèque", "Frais d'inscription des gages"];
+const fraisHorsTegDe = (l: { libelle: string; montant: number }[]) => l.filter((f) => FRAIS_GARANTIES.includes(f.libelle)).reduce((s, f) => s + f.montant, 0);
 const simulationCredit = {
   simuler(d: { produitId: number; periodicite?: string; montant: number; duree: number; differe?: number; dateDeblocage?: string }) {
     exiger();
@@ -3550,9 +3555,10 @@ const simulationCredit = {
     // Lignes de frais du produit, figées sur le crédit à sa mise en place (Instr. BCC 38, art. 3, al. 2 ; registre T351)
     const fraisLignes = ((p.frais ?? []) as FraisProduit[]).map((f) => ({ libelle: f.typeFrais, compte: f.compte, montant: chargeCredit(f.nature, f.valeur, d.montant) }));
     const frais = fraisLignes.reduce((s, f) => s + f.montant, 0);
+    const fraisHorsTeg = fraisHorsTegDe(fraisLignes);
     const assurance = p.typeAssuranceId ? chargeCredit(p.assuranceNature, p.assuranceValeur, d.montant) : 0;
     const epargne = chargeCredit(p.epargneNature, p.epargneValeur, d.montant);
-    const flux = [-(d.montant - frais - assurance - epargne), ...Array<number>(nd + n).fill(0)];
+    const flux = [-(d.montant - (frais - fraisHorsTeg) - assurance - epargne), ...Array<number>(nd + n).fill(0)];
     echeancier.forEach((l, k) => { flux[nd + 1 + k]! += l.echeance; });
     flux[flux.length - 1]! -= epargne;   // l'épargne obligatoire revient au client (Instr. BCC 38, art. 9)
     const t = p.tauxRegle ? null : tauxPeriode(flux);
@@ -3560,7 +3566,7 @@ const simulationCredit = {
     return { produit: String(p.nom), devise: dv, periodicite: code, libellePeriodicite: per.libelle, modeCalcul: String(p.modeCalcul), modeDiffere: String(p.modeDiffere),
       tauxInteret: String(nb("tauxInteret")), tauxDiffere: String(nb("tauxDiffere")), montant: d.montant, duree: d.duree, differe, nombreTraites: n, dateDeblocage: deblocage,
       dateEffet: deblocage, dateDebut: dateRangPlan(deblocage, code, nd + 1), dateFin: echeancier[n - 1]!.date, echeanceConstante: a, echeanceMensuelle: Math.round(echeancier[0]!.echeance * den / 12),
-      totalInteret: echeancier.reduce((s, l) => s + l.interet, 0), interetDiffere, frais, fraisLignes, assurance, epargneObligatoire: epargne,
+      totalInteret: echeancier.reduce((s, l) => s + l.interet, 0), interetDiffere, frais, fraisLignes, fraisHorsTeg, assurance, epargneObligatoire: epargne,
       tegR: t === null ? null : deux(t * den * 100), tegA: t === null ? null : deux(((1 + t) ** den - 1) * 100), tauxRegle: !!p.tauxRegle, echeancier };
   },
 };
@@ -4561,7 +4567,7 @@ const fraisDuCredit = (c: CreditPret) => c.fraisDetail ?? ((E.produitsCredit.fin
   .map((f) => ({ libelle: f.typeFrais, compte: f.compte, montant: chargeCredit(f.nature, f.valeur, c.montant) }));
 const retenuesCredit = (c: CreditPret) => { const frais = fraisDuCredit(c);
   const total = frais.reduce((s, x) => s + x.montant, 0) + c.assurance + c.fondsSolidarite;   // épargne obligatoire déposée, non retenue (Instr. BCC 40, art. 10 ; T136)
-  return { frais, assurance: c.assurance, epargneObligatoire: c.epargneObligatoire, fondsSolidarite: c.fondsSolidarite, total, net: c.montant - total }; };
+  return { frais, fraisHorsTeg: fraisHorsTegDe(frais), assurance: c.assurance, epargneObligatoire: c.epargneObligatoire, fondsSolidarite: c.fondsSolidarite, total, net: c.montant - total }; };
 const echeancierRecale = (c: CreditPret, d: string) => { const nd = Math.round(c.differe * Number(periodicitePlan(c.periodicite)!.denominateur) / 12);
   return c.echeancier.map((e) => ({ ...e, date: jourOuvre(dateRangPlan(d, c.periodicite, nd + e.rang)) })); };
 const jourDeblocage = () => { const j = journees.courante(); if (!j || j.statut !== "ouverte") throw new ErreurMetier("Aucune journée ouverte (Administration > Journée)."); return j; };

@@ -5,7 +5,9 @@ Mêmes règles que web/src/donnees/api.ts (simulationCredit). Registre S84-1 à 
 - Taux int. et Taux diff. du produit : taux mensuels, ramenés à la périodicité (taux mensuel × 12 / dénominateur).
 - Différé (mois) : rien n'est payé ; ses intérêts, au taux différé, sont répartis à parts égales sur les échéances.
 - TEG (Instr. BCC 38, art. 2, 4, 6, 9 et annexe) : le taux de période qui égalise ce que le client reçoit au déblocage (montant moins frais,
-  assurance et épargne obligatoire) et ce qu'il verse (échéances), l'épargne obligatoire lui revenant à la dernière échéance.
+  assurance et épargne obligatoire) et ce qu'il verse (échéances), l'épargne obligatoire lui revenant à la dernière échéance. Les frais de
+  constitution des garanties (hypothèque, inscription des gages : Instr. BCC 40, art. 9) sont retenus mais restent hors du TEG (Instr. BCC 38,
+  art. 10, al. 2 ; registre T352).
   T.E.G R : taux de période × dénominateur (art. 2) ; T.E.G A : taux annuel actuariel (annexe). Deux décimales. Pas de TEG pour un taux
   réglementé ou bonifié (art. 5)."""
 from datetime import date
@@ -15,6 +17,10 @@ from .bd import ErreurMetier, lignes as lire, une
 from .plans_epargne import PERIODICITES, date_rang, nombre_echeances
 from .services import exiger, journee_courante
 from .fuseau import jour_agence
+
+
+# Frais de constitution des garanties (Instr. BCC 40, art. 9) : retenus sur le prêt, exclus du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352)
+FRAIS_GARANTIES = ("Frais d'hypothèque", "Frais d'inscription des gages")
 
 
 def arrondi(x) -> int:
@@ -105,9 +111,10 @@ def simuler(u, d) -> dict:
     frais_lignes = [{"libelle": f["type_frais"], "compte": f["compte"], "montant": charge(f["nature"], f["valeur"], montant)}
                     for f in lire("select type_frais, compte, nature, valeur from produit_credit_frais where produit_id = %s order by id", (p["id"],))]
     frais = sum(f["montant"] for f in frais_lignes)
+    frais_hors_teg = sum(f["montant"] for f in frais_lignes if f["libelle"] in FRAIS_GARANTIES)
     assurance = charge(p["assurance_nature"], p["assurance_valeur"], montant) if p["type_assurance_id"] else 0
     epargne = charge(p["epargne_nature"], p["epargne_valeur"], montant)
-    flux = [-(montant - frais - assurance - epargne)] + [0] * (nd + n)
+    flux = [-(montant - (frais - frais_hors_teg) - assurance - epargne)] + [0] * (nd + n)
     for k, l in enumerate(lignes):
         flux[nd + 1 + k] += l["echeance"]
     flux[-1] -= epargne                                                     # l'épargne obligatoire revient au client (Instr. BCC 38, art. 9)
@@ -121,6 +128,6 @@ def simuler(u, d) -> dict:
             "montant": montant, "duree": duree, "differe": differe, "nombreTraites": n, "dateDeblocage": deblocage.isoformat(),
             "dateEffet": deblocage.isoformat(), "dateDebut": premiere.isoformat(), "dateFin": lignes[-1]["date"],
             "echeanceConstante": a, "echeanceMensuelle": arrondi(Decimal(lignes[0]["echeance"]) * den / 12), "totalInteret": sum(l["interet"] for l in lignes), "interetDiffere": interet_differe,
-            "frais": frais, "fraisLignes": frais_lignes, "assurance": assurance, "epargneObligatoire": epargne, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
+            "frais": frais, "fraisLignes": frais_lignes, "fraisHorsTeg": frais_hors_teg, "assurance": assurance, "epargneObligatoire": epargne, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
             "echeancier": lignes}
 

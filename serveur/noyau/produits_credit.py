@@ -108,7 +108,8 @@ def lire_produit(u, pid: int) -> dict:
 
 def teg_indicatif(u, r) -> list | None:
     """TEG du prêt minimum puis du prêt maximum du produit (montant, durée, différé minimum), par la simulation S84 : frais, assurance et
-    épargne obligatoire compris (Instr. BCC 38, art. 6 et 9 ; plan d'allègement, point 2.16). Aucun pour un taux réglementé ou bonifié (art. 5)."""
+    épargne obligatoire compris (Instr. BCC 38, art. 6 et 9 ; plan d'allègement, point 2.16), hors frais de constitution des garanties
+    (art. 10, al. 2 ; registre T352). Aucun pour un taux réglementé ou bonifié (art. 5)."""
     from .simulation_credit import simuler
     out = []
     for m, du in ((r["montant_min"], r["duree_min"]), (r["montant_max"], r["duree_max"])):

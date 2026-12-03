@@ -3021,6 +3021,21 @@ describe("journée de guichet", () => {
     expect(d.retenues.frais).toEqual([{ libelle: "Frais de dossier", compte: "71520000", montant: 1000000 }]);   // pas 3 000 000
     expect(d.retenues.net).toBe(99000000);
   });
+  it("V019-3 : frais d'hypothèque et d'inscription des gages retenus mais hors du TEG (Instr. BCC 38, art. 10, al. 2 ; 40, art. 9 ; registre T352), comme le serveur", async () => {
+    const ligne = (typeFrais: string, valeur: number) => ({ typeFrais, nature: "Taux", valeur, compte: "71520000" });
+    const cid = await creditVise({ ...PRODUIT_CREDIT, frais: [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1)] });
+    const hyp = _etat().credits.find((x) => x.id === cid)!.produitId;
+    await connecter("jpmukendi");
+    const produit = async (numero: string, frais: unknown[]) => (await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, numero, nom: numero, frais })).produits.find((x) => x.nom === numero)!.id;
+    const p2 = await produit("L002", [ligne("Frais de dossier", 2)]), p3 = await produit("L003", [ligne("Frais de dossier", 3)]);
+    await connecter("bkasongo");
+    const sim = (pid: number) => api.simulationCredit.simuler({ produitId: pid, montant: 100000000, duree: 12 });
+    const a = await sim(hyp), b = await sim(p2), c = await sim(p3);
+    expect([a.tegR, a.tegA, a.frais, a.fraisHorsTeg, b.fraisHorsTeg]).toEqual([b.tegR, b.tegA, 3000000, 1000000, 0]);
+    expect(c.tegR! > a.tegR!).toBe(true);   // les frais de dossier, eux, entrent dans le TEG
+    const k = await api.deblocage.contrat(cid);
+    expect([k.retenues.total, k.retenues.fraisHorsTeg, k.credit.tegR]).toEqual([3000000, 1000000, a.tegR]);
+  });
   it("fonds de solidarité mis en commun (plan d'allègement, point 10.4 ; registre T143) : au compte 172 de l'institution, sans compte du membre ni blocage, comme le serveur", async () => {
     await connecter("jpmukendi");
     const P = { ...PRODUIT_CREDIT, solidariteNature: "Taux", solidariteValeur: 1, solidariteDestination: "commun" };

@@ -2295,6 +2295,24 @@ def test_frais_credit_figes(clients, journee):
     assert chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()["retenues"]["total"] == 1000000
 
 
+def test_frais_garanties_hors_teg(clients, journee):
+    """V019-3 : les frais d'hypothèque et d'inscription des gages, frais de constitution des garanties (Instr. BCC 40, art. 9), sont retenus
+    sur le prêt mais restent hors du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352)"""
+    chef, agent = clients["chef"], clients["agent"]
+    ligne = lambda t, v: {"typeFrais": t, "nature": "Taux", "valeur": v, "compte": "71520000"}
+    cid = credit_vise(clients, {**PRODUIT, "frais": [ligne("Frais de dossier", 2), ligne("Frais d'hypothèque", 1)]})
+    hyp = ident("select produit_id from credit where id = %s", (cid,))
+    def produit(numero, frais):
+        l = chef.post("/api/produits-credit", {**PRODUIT, "numero": numero, "nom": numero, "frais": frais}, **H).json()["produits"]
+        return next(x["id"] for x in l if x["nom"] == numero)
+    sim = lambda pid: agent.post("/api/credit/simulation", {"produitId": pid, "montant": 100000000, "duree": 12}, **H).json()
+    a, b, c = sim(hyp), sim(produit("L002", [ligne("Frais de dossier", 2)])), sim(produit("L003", [ligne("Frais de dossier", 3)]))
+    assert (a["tegR"], a["tegA"]) == (b["tegR"], b["tegA"]) and (a["frais"], a["fraisHorsTeg"], b["fraisHorsTeg"]) == (3000000, 1000000, 0)
+    assert c["tegR"] > a["tegR"]                                          # les frais de dossier, eux, entrent dans le TEG
+    k = chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()
+    assert (k["retenues"]["total"], k["retenues"]["fraisHorsTeg"], k["credit"]["tegR"]) == (3000000, 1000000, a["tegR"])
+
+
 def par_la_file(clients, r):
     """Plan d'allègement, point 7.2 (registre T138) : la saisie attend dans « Opérations en attente » ; visée par le chef, validée par une troisième
     personne (le droit S114 donné au profil de l'agent de crédit, comme S57 dans test_visa_validation_banque) ; rend ce que l'opération a produit"""

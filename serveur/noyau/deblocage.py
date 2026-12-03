@@ -91,7 +91,8 @@ def retenues(c: dict) -> dict:
     # L'épargne obligatoire n'est pas retenue sur le prêt : l'emprunteur la dépose, elle est bloquée au déblocage (Instr. BCC 40, art. 10 ;
     # Instr. BCC 38, art. 9 ; registre T136)
     total = sum(x["montant"] for x in fr) + c["assurance"] + c["fonds_solidarite"]
-    return {"frais": fr, "assurance": c["assurance"], "epargneObligatoire": c["epargne_obligatoire"], "fondsSolidarite": c["fonds_solidarite"],
+    from .simulation_credit import FRAIS_GARANTIES                      # retenus, hors du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352)
+    return {"frais": fr, "fraisHorsTeg": sum(x["montant"] for x in fr if x["libelle"] in FRAIS_GARANTIES), "assurance": c["assurance"], "epargneObligatoire": c["epargne_obligatoire"], "fondsSolidarite": c["fonds_solidarite"],
             "total": total, "net": c["montant"] - total}
 
 
