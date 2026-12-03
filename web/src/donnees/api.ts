@@ -5102,17 +5102,18 @@ const ORDRES_RAPPORT: Record<string, string> = { produit: "Produit", agent: "Age
 const jourRapport = () => journees.courante()?.date ?? aujourdhui();
 const pctRapport = (a: number, b: number) => (b ? Math.round(a * 10000 / b) / 100 : null);
 /** Soldes au jour au, ou mouvements de la période du-au sans les écritures de clôture de l'exercice (vidage), comme rapports_credit.soldes et mouvements */
+/** Écritures définitives seulement (journées fermées), sans les écritures de clôture (vidage), comme rapports_credit.soldes et mouvements
+ *  (Instr. BCC 55, art. 8, al. 2, et art. 9 ; registre T336) */
 function soldesRapport(du: string | null, au: string) {
   const r: Record<string, number> = {};
-  for (const e of E.ecritures) { const d = E.journees.find((j) => j.id === e.journeeId)?.date ?? ""; if (d > au || (du && (d < du || e.type === "vidage"))) continue;
-    for (const l of e.lignes) r[l.compte] = (r[l.compte] ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf); }
+  for (const { e } of ecrituresDefinitives(du, au, false)) for (const l of e.lignes) r[l.compte] = (r[l.compte] ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf);
   return r;
 }
 /** Classes 3 et 4 : somme des soldes débiteurs de chaque contrat au jour au (PCCI § 4.3.8 : pas de compensation), comme rapports_credit.debiteurs_contrats */
 function partsRapport(au: string) {
   const par: Record<string, number> = {};
-  for (const e of E.ecritures) { const d = E.journees.find((j) => j.id === e.journeeId)?.date ?? ""; if (d > au) continue;
-    for (const l of e.lignes) if ("34".includes(l.compte[0]!)) { const k = `${l.compte}|${l.contrat ?? ""}`; par[k] = (par[k] ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf); } }
+  for (const { e } of ecrituresDefinitives(null, au, true))
+    for (const l of e.lignes) if ("34".includes(l.compte[0]!)) { const k = `${l.compte}|${l.contrat ?? ""}`; par[k] = (par[k] ?? 0) + (l.sens === "D" ? l.montantCdf : -l.montantCdf); }
   const r: Record<string, number> = {};
   for (const [k, v] of Object.entries(par)) if (v > 0) { const c = k.split("|")[0]!; r[c] = (r[c] ?? 0) + v; }
   return r;

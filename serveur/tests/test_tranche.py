@@ -5211,7 +5211,8 @@ def test_rapports_credit(clients, journee):
 def test_indicateurs_performance(clients, journee):
     """V034 : indicateurs de performance de l'annexe de l'Instr. BCC 004 : rendement du portefeuille sur les intérêts perçus (pas les intérêts courus
     passés aux créances rattachées) ; sans les écritures de clôture de l'exercice ; portefeuille lu sur toute l'institution, quelle que soit l'agence de
-    l'utilisateur ; total actif sans compensation entre contrats (PCCI § 4.3.8)"""
+    l'utilisateur ; total actif sans compensation entre contrats (PCCI § 4.3.8). Conformité C3 (V027-1) : écritures définitives seulement, une journée
+    encore ouverte ne compte pas (Instr. BCC 55, art. 8, al. 2 ; registre T336)"""
     from datetime import date as D
     from django.db import connection
     from noyau import decouverts as dc
@@ -5222,7 +5223,17 @@ def test_indicateurs_performance(clients, journee):
     cid = credit_debloque(clients, journee)
     executer("update credit set debloque_le = '2026-10-16' where id = %s", (cid,))                 # crédit sain, débloqué 20 jours avant la journée
     executer("update echeance set date_due = (date_due - interval '20 days')::date where credit_id = %s", (cid,))
-    ind = lambda: {y["v"][1]: y["v"] for y in agent.get("/api/credit/rapports/indicateurs", {"du": "2026-11-01", "au": "2026-11-05"}, **H).json()["lignes"]}
+    lit = lambda: {y["v"][1]: y["v"] for y in agent.get("/api/credit/rapports/indicateurs", {"du": "2026-11-01", "au": "2026-11-05"}, **H).json()["lignes"]}
+    jid = journee[0]["id"]
+
+    def ind():
+        """La journée fermée le temps de la lecture : ses écritures deviennent définitives"""
+        st = ident("select statut from journee_comptable where id = %s", (jid,))
+        executer("update journee_comptable set statut = 'fermee' where id = %s", (jid,))
+        try:
+            return lit()
+        finally:
+            executer("update journee_comptable set statut = %s where id = %s", (st, jid))
     avant = ind()
     assert compta.post("/api/autres/calculs/interets-credits", {"date": "2026-11-05"}, **H).status_code == 200   # intérêts courus non échus : D 3x8, C 71
     assert ident("select interets_courus from credit where id = %s", (cid,)) > 0
@@ -5252,9 +5263,11 @@ def test_indicateurs_performance(clients, journee):
     solde = solde_contrat(f"depot:{kid}", "CDF", "C")
     assert ident("""select count(distinct contrat_ref) from ligne_ecriture where compte_id in (select compte_id from ligne_ecriture where contrat_ref = %s)""",
                  (f"depot:{kid}",)) > 1                                                     # le compte PCCI porte aussi les dépôts d'autres membres
+    ouvert = lit()
     dc.ecrire(util, D(2026, 11, 5), "Découvert d'essai", "provision_credit",        # le compte passe débiteur de 3 000 000 (contrepartie hors actif)
               [{"compte": compte_du_produit(kd), "contrat": f"depot:{kid}", "sens": "D", "devise": "CDF", "montant": solde + 3_000_000},
                {"compte": "130", "contrat": "", "sens": "C", "devise": "CDF", "montant": solde + 3_000_000}])
+    assert lit() == ouvert                                                                            # journée encore ouverte : rien ne change
     apres = ind()
     assert apres["Taux d'encaisse oisive"][3] == avant["Taux d'encaisse oisive"][3] + 3_000_000        # le découvert compte au total actif
     assert apres["Taux d'encours de crédit"][3] == apres["Taux des immobilisations"][3] == apres["Taux d'encaisse oisive"][3]
@@ -6636,8 +6649,13 @@ def test_calculs_et_clotures(clients, journee):
     executer("insert into exercice (institution_id, annee, statut, ouvert) select id, 2027, 'ouvert', true from institution on conflict (institution_id, annee) do update set ouvert = true")
     r = chef.post("/api/journees", {"date": "2027-01-04"}, **H); assert r.status_code == 200, r.content.decode()
     net = next(s["montant"] for s in compta.get(f"{A}/cloture/comptabilite", {"exercice": 2026}, **H).json()["soldes"] if s["compte"] == "87")
+    ind = lambda: {y["v"][1]: y["v"] for y in agent.get("/api/credit/rapports/indicateurs", {"du": "2026-01-01", "au": "2026-12-31"}, **H).json()["lignes"]}
+    avant = ind()
     r = compta.post(f"{A}/cloture/exercice", {"exercice": 2026}, **H)
     assert r.status_code == 200 and r.json()["ecritures"] >= 2 and r.json()["clotureLe"], r.content
+    # Conformité C3 (V027-1, V027-2) : l'exercice clôturé garde ses indicateurs, sans les écritures de clôture (Instr. BCC 55, art. 8, al. 2, et art. 9 ; T336)
+    apres = ind()
+    assert apres == avant and apres["Rentabilité des fonds propres"][2] != 0 and apres["Rendement sur actif"][2] == apres["Rentabilité des fonds propres"][2]
     gestion = ident("""select coalesce(sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end), 0) from ligne_ecriture l join ecriture e on e.id = l.ecriture_id
                        join compte c on c.id = l.compte_id where left(c.numero, 1) in ('6', '7', '8') and extract(year from e.date_valeur) = 2026""")
     r13 = ident("""select coalesce(sum(case l.sens when 'C' then l.montant_cdf else -l.montant_cdf end), 0) from ligne_ecriture l join ecriture e on e.id = l.ecriture_id

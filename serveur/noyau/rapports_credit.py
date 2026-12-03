@@ -219,18 +219,23 @@ def exigibles(u, p) -> dict:
 
 
 # ---------- Indicateur de gestion : annexe de l'Instr. BCC 004 ----------
+# Écritures définitives seulement (journées fermées) et sans les écritures de clôture de l'exercice (vidage), comme les états financiers : des indicateurs
+# publiés exempts d'erreur matérielle (Instr. BCC 55, art. 8, al. 2, et art. 9 ; registre T336)
 def soldes(u, d: date) -> dict[str, int]:
-    """Solde débiteur (D − C) de chaque compte au jour d, en CDF"""
+    """Solde débiteur (D − C) de chaque compte au jour d, en CDF ; les classes 6 et 7 de tous les exercices restent, les écritures de clôture étant exclues"""
     return {r["numero"]: int(r["s"]) for r in lignes("""select co.numero, sum(case when l.sens = 'D' then l.montant_cdf else -l.montant_cdf end) as s
                                                           from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte co on co.id = l.compte_id
-                                                          where e.institution_id = %s and e.date_valeur <= %s group by co.numero""", (u["institution_id"], d))}
+                                                          join journee_comptable jc on jc.id = e.journee_id
+                                                          where e.institution_id = %s and e.date_valeur <= %s and jc.statut = 'fermee' and e.type <> 'vidage'
+                                                          group by co.numero""", (u["institution_id"], d))}
 
 
 def mouvements(u, du: date, au: date) -> dict[str, int]:
     """Mouvements nets (D − C) de la période, en CDF, sans les écritures de clôture de l'exercice (vidage), comme les états financiers"""
     return {r["numero"]: int(r["s"]) for r in lignes("""select co.numero, sum(case when l.sens = 'D' then l.montant_cdf else -l.montant_cdf end) as s
                                                           from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte co on co.id = l.compte_id
-                                                          where e.institution_id = %s and e.date_valeur between %s and %s and e.type <> 'vidage'
+                                                          join journee_comptable jc on jc.id = e.journee_id
+                                                          where e.institution_id = %s and e.date_valeur between %s and %s and jc.statut = 'fermee' and e.type <> 'vidage'
                                                           group by co.numero""", (u["institution_id"], du, au))}
 
 
@@ -240,7 +245,9 @@ def debiteurs_contrats(u, d: date) -> dict[str, int]:
     out: dict[str, int] = defaultdict(int)
     for r in lignes("""select co.numero, coalesce(l.contrat_ref, '') as contrat, sum(case when l.sens = 'D' then l.montant_cdf else -l.montant_cdf end) as s
                        from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte co on co.id = l.compte_id
-                       where e.institution_id = %s and e.date_valeur <= %s and left(co.numero, 1) in ('3', '4') group by 1, 2""", (u["institution_id"], d)):
+                       join journee_comptable jc on jc.id = e.journee_id
+                       where e.institution_id = %s and e.date_valeur <= %s and jc.statut = 'fermee' and left(co.numero, 1) in ('3', '4') group by 1, 2""",
+                    (u["institution_id"], d)):
         if int(r["s"]) > 0:
             out[r["numero"]] += int(r["s"])
     return dict(out)
@@ -260,7 +267,7 @@ def actif(s: dict[str, int], deb: dict[str, int]) -> int:
 
 def fonds_propres(s: dict[str, int]) -> int:
     """Fonds propres comptables : comptes 10 à 15 (capital, réserves, report, résultat, provisions réglementées, subventions d'équipement) et résultat
-    de l'exercice en cours (classes 7 moins 6), en solde créditeur"""
+    pas encore porté au 130 ou au 131 (classes 7 moins 6 de tous les exercices, les écritures de clôture étant exclues), en solde créditeur"""
     return -classe(s, ("10", "11", "12", "13", "14", "15")) - classe(s, ("6", "7"))
 
 
