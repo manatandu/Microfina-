@@ -2787,6 +2787,30 @@ describe("journée de guichet", () => {
     await expect(api.centraleRisques.declarer({ evenements: [{ type: "impaye", objetId: cid * 10000 + 1 }], date: "2026-11-05", reference: "CR-IMP-2" })).rejects.toThrow("Événement inconnu");
   });
 
+  it("Centrale des risques : crédit douteux au 31e jour de retard, une fois, jamais en retard ; prorogé : échéancier initial (registre T281 ; Instr. BCC 13, art. 2 a ; Instr. BCC 003, art. 7), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, [e1, e2] = c.echeancier;
+    const plus = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const pose = (d1: string, d2: string, paye = d1) => { Object.assign(e1!, { date: d1 }); Object.assign(e2!, { date: d2 }); E.remboursementsCredit.find((r) => r.id === 903)!.date = paye; };
+    E.remboursementsCredit.push({ id: 903, creditId: cid, ecritureId: 0, operationId: null, date: "2026-11-05", montant: e1!.capital + e1!.interet,
+      repartition: { capital: e1!.capital, interet: e1!.interet }, modifie: false, mandataire: "Moi-même", mode: "caisse", compteBancaireId: null, saisiPar: 3 });
+    const dt = async () => { await connecter("jpmukendi"); return (await api.centraleRisques.evenements("2026-01-01", "2026-11-05")).filter((x) => x.type === "douteux").map((x) => [x.typeLibelle, x.date, x.enRetard, x.objetId]); };
+    pose("2026-09-06", "2026-10-06");                                     // deuxième échéance impayée depuis 30 jours : rien
+    expect(await dt()).toEqual([]);
+    pose("2026-09-05", "2026-10-05");                                     // 31e jour : crédit douteux
+    expect(await dt()).toEqual([["Crédit douteux", "2026-11-05", false, cid]]);
+    pose("2026-08-31", "2026-09-30");
+    expect(await dt()).toEqual([["Crédit douteux", "2026-10-31", false, cid]]);   // une seule fois, jamais en retard
+    pose("2026-08-31", "2026-09-30", plus("2026-08-31", 20));             // la première payée 20 jours après sa date, avant son 31e jour : rien pour elle
+    expect(await dt()).toEqual([["Crédit douteux", "2026-10-31", false, cid]]);
+    await connecter("bkasongo");
+    await api.litigieux.proroger(cid, { mois: 2, motif: "Marché incendié", demandeLe: "2026-11-04" });
+    expect(e2!.date > "2026-11-05").toBe(true);
+    expect(await dt()).toEqual([["Crédit douteux", "2026-10-31", false, cid]]);   // retard compté sur l'échéancier initial
+    await api.centraleRisques.declarer({ evenements: [{ type: "douteux", objetId: cid }], date: "2026-11-05", reference: "BCC-D1" });
+    await expect(api.centraleRisques.declarer({ evenements: [{ type: "douteux", objetId: cid + 1 }], date: "2026-11-05", reference: "BCC-D2" })).rejects.toThrow("Événement inconnu");
+  });
+
   it("Centrale des risques : modification du client pendant un crédit soldé depuis, toujours à déclarer (registre T279 ; Instr. BCC 05, annexe I, art. 7, al. 2), comme le serveur", async () => {
     const cid = await creditDebloque();
     const E = _etat(), c = E.credits.find((x) => x.id === cid)!, t = E.tiers.find((x) => x.id === c.tiersId)!;

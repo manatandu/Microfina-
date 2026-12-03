@@ -4,7 +4,8 @@ remboursement enregistrés sans délai ; art. 6, un client à encours nul reste 
 événement significatif (dirigeants, adresse…) pendant le remboursement ; art. 10, déclaration en temps réel. Art. 1er, 3e et 4e tirets : les sûretés et
 les informations négatives, dont les échéances impayées (art. 3, 8° ; Instr. BCC 003, art. 6). Art. 4, 2° et art. 3, 6° : le crédit autorisé, dès
 l'accord ferme et définitif (visa du service financier). Art. 7, al. 1 : l'annulation d'un remboursement déjà déclaré se déclare comme modification.
-Registre CR-10, E26-1 à E26-3, T274, T276 à T278.
+Instr. BCC 13, art. 2 a et Instr. BCC 003, art. 7 : le crédit douteux, dès le 31e jour de retard.
+Registre CR-10, E26-1 à E26-3, T274, T276 à T278, T281.
 Mêmes règles que web/src/donnees/api.ts (centraleRisques)."""
 import re
 from datetime import date, timedelta
@@ -19,7 +20,7 @@ TYPES = {"octroi": "Octroi de crédit", "remboursement": "Remboursement", "engag
          "contentieux": "Crédit contentieux", "fin_engagement": "Fin d'engagement par signature", "impaye": "Échéance impayée",
          "garantie": "Garantie constituée", "liberation_garantie": "Garantie libérée", "nantissement": "Nantissement de matériel",
          "liberation_nantissement": "Nantissement libéré", "blocage_garantie": "Épargne bloquée en garantie", "autorisation": "Crédit autorisé",
-         "annulation_remboursement": "Remboursement annulé"}
+         "annulation_remboursement": "Remboursement annulé", "douteux": "Crédit douteux"}
 
 
 def plus_trois_ans(d: date) -> date:
@@ -77,6 +78,43 @@ def impayes(i: int, du: date, au: date, credit_id: int | None = None) -> list[di
 
 DECLARE = """exists (select 1 from declaration_risque d where d.institution_id = c.institution_id and d.type_evenement = 'remboursement'
                                     and d.objet_id = ra.id)"""   # seul un remboursement déjà déclaré laisse une erreur à la Centrale (art. 7, al. 1 ; T278)
+def douteux(i: int, du: date, au: date, credit_id: int | None = None) -> list[dict]:
+    """Instr. BCC 13, art. 2 a ; Instr. BCC 003, art. 7 : le crédit en souffrance dont le recouvrement est incertain, douteux dès le 31e jour de retard,
+    se déclare à la BCC. Retard compté comme la balance âgée (remboursements.etat : la plus ancienne échéance que les paiements réguliers ne couvrent
+    pas) ; crédit prorogé : aussi sur l'échéancier initial (art. 12). Une déclaration par crédit, au premier jour où il l'est ; rien s'il est soldé ou
+    passé en perte avant. Les jours candidats sont les dates d'échéance plus 31 jours (registre T281)"""
+    from .remboursements import charger_etats
+    cs = lignes("select * from credit where institution_id = %s and debloque_le is not null and debloque_le <= %s" + (" and id = %s" if credit_id else ""),
+                (i, au, credit_id) if credit_id else (i, au))
+    if not cs:
+        return []
+    ch = charger_etats([c["id"] for c in cs])
+    prs = {x["credit_id"]: x for x in lignes("select credit_id, echeancier_initial from credit_prorogation where credit_id = any(%s)", ([c["id"] for c in cs],))}
+    out = []
+    for c in cs:
+        rb = [(r["date_reglement"], json_lu(r["repartition"])) for r in ch["remboursements"].get(c["id"], [])]
+        courant = [(e["date_due"], e["capital"] + e["interet"]) for e in ch["echeances"].get(c["id"], [])]
+        initial = [(date.fromisoformat(e["date"]), e["capital"] + e["interet"]) for e in sorted(json_lu(prs[c["id"]]["echeancier_initial"]), key=lambda e: e["rang"])] \
+            if c["id"] in prs else []
+
+        def retard(d: date, plan: list) -> int:
+            reg, cumul = sum(int(x.get("capital") or 0) - int(x.get("capitalAnticipe") or 0) + int(x.get("interet") or 0) for dr, x in rb if dr <= d), 0
+            for due, m in plan:
+                cumul += m
+                if cumul > reg:
+                    return (d - due).days if due < d else 0
+            return 0
+        for d in sorted({due + timedelta(days=31) for due, _ in courant + initial}):
+            restant = c["montant"] - sum(int(x.get("capital") or 0) for dr, x in rb if dr <= d)
+            if d > au or (c["radie_le"] and c["radie_le"] < d) or restant <= 0:
+                break
+            if max(retard(d, courant), retard(d, initial)) >= 31:
+                if d >= du:
+                    out.append({"type": "douteux", "objet": c["id"], "d": d, "tiers": c["tiers_id"], "ref": c["numero"], "montant": restant, "devise": c["devise"].strip()})
+                break
+    return out
+
+
 VISE = "join visa_credit v on v.credit_id = c.id and v.niveau = 'service_financier' and v.avis = 'accepte'"   # sûreté d'un crédit autorisé (T274)
 EPARGNE = """b.motif in ('Épargne obligatoire du crédit ' || c.numero, 'Fonds de solidarité du crédit ' || c.numero)
              and b.id = (select min(x.id) from blocage x where x.garantie_de = c.id and x.motif = b.motif)"""
@@ -152,6 +190,7 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
         from engagement_signature e join blocage b on {ENGAGEMENT} where e.institution_id = %(i)s and e.date_debut between %(du)s and %(au)s
       order by 3, 1, 2""", p)
     rows += impayes(i, date.fromisoformat(du), min(date.fromisoformat(au), jour))   # échéance impayée : le lendemain de sa date, jusqu'à la journée
+    rows += douteux(i, date.fromisoformat(du), min(date.fromisoformat(au), jour))   # crédit douteux : au 31e jour de retard, jusqu'à la journée
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     rows += [x for x in radiations(i, date.fromisoformat(au)) if x["d"] >= date.fromisoformat(du)]
     sortie = []
@@ -164,7 +203,8 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
                                                      from remboursement r join credit c on c.id = r.credit_id where r.id = %s""", (r["objet"],)):
             libelle = "Remboursement total"
         sortie.append({"type": r["type"], "typeLibelle": libelle, "objetId": r["objet"], "date": r["d"].isoformat(),
-                       "enRetard": not dc and jour > r["d"] and r["type"] != "radiation",   # radiation facultative (« peuvent les radier », art. 6 ; T277)
+                       # radiation facultative (« peuvent les radier », art. 6 ; T277) ; crédit douteux : aucun délai fixé (Instr. BCC 13, art. 2 a ; T281)
+                       "enRetard": not dc and jour > r["d"] and r["type"] not in ("radiation", "douteux"),
                        "tiersId": r["tiers"], "membre": valeur("select numero from tiers where id = %s", (r["tiers"],)), "client": titulaire(r["tiers"]),
                        "reference": r["ref"] or "", "montant": r["montant"], "devise": r["devise"] or "",
                        "declareLe": dc["declare_le"].isoformat() if dc else "", "referenceDeclaration": dc["reference"] if dc else ""})
@@ -209,9 +249,10 @@ def declarer(u: dict, d: dict) -> list[dict]:
         type_, oid = (x or {}).get("type"), (x or {}).get("objetId")
         if type_ not in TYPES or not isinstance(oid, int):
             raise ErreurMetier("Événement inconnu.")
-        if type_ in ("radiation", "impaye"):
+        if type_ in ("radiation", "impaye", "douteux"):
             r = next((y for y in (radiations(u["institution_id"], date.fromisoformat(date_)) if type_ == "radiation" else
-                                  impayes(u["institution_id"], date.min, date.fromisoformat(date_), oid // 10000)) if y["objet"] == oid), None)
+                                  impayes(u["institution_id"], date.min, date.fromisoformat(date_), oid // 10000) if type_ == "impaye" else
+                                  douteux(u["institution_id"], date.min, date.fromisoformat(date_), oid)) if y["objet"] == oid), None)
             de = r["d"] if r else None
         else:
             de = valeur(DATES[type_], {"o": oid, "i": u["institution_id"]})

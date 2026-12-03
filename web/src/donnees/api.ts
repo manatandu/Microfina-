@@ -6299,7 +6299,7 @@ const TYPES_CR: Record<string, string> = { octroi: "Octroi de crédit", rembours
   passage_en_perte: "Passage en perte", radiation: "Radiation (encours nul depuis trois ans)", prorogation: "Crédit prorogé", contentieux: "Crédit contentieux",
   fin_engagement: "Fin d'engagement par signature", impaye: "Échéance impayée", garantie: "Garantie constituée", liberation_garantie: "Garantie libérée",
   nantissement: "Nantissement de matériel", liberation_nantissement: "Nantissement libéré", blocage_garantie: "Épargne bloquée en garantie", autorisation: "Crédit autorisé",
-  annulation_remboursement: "Remboursement annulé" };
+  annulation_remboursement: "Remboursement annulé", douteux: "Crédit douteux" };
 const plusTroisAns = (d: string) => { const a = Number(d.slice(0, 4)) + 3, r = `${a}${d.slice(4)}`; return Number.isNaN(Date.parse(r)) || r.slice(5) === "02-29" && new Date(`${r}T00:00:00Z`).getUTCMonth() !== 1 ? `${a}-02-28` : r; };
 function radiationsCr(au: string) {
   const parTiers = new Map<number, CreditPret[]>();
@@ -6333,6 +6333,32 @@ function impayesCr(au: string) {
       if (d > au || (c.radieLe && c.radieLe < d)) continue;
       const reg = rb.filter((r) => r.date <= due).reduce((t, r) => t + (r.repartition.capital ?? 0) - (r.repartition.capitalAnticipe ?? 0) + (r.repartition.interet ?? 0), 0);
       if (reg < cumul) out.push({ type: "impaye", objetId: c.id * 10000 + e.rang, date: d, tiersId: c.tiersId, reference: c.numero, montant: Math.min(e.capital + e.interet, cumul - reg), devise: c.devise });
+    }
+  }
+  return out;
+}
+/** Registre T281 : crédit douteux dès le 31e jour de retard, à déclarer à la BCC (Instr. BCC 13, art. 2 a ; Instr. BCC 003, art. 7). Retard compté comme la
+ *  balance âgée ; crédit prorogé : aussi sur l'échéancier initial. Une déclaration par crédit, au premier jour ; rien s'il est soldé ou passé en perte avant */
+function douteuxCr(au: string) {
+  const out: { type: string; objetId: number; date: string; tiersId: number; reference: string; montant: number | null; devise: string }[] = [];
+  for (const c of E.credits) {
+    if (!c.debloqueLe || c.debloqueLe > au) continue;
+    const rb = E.remboursementsCredit.filter((r) => r.creditId === c.id), pr = E.prorogations.find((x) => x.creditId === c.id);
+    const courant = [...c.echeancier].sort((a, b) => a.rang - b.rang).map((e) => [e.date, e.capital + e.interet] as const);
+    const initial = pr ? [...pr.echeancierInitial].sort((a, b) => a.rang - b.rang).map((e) => [e.date, e.capital + e.interet] as const) : [];
+    const retard = (d: string, plan: (readonly [string, number])[]) => {
+      const reg = rb.filter((r) => r.date <= d).reduce((t, r) => t + (r.repartition.capital ?? 0) - (r.repartition.capitalAnticipe ?? 0) + (r.repartition.interet ?? 0), 0);
+      let cumul = 0;
+      for (const [due, m] of plan) { cumul += m; if (cumul > reg) return due < d ? Math.round((Date.parse(d) - Date.parse(due)) / 86400000) : 0; }
+      return 0;
+    };
+    for (const d of [...new Set([...courant, ...initial].map(([due]) => plusJours(due, 31)))].sort()) {
+      const restant = c.montant - rb.filter((r) => r.date <= d).reduce((t, r) => t + (r.repartition.capital ?? 0), 0);
+      if (d > au || (c.radieLe && c.radieLe < d) || restant <= 0) break;
+      if (Math.max(retard(d, courant), retard(d, initial)) >= 31) {
+        out.push({ type: "douteux", objetId: c.id, date: d, tiersId: c.tiersId, reference: c.numero, montant: restant, devise: c.devise });
+        break;
+      }
     }
   }
   return out;
@@ -6373,6 +6399,7 @@ function evenementsCr(au: string, jour = au) {
   for (const e of E.engagementsSignature) for (const b of E.blocages.filter((x) => x.compteId === e.compteGarantiId && x.motif === `Garantie de l'engagement par signature ${e.reference}` && premier(x)))
     ev.push({ type: "blocage_garantie", objetId: b.id, date: e.dateDebut, tiersId: e.tiersId, reference: e.reference, montant: b.montant, devise: e.devise });
   ev.push(...impayesCr(jour < au ? jour : au));
+  ev.push(...douteuxCr(jour < au ? jour : au));
   ev.push(...radiationsCr(au));
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
 }
@@ -6390,7 +6417,7 @@ const centraleRisques = {
       if (e.type === "remboursement") { const r = E.remboursementsCredit.find((x) => x.id === e.objetId)!, c = E.credits.find((x) => x.id === r.creditId)!;
         const apres = E.remboursementsCredit.some((x) => x.creditId === c.id && (x.date > r.date || (x.date === r.date && x.id > r.id)));
         if (c.statut === "solde" && !apres) libelle = "Remboursement total"; }
-      return [{ type: e.type, typeLibelle: libelle, objetId: e.objetId, date: e.date, enRetard: !dc && jour > e.date && e.type !== "radiation", tiersId: t.id, membre: t.numero, client: titulaire(t),
+      return [{ type: e.type, typeLibelle: libelle, objetId: e.objetId, date: e.date, enRetard: !dc && jour > e.date && e.type !== "radiation" && e.type !== "douteux", tiersId: t.id, membre: t.numero, client: titulaire(t),
         reference: e.reference, montant: e.montant, devise: e.devise as string, declareLe: dc?.declareLe ?? "", referenceDeclaration: dc?.reference ?? "" }];
     });
   },

@@ -4511,6 +4511,42 @@ def test_centrale_risques(clients, journee):
     assert caisse.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).status_code == 403
 
 
+def test_centrale_credit_douteux(clients, journee):
+    """Registre T281 : crédit douteux à déclarer à la BCC au 31e jour de retard, une fois, jamais « en retard » (Instr. BCC 13, art. 2 a ; Instr. BCC 003,
+    art. 7) ; échéance payée avant le 31e jour : rien ; crédit prorogé : retard compté sur l'échéancier initial (art. 12)"""
+    from datetime import timedelta
+    from django.db import connection
+    chef, agent, caisse = clients["chef"], clients["agent"], clients["caisse"]
+    cid = credit_debloque(clients, journee)
+    with connection.cursor() as cur:                                     # première échéance due ce jour, payée ce jour
+        cur.execute("update echeance set date_due = (date_due - ((select min(date_due) from echeance where credit_id = %s) - date '2026-11-05') * interval '1 day')::date where credit_id = %s", (cid, cid))
+    echu = sum(caisse.get(f"/api/credit/remboursement/{cid}", **H).json()["du"].values())
+    assert caisse.post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), "mandataire": "Moi-même", "montant": echu, "coupures": {"50": -(-echu // 5000)}}, **H).status_code == 200
+    e2 = lambda: lignes_bd("select date_due from echeance where credit_id = %s and rang = 2", (cid,))[0][0]
+
+    def recule(n):                                                       # échéances et paiement reculés de n jours : la première reste payée à sa date
+        with connection.cursor() as cur:
+            cur.execute("update echeance set date_due = (date_due - %s * interval '1 day')::date where credit_id = %s", (n, cid))
+            cur.execute("update remboursement set date_reglement = (date_reglement - %s * interval '1 day')::date where credit_id = %s", (n, cid))
+    dt = lambda: [(x["typeLibelle"], x["date"], x["enRetard"], x["objetId"]) for x in chef.get("/api/conformite/centrale-risques?du=2026-01-01&au=2026-11-05", **H).json()
+                  if x["type"] == "douteux"]
+    recule((e2() - __import__("datetime").date(2026, 10, 6)).days)      # deuxième échéance impayée depuis 30 jours : rien
+    assert dt() == []
+    recule(1)                                                            # 31e jour : crédit douteux
+    assert dt() == [("Crédit douteux", "2026-11-05", False, cid)]
+    recule(5)
+    d = (e2() + timedelta(days=31)).isoformat()
+    assert dt() == [("Crédit douteux", d, False, cid)]                   # une seule fois, jamais en retard
+    with connection.cursor() as cur:                                     # la première payée 20 jours après sa date, avant son 31e jour : rien pour elle
+        cur.execute("update remboursement set date_reglement = (select date_due from echeance where credit_id = %s and rang = 1) + 20 where credit_id = %s", (cid, cid))
+    assert dt() == [("Crédit douteux", d, False, cid)]
+    # prorogation : les échéances avancent, le retard reste compté sur l'échéancier initial
+    assert agent.post(f"/api/credit/litigieux/{cid}/prorogation", {"mois": 2, "motif": "Marché incendié", "demandeLe": "2026-11-04"}, **H).status_code == 200
+    assert e2() > __import__("datetime").date(2026, 11, 5) and dt() == [("Crédit douteux", d, False, cid)]
+    ok = lambda o: chef.post("/api/conformite/centrale-risques/declarations", {"evenements": [{"type": "douteux", "objetId": o}], "date": "2026-11-05", "reference": "BCC-D1"}, **H)
+    assert ok(cid).status_code == 200 and "Événement inconnu" in ok(cid + 1).json()["message"]
+
+
 def test_centrale_modification_credit_solde(clients, journee):
     """Registre T279 : la modification du client se déclare quand un crédit était en cours à sa date, même soldé depuis (Instr. BCC 05, annexe I, art. 7, al. 2)"""
     from django.db import connection
