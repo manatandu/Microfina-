@@ -500,9 +500,10 @@ def annexe(u, p) -> dict:
         lg = [{"libelle": k, "valeurs": v} for k, v in sorted(g2.items())]
         return {**base, "forme": "tableau", "colonnes": [{"titre": "Nombre de crédits", "type": "nombre"}, {"titre": "Encours", "type": "montant"}],
                 "lignes": lg, "totaux": [sum(x["valeurs"][k] for x in lg) for k in (0, 1)]}
-    if a["code"] == "pertes-prets":
+    if a["code"] in ("pertes-prets", "risques-generaux"):
         # PCCI 14.4.2, point 5 : mouvements des provisions pour pertes sur prêts et avances de la période, provision à la clôture, prêts dont les
-        # intérêts ne sont pas comptabilisés. Colonnes : la période demandée et les mêmes dates un an plus tôt.
+        # intérêts ne sont pas comptabilisés. Point 6 : montants réservés au titre des risques financiers généraux (compte 180), indiqués à part.
+        # Colonnes : la période demandée et les mêmes dates un an plus tôt.
         def colonne(d1: date, d2: date, annee: int) -> list:
             mv = mouvements_gestion(u, d1, d2, vidage=False, agence=agence)
             sd, _, _ = soldes(u, d2, annee, vidage=True, agence=agence)

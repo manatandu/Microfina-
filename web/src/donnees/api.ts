@@ -10175,7 +10175,7 @@ const etatsFinanciers = {
       return { ...base, forme: "tableau" as const, balanceDu: "", colonnes: [{ titre: "Nombre de crédits", type: "nombre" }, { titre: "Encours", type: "montant" }], lignes,
         totaux: [0, 1].map((k) => lignes.reduce((t, x) => t + x.valeurs[k]!, 0)) };
     }
-    if (a.code === "pertes-prets") {   // PCCI 14.4.2, point 5 : pertes sur prêts et avances. Comme etats_financiers.annexe
+    if (a.code === "pertes-prets" || a.code === "risques-generaux") {   // PCCI 14.4.2, points 5 et 6 : pertes sur prêts et avances ; risques financiers généraux (180). Comme etats_financiers.annexe
       const colonne = (d1: string, d2: string, annee: number) => { const mv = mouvementsGestionEf(d1, d2, false), sd = soldesEf(d2, annee, true).s;
         const somme = (src: Map<string, number>, pref: string[]) => [...src].reduce((t, [k, v]) => t + (commence(k, pref) ? v : 0), 0);
         return (a.lignes ?? []).map((m) => m.charges ? somme(mv, m.charges) : m.produits ? 0 - somme(mv, m.produits) : m.crediteur ? 0 - somme(sd, m.crediteur)

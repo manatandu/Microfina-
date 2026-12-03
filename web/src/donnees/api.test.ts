@@ -3170,6 +3170,20 @@ describe("journée de guichet", () => {
     expect([r.colonnes.map((x) => x.titre), r.totaux, r.lignes.map((x) => x.valeurs)]).toEqual([["Exercice", "Exercice précédent"], [], [[p5, 0], [0, 0], [0, 0], [0, 0], [p5, 0], [cap, 0]]]);   // comme le serveur
   });
 
+  it("risques financiers généraux (PCCI 14.4.2, point 6 ; registre T341) : le compte 180 indiqué à part dans l'annexe, comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    const ln = (compte: string, sens: "D" | "C") => ({ compte, sens, devise: "CDF" as const, montant: 750000, montantCdf: 750000 });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Provision pour risques financiers généraux", piece: "ESSAI-180", saisiPar: 1, validePar: 2, lignes: [ln("6900", "D"), ln("180", "C")] });
+    await connecter("plumbala");
+    const etat = async () => { const r = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe: "risques-generaux" });
+      if (r.forme !== "tableau") throw new Error("forme"); return r; };
+    expect((await etat()).lignes.map((x) => x.valeurs)).toEqual([[0, 0]]);                // rien de définitif avant la comptabilisation (T13)
+    await comptabiliserJournee(j.id, s.id);
+    const r = await etat();
+    expect([r.titre, r.colonnes.map((x) => x.titre), r.lignes.map((x) => [x.libelle.endsWith("(compte 180)"), x.valeurs])])
+      .toEqual(["RISQUES FINANCIERS GENERAUX (PCCI 14.4.2, point 6)", ["Exercice", "Exercice précédent"], [[true, [750000, 0]]]]);
+  });
+
   it("états par durée (B27 ; PCCI § 10.6 et 10.7) : crédit débloqué classé par durée initiale et par durée résiduelle", async () => {
     const cid = await creditDebloque();
     const c = _etat().credits.find((x) => x.id === cid)!, montant = c.montant;
@@ -5318,7 +5332,7 @@ describe("journée de guichet", () => {
     await connecter("plumbala");
     const q = { du: "2026-01-01", au: "2026-11-05", exercice: 2026 };
     const ctx = await api.etatsFinanciers.contexte();
-    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "rapport-activites", "pilier-3"]);
+    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "rapport-activites", "pilier-3"]);
     for (const annexe of ["engagements-normaux", "hors-bilan-litigieux", "agr", "balance-agee-nature"]) {   // B7 : Instr. BCC 009, art. 1er
       const x = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe });
       expect(x.forme).toBe(annexe === "agr" || annexe === "balance-agee-nature" ? "tableau" : "ventilation");

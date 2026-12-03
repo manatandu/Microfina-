@@ -6453,7 +6453,7 @@ def test_etats_financiers(clients, journee):
     viser_valider(clients, e["id"])
     EF, q = "/api/comptabilite/etats-financiers", {"du": "2026-01-01", "au": "2026-11-05", "exercice": 2026}
     ctx = compta.get(f"{EF}/contexte", **H).json()
-    assert [a["code"] for a in ctx["annexes"]] == ["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "rapport-activites", "pilier-3"] and ctx["typesBilan"][0]["libelle"] == "Version développée"
+    assert [a["code"] for a in ctx["annexes"]] == ["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "rapport-activites", "pilier-3"] and ctx["typesBilan"][0]["libelle"] == "Version développée"
     avant = compta.get(f"{EF}/bilan", q, **H).json()
     comptabiliser_journee(clients, journee)
     b = compta.get(f"{EF}/bilan", q, **H).json()
@@ -7280,6 +7280,24 @@ def test_pertes_sur_prets(clients, journee):
     assert (r["forme"], [c["titre"] for c in r["colonnes"]], r["totaux"]) == ("tableau", ["Exercice", "Exercice précédent"], [])
     assert [x["valeurs"] for x in r["lignes"]] == [[cap * 5 // 100, 0], [0, 0], [0, 0], [0, 0], [cap * 5 // 100, 0], [cap, 0]]
     assert r["lignes"][0]["libelle"].startswith("Montant comptabilisé en provision") and "compte 39" in r["lignes"][5]["libelle"]
+
+
+def test_risques_financiers_generaux(clients, journee):
+    """PCCI 14.4.2, point 6 : les montants réservés au titre des risques financiers généraux (compte 180) indiqués à part dans l'annexe (registre T341)"""
+    from datetime import date as D
+    from noyau import decouverts as dc
+    from noyau.bd import une
+    compta = clients["compta"]
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'")
+    util["roles"] = ["comptable"]
+    dc.ecrire(util, D(2026, 11, 5), "Provision pour risques financiers généraux", "provision_credit",
+              [{"compte": "6900", "sens": "D", "devise": "CDF", "montant": 750000}, {"compte": "180", "sens": "C", "devise": "CDF", "montant": 750000}])
+    etat = lambda: compta.get("/api/comptabilite/etats-financiers/annexe", {"exercice": 2026, "du": "2026-01-01", "au": "2026-11-05", "annexe": "risques-generaux"}, **H).json()
+    assert [x["valeurs"] for x in etat()["lignes"]] == [[0, 0]]                    # rien de définitif avant la comptabilisation (T13)
+    comptabiliser_journee(clients, journee)
+    r = etat()
+    assert (r["forme"], r["titre"], [c["titre"] for c in r["colonnes"]]) == ("tableau", "RISQUES FINANCIERS GENERAUX (PCCI 14.4.2, point 6)", ["Exercice", "Exercice précédent"])
+    assert [(x["libelle"].endswith("(compte 180)"), x["valeurs"]) for x in r["lignes"]] == [(True, [750000, 0])]
 
 
 def test_etats_par_duree(clients, journee):

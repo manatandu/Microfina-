@@ -922,6 +922,18 @@
    ]
   },
   {
+   "code": "risques-generaux",
+   "libelle": "RISQUES FINANCIERS GENERAUX (PCCI 14.4.2, point 6)",
+   "lignes": [
+    {
+     "libelle": "Montants réservés au titre des risques financiers généraux, affectation des résultats non distribués (compte 180)",
+     "crediteur": [
+      "180"
+     ]
+    }
+   ]
+  },
+  {
    "code": "rapport-activites",
    "libelle": "RAPPORT D'ACTIVITES ANNUEL (Instr. BCC 009, art. 3 et annexe)"
   },
