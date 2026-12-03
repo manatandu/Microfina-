@@ -37,7 +37,7 @@ const OUT = process.argv[2];
     await p.getByLabel('Avenue :').fill(avenue); await p.getByLabel('N° :').fill(numero);
   };
   // Représentant identifié comme un client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1)
-  const representant = async (z, nom, prenom, piece, numero, qualite) => {
+  const representant = async (z, nom, prenom, piece, numero, qualite, copies = true) => {
     await z.getByLabel('Nom : *', { exact: true }).fill(nom); await z.getByLabel('Prénom : *', { exact: true }).fill(prenom);
     if (qualite) await z.getByLabel('Qualité ou pouvoir : *').fill(qualite);
     await z.getByLabel('Date de naissance : *').fill('02051980'); await z.getByLabel('Lieu de naissance : *').fill('Kinshasa');
@@ -47,7 +47,8 @@ const OUT = process.argv[2];
     await z.getByLabel('Province : *').selectOption('Kinshasa'); await z.getByLabel('Ville ou territoire : *').selectOption('Kinshasa');
     await z.getByLabel('Commune, secteur ou chefferie : *').selectOption('Matete'); await z.getByLabel('Quartier ou groupement : *').selectOption('Kinsaku');
     // copies de la pièce et, avec la qualité, du pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
-    for (const quoi of ["Copie de la pièce d'identité", ...(qualite ? ['Copie du pouvoir'] : [])]) {
+    // le mandataire d'une procuration a ses propres copies (acte et pièce), chargées à part
+    for (const quoi of copies ? ["Copie de la pièce d'identité", ...(qualite ? ['Copie du pouvoir'] : [])] : []) {
       await z.getByLabel('Choisir :', { exact: true }).selectOption(quoi);
       await z.getByLabel('Fichier :', { exact: true }).setInputFiles({ name: 'copie.png', mimeType: 'image/png',
         buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
@@ -613,7 +614,7 @@ const OUT = process.argv[2];
   const rpr = p.getByRole('dialog', { name: "Recherche d'un client" });
   await rpr.getByLabel('Nom:', { exact: true }).fill('Kalala'); await rpr.getByRole('row').filter({ hasText: 'Kalala' }).first().click();
   await p.getByLabel('Type de procuration : *').selectOption({ label: 'Procuration générale' }); await p.getByLabel('Date de début : *').fill('01112026');
-  await representant(p, 'Kasongo', 'Albert', 'Passeport', 'OB77');
+  await representant(p, 'Kasongo', 'Albert', 'Passeport', 'OB77', undefined, false);
   const pngProc = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   await p.getByLabel('Choisir : Copie de la procuration').setInputFiles({ name: 'acte.png', mimeType: 'image/png', buffer: pngProc });
   await p.getByLabel('Choisir : Copie de la pièce du mandataire').setInputFiles({ name: 'piece.png', mimeType: 'image/png', buffer: pngProc });
