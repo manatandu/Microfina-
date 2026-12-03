@@ -3184,6 +3184,29 @@ describe("journée de guichet", () => {
       .toEqual(["RISQUES FINANCIERS GENERAUX (PCCI 14.4.2, point 6)", ["Exercice", "Exercice précédent"], [[true, [750000, 0]]]]);
   });
 
+  it("transactions avec les parties liées (PCCI 14.4.2, point 8 ; registre T342) : montant des apparentés, total de l'institution et pourcentage, comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const j = _etat().journees.at(-1)!, ss = _etat().sessions.find((x) => x.journeeId === j.id && x.statut !== "fermee");
+    const c = _etat().credits.find((x) => x.id === cid)!, t = _etat().tiers.find((x) => x.id === c.tiersId)!, k = _etat().comptes.find((x) => x.tiersId === t.id && x.devise === "CDF")!;
+    const ln = (compte: string, sens: "D" | "C", montant: number, contrat?: string) => ({ compte, sens, devise: "CDF" as const, montant, montantCdf: montant, contrat });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Intérêts perçus et dépôt", piece: "ESSAI-PL", saisiPar: 1, validePar: 2,
+      lignes: [ln("570", "D", 650000), ln("7110", "C", 250000, `credit:${cid}`), ln(k.pcci, "C", 400000, `depot:${k.id}`)] });
+    await comptabiliserJournee(j.id, ss!.id);
+    await connecter("plumbala");
+    const etat = async () => { const r = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe: "parties-liees" });
+      if (r.forme !== "tableau") throw new Error("forme"); return r; };
+    const avant = await etat();                                                       // aucun apparenté : rien aux parties liées
+    expect([avant.titre, avant.colonnes.map((x) => [x.titre, x.type]), avant.lignes.length, avant.lignes.every((x) => x.valeurs[0] === 0 && x.valeurs[2] === 0),
+      avant.lignes[0]!.valeurs[1]]).toEqual(["TRANSACTIONS AVEC DES PARTIES LIEES (PCCI 14.4.2, point 8)",
+      [["Parties liées", "montant"], ["Total de l'institution", "montant"], ["Pourcentage", "taux"]], 6, true, c.montant]);
+    t.apparente = "administrateur";
+    const r = await etat(), [prets, depots, produits, pertes, provision, engagements] = r.lignes.map((x) => x.valeurs);
+    expect([prets, depots![0]! >= 400000, produits![0], [pertes![0], provision![0], engagements![0]],
+      r.lignes.every(({ valeurs: [a, b, p] }) => a! <= b! && p === (b! > 0 ? Math.floor((a! * 20000 + b!) / (2 * b!)) / 100 : 0))])
+      .toEqual([[c.montant, c.montant, 100], true, 250000, [0, 0, 0], true]);
+    expect(produits![2]).toBe(Math.floor((250000 * 20000 + produits![1]!) / (2 * produits![1]!)) / 100);
+  });
+
   it("états par durée (B27 ; PCCI § 10.6 et 10.7) : crédit débloqué classé par durée initiale et par durée résiduelle", async () => {
     const cid = await creditDebloque();
     const c = _etat().credits.find((x) => x.id === cid)!, montant = c.montant;
@@ -5332,7 +5355,7 @@ describe("journée de guichet", () => {
     await connecter("plumbala");
     const q = { du: "2026-01-01", au: "2026-11-05", exercice: 2026 };
     const ctx = await api.etatsFinanciers.contexte();
-    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "rapport-activites", "pilier-3"]);
+    expect(ctx.annexes.map((a) => a.code)).toEqual(["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "parties-liees", "rapport-activites", "pilier-3"]);
     for (const annexe of ["engagements-normaux", "hors-bilan-litigieux", "agr", "balance-agee-nature"]) {   // B7 : Instr. BCC 009, art. 1er
       const x = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-11-05", annexe });
       expect(x.forme).toBe(annexe === "agr" || annexe === "balance-agee-nature" ? "tableau" : "ventilation");

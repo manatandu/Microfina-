@@ -9159,6 +9159,31 @@ function bornesEf(p: CriteresEf, defDe = "", defA = "") {
   return (n: string) => !((de && n.padEnd(8, "0") < de.padEnd(8, "0")) || (a && n.padEnd(8, "0") > a.padEnd(8, "0")));
 }
 /** Écritures définitives (journées comptabilisées) dont la date est dans l'intervalle */
+const LIGNES_PARTIES_LIEES = ["Prêts et avances (capital restant dû)", "Dépôts", "Produits de l'exercice (intérêts et commissions, comptes 71 et 72)",
+  "Pertes sur prêts et avances de l'exercice (comptes 6902 et 691)", "Provision pour pertes sur prêts et avances à la clôture (compte 38)", "Engagements par signature (hors bilan)"];
+/** Part en pour cent, arrondie au centième (demi vers le haut) ; 0 sans total. Comme etats_financiers.pourcentage */
+const pourcentageEf = (x: number, total: number) => (total > 0 ? Math.floor((x * 20000 + total) / (2 * total)) / 100 : 0);
+/** PCCI 14.4.2, point 8 : transactions avec les parties liées (membres marqués apparentés, CR-3), montant et part du total, en CDF au cours de la date.
+ *  Prêts : capital restant dû ; engagements par signature en cours à la date ; dépôts, produits, pertes et provision : écritures définitives (T13).
+ *  Comme etats_financiers.parties_liees */
+function partiesLiees(du: string, au: string) {
+  const lies = new Set(E.tiers.filter((t) => t.apparente).map((t) => t.id));
+  const contrats = new Set([...E.credits.filter((c) => lies.has(c.tiersId)).map((c) => `credit:${c.id}`), ...E.comptes.filter((k) => lies.has(k.tiersId)).map((k) => `depot:${k.id}`)]);
+  const v = LIGNES_PARTIES_LIEES.map(() => [0, 0] as [number, number]);
+  const porter = (k: number, m: number, lie: boolean) => { v[k]![1] += m; if (lie) v[k]![0] += m; };
+  for (const [t, m] of encoursParMembre(au)) porter(0, m, lies.has(t));
+  const depots = new Map<string, number>();
+  for (const { e } of ecrituresDefinitives(null, au, false)) for (const l of e.lignes) if (l.compte.startsWith("3") && l.contrat?.startsWith("depot:")) {
+    const k = `${l.contrat}\u0000${l.devise}`; depots.set(k, (depots.get(k) ?? 0) + (l.sens === "C" ? l.montant : -l.montant)); }
+  for (const [k, s] of depots) { const [ref, dv] = k.split("\u0000") as [string, Devise]; porter(1, Math.round(Math.max(s, 0) * coursDe(dv, au)), contrats.has(ref)); }
+  for (const { e } of ecrituresDefinitives(du, au, false)) for (const l of e.lignes) {
+    const c = l.sens === "C" ? l.montantCdf : -l.montantCdf, lie = contrats.has(l.contrat ?? "");
+    if (commence(l.compte, ["71", "72"])) porter(2, c, lie); else if (commence(l.compte, ["6902", "691"])) porter(3, -c, lie);
+  }
+  for (const { e } of ecrituresDefinitives(null, au, false)) for (const l of e.lignes) if (l.compte.startsWith("38")) porter(4, l.sens === "C" ? l.montantCdf : -l.montantCdf, contrats.has(l.contrat ?? ""));
+  for (const x of E.engagementsSignature.filter((y) => y.dateDebut <= au && (!y.clotureLe || y.clotureLe > au))) porter(5, Math.round(x.montant * coursDe(x.devise, au)), lies.has(x.tiersId));
+  return LIGNES_PARTIES_LIEES.map((libelle, k) => ({ libelle, valeurs: [v[k]![0], v[k]![1], pourcentageEf(v[k]![0], v[k]![1])] }));
+}
 function ecrituresDefinitives(du: string | null, au: string, vidage: boolean) {
   return E.ecritures.map((e) => ({ e, j: E.journees.find((x) => x.id === e.journeeId) }))
     .filter(({ e, j }) => j && j.statut === "fermee" && j.date <= au && (!du || j.date >= du) && (vidage || e.type !== "vidage")).map(({ e, j }) => ({ e, date: j!.date }));
@@ -10184,6 +10209,8 @@ const etatsFinanciers = {
       return { ...base, forme: "tableau" as const, balanceDu: "", colonnes: [{ titre: "Exercice", type: "montant" }, { titre: "Exercice précédent", type: "montant" }],
         lignes: (a.lignes ?? []).map((m, k) => ({ libelle: m.libelle, valeurs: [n[k]!, n1[k]!] })), totaux: [] as number[] };
     }
+    if (a.code === "parties-liees") return { ...base, forme: "tableau" as const, balanceDu: "", totaux: [] as number[], lignes: partiesLiees(du, au),   // PCCI 14.4.2, point 8
+      colonnes: [{ titre: "Parties liées", type: "montant" }, { titre: "Total de l'institution", type: "montant" }, { titre: "Pourcentage", type: "taux" }] };
     if (a.code === "rapport-activites") return { ...base, forme: "rapport" as const, ...rapportActivites(du, au, ex) };   // B13 : Instr. BCC 009, art. 3 et annexe
     if (a.code === "pilier-3") return { ...base, forme: "rapport" as const, ...pilier3(au) };   // Instr. BCC 55, art. 11 : toute l'institution, le critère Agence ne joue pas (T337)
     if (a.code === "durees-initiales" || a.code === "durees-residuelles") {   // B27 : PCCI § 10.6 et 10.7. Comme etats_financiers.durees

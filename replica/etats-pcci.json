@@ -934,6 +934,10 @@
    ]
   },
   {
+   "code": "parties-liees",
+   "libelle": "TRANSACTIONS AVEC DES PARTIES LIEES (PCCI 14.4.2, point 8)"
+  },
+  {
    "code": "rapport-activites",
    "libelle": "RAPPORT D'ACTIVITES ANNUEL (Instr. BCC 009, art. 3 et annexe)"
   },

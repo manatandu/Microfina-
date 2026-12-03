@@ -6453,7 +6453,7 @@ def test_etats_financiers(clients, journee):
     viser_valider(clients, e["id"])
     EF, q = "/api/comptabilite/etats-financiers", {"du": "2026-01-01", "au": "2026-11-05", "exercice": 2026}
     ctx = compta.get(f"{EF}/contexte", **H).json()
-    assert [a["code"] for a in ctx["annexes"]] == ["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "rapport-activites", "pilier-3"] and ctx["typesBilan"][0]["libelle"] == "Version développée"
+    assert [a["code"] for a in ctx["annexes"]] == ["emplois", "flux", "credits", "depots", "avoirs", "monnaies", "emprunts", "engagements-normaux", "engagements-litigieux", "engagements-recus", "hors-bilan-litigieux", "agr", "balance-agee-nature", "durees-initiales", "durees-residuelles", "pertes-prets", "risques-generaux", "parties-liees", "rapport-activites", "pilier-3"] and ctx["typesBilan"][0]["libelle"] == "Version développée"
     avant = compta.get(f"{EF}/bilan", q, **H).json()
     comptabiliser_journee(clients, journee)
     b = compta.get(f"{EF}/bilan", q, **H).json()
@@ -7298,6 +7298,37 @@ def test_risques_financiers_generaux(clients, journee):
     r = etat()
     assert (r["forme"], r["titre"], [c["titre"] for c in r["colonnes"]]) == ("tableau", "RISQUES FINANCIERS GENERAUX (PCCI 14.4.2, point 6)", ["Exercice", "Exercice précédent"])
     assert [(x["libelle"].endswith("(compte 180)"), x["valeurs"]) for x in r["lignes"]] == [(True, [750000, 0])]
+
+
+def test_parties_liees(clients, journee):
+    """PCCI 14.4.2, point 8 : transactions avec les parties liées dans l'annexe ; montant des membres apparentés, total de l'institution et pourcentage
+    (registre T342)"""
+    from datetime import date as D
+    from noyau import decouverts as dc
+    from noyau.bd import executer, une
+    from noyau.deblocage import compte_positionnement
+    from noyau.services import compte_du_produit
+    compta = clients["compta"]
+    cid = credit_debloque(clients, journee)
+    c = une("select * from credit where id = %s", (cid,))
+    k = compte_positionnement(c)
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'")
+    util["roles"] = ["comptable"]
+    dc.ecrire(util, D(2026, 11, 5), "Intérêts perçus et dépôt", "ecriture_manuelle",
+              [{"compte": "570", "sens": "D", "devise": "CDF", "montant": 650000},
+               {"compte": "7110", "contrat": f"credit:{cid}", "sens": "C", "devise": "CDF", "montant": 250000},
+               {"compte": compte_du_produit(k), "contrat": f"depot:{k['id']}", "sens": "C", "devise": "CDF", "montant": 400000}])
+    comptabiliser_journee(clients, journee)
+    etat = lambda: compta.get("/api/comptabilite/etats-financiers/annexe", {"exercice": 2026, "du": "2026-01-01", "au": "2026-11-05", "annexe": "parties-liees"}, **H).json()
+    avant = etat()                                                                            # aucun apparenté : rien aux parties liées
+    assert (avant["forme"], avant["titre"], [(x["titre"], x["type"]) for x in avant["colonnes"]], len(avant["lignes"])) == (
+        "tableau", "TRANSACTIONS AVEC DES PARTIES LIEES (PCCI 14.4.2, point 8)", [("Parties liées", "montant"), ("Total de l'institution", "montant"), ("Pourcentage", "taux")], 6)
+    assert all(x["valeurs"][0] == 0 and x["valeurs"][2] == 0 for x in avant["lignes"]) and avant["lignes"][0]["valeurs"][1] == c["montant"]
+    executer("update tiers set apparente = 'administrateur' where id = %s", (c["tiers_id"],))
+    r = etat()
+    prets, depots, produits, pertes, provision, engagements = [x["valeurs"] for x in r["lignes"]]
+    assert (prets, depots[0] >= 400000, produits[0], [pertes[0], provision[0], engagements[0]]) == ([c["montant"], c["montant"], 100], True, 250000, [0, 0, 0])
+    assert all(a <= b and p == ((a * 20000 + b) // (2 * b) / 100 if b > 0 else 0) for a, b, p in (x["valeurs"] for x in r["lignes"]))
 
 
 def test_etats_par_duree(clients, journee):

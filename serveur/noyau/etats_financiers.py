@@ -438,6 +438,52 @@ def durees(u, au: date, initiale: bool) -> list[dict]:
     return [{"libelle": lib, "valeurs": [*g[k], sum(g[k])]} for k, lib in LIGNES_DUREE]
 
 
+LIGNES_PARTIES_LIEES = ["Prêts et avances (capital restant dû)", "Dépôts", "Produits de l'exercice (intérêts et commissions, comptes 71 et 72)",
+                        "Pertes sur prêts et avances de l'exercice (comptes 6902 et 691)", "Provision pour pertes sur prêts et avances à la clôture (compte 38)",
+                        "Engagements par signature (hors bilan)"]
+
+
+def pourcentage(x: int, total: int) -> float:
+    """Part en pour cent, arrondie au centième (demi vers le haut) ; 0 sans total"""
+    return (x * 20000 + total) // (2 * total) / 100 if total > 0 else 0
+
+
+def parties_liees(u, du: date, au: date) -> list[dict]:
+    """PCCI 14.4.2, point 8 : transactions avec les parties liées (membres marqués apparentés, registre CR-3), montant et part du total de l'institution, en CDF
+    au cours de la date. Prêts : capital restant dû ; engagements par signature en cours à la date ; dépôts, produits, pertes et provision : écritures
+    définitives (T13) aux contrats des membres."""
+    from .rapports_credit import encours_par_membre
+    from .services import cours
+    i = u["institution_id"]
+    lies = {r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null", (i,))}
+    contrats = {f"credit:{r['id']}" for r in lignes("select id from credit where tiers_id = any(%s)", (list(lies),))}
+    contrats |= {f"depot:{r['id']}" for r in lignes("select id from compte_depot where tiers_id = any(%s)", (list(lies),))}
+    v = [[0, 0] for _ in LIGNES_PARTIES_LIEES]
+
+    def porter(k: int, m: int, lie: bool):
+        v[k][1] += m
+        if lie:
+            v[k][0] += m
+    for t, m in encours_par_membre(u, au).items():
+        porter(0, m, t in lies)
+    defin = """from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join journee_comptable jc on jc.id = e.journee_id join compte c on c.id = l.compte_id
+               where e.institution_id = %s and jc.statut = 'fermee' and e.type <> 'vidage'"""
+    for r in lignes(f"""select l.contrat_ref, trim(l.devise) as devise, sum(case l.sens when 'C' then l.montant_devise else -l.montant_devise end) as s
+                        {defin} and e.date_valeur <= %s and left(c.numero, 1) = '3' and l.contrat_ref like 'depot:%%' group by 1, 2""", (i, au)):
+        porter(1, round(max(int(r["s"]), 0) * cours(r["devise"], au)), r["contrat_ref"] in contrats)
+    for r in lignes(f"""select l.contrat_ref, left(c.numero, 2) in ('71', '72') as produit, sum(case l.sens when 'C' then l.montant_cdf else -l.montant_cdf end) as s
+                        {defin} and e.date_valeur between %s and %s and (left(c.numero, 2) in ('71', '72') or c.numero like '6902%%' or c.numero like '691%%')
+                        group by 1, 2""", (i, du, au)):
+        porter(2 if r["produit"] else 3, int(r["s"]) if r["produit"] else -int(r["s"]), r["contrat_ref"] in contrats)
+    for r in lignes(f"""select l.contrat_ref, sum(case l.sens when 'C' then l.montant_cdf else -l.montant_cdf end) as s
+                        {defin} and e.date_valeur <= %s and c.numero like '38%%' group by 1""", (i, au)):
+        porter(4, int(r["s"]), r["contrat_ref"] in contrats)
+    for x in lignes("""select tiers_id, montant, devise from engagement_signature where institution_id = %s and date_debut <= %s
+                       and (cloture_le is null or cloture_le > %s)""", (i, au, au)):
+        porter(5, round(x["montant"] * cours(x["devise"].strip(), au)), x["tiers_id"] in lies)
+    return [{"libelle": lib, "valeurs": [a, t, pourcentage(a, t)]} for lib, (a, t) in zip(LIGNES_PARTIES_LIEES, v)]
+
+
 def annexe(u, p) -> dict:
     exiger(u)
     p = p if isinstance(p, dict) else {}
@@ -513,6 +559,10 @@ def annexe(u, p) -> dict:
         n, n1 = colonne(du, au, ex), colonne(an_dernier(du), an_dernier(au), ex - 1)
         return {**base, "forme": "tableau", "colonnes": [{"titre": "Exercice", "type": "montant"}, {"titre": "Exercice précédent", "type": "montant"}],
                 "lignes": [{"libelle": m["libelle"], "valeurs": [n[k], n1[k]]} for k, m in enumerate(a["lignes"])], "totaux": []}
+    if a["code"] == "parties-liees":
+        # PCCI 14.4.2, point 8 : toute l'institution, comme les crédits par activité ; la politique de prêts reste un texte de l'institution
+        return {**base, "forme": "tableau", "colonnes": [{"titre": "Parties liées", "type": "montant"}, {"titre": "Total de l'institution", "type": "montant"},
+                                                         {"titre": "Pourcentage", "type": "taux"}], "lignes": parties_liees(u, du, au), "totaux": []}
     if a["code"] == "rapport-activites":
         # B13 : rapport d'activités annuel au modèle de l'annexe de l'Instr. BCC 009 (art. 3)
         from .rapport_activites import rapport
