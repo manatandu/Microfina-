@@ -9584,7 +9584,7 @@ const finPeriode = {
     let n = 0;
     for (const x of a.lignes) {
       if (x.etat !== "À servir") continue;
-      const c = E.comptes.find((y) => y.id === x.compteId)!, lg = [ligneFin("610", "D", c.devise, x.interet)];
+      const c = E.comptes.find((y) => y.id === x.compteId)!, lg = [ligneFin(c.pcci.startsWith("332") ? "611" : "610", "D", c.devise, x.interet)];   // PCCI, compte 61 : 611 pour un compte sur livret
       if (x.net) lg.push(ligneFin(c.pcci, "C", c.devise, x.net, `depot:${c.id}`));
       if (x.retenue) lg.push(ligneFin("433", "C", c.devise, x.retenue));
       const e = poster({ evenement: "interet_dav", journal: "OD", journeeId: j.id, libelle: `Intérêts ${MOIS_FR[a.mois - 1]} ${a.exercice}, compte ${x.numero}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });

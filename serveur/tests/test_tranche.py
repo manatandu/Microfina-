@@ -6592,6 +6592,23 @@ def test_budget_et_financement(clients, journee):
     assert "Rien à supprimer" in msg(compta, f"{BG}/suppression", {**base, "planId": pl["B25"]})
 
 
+def test_interets_dav_livret_611(clients):
+    """S128, intérêts sur DAV : un compte sur livret (332) au compte 611, un compte d'épargne (330) au 610 (PCCI, compte 61 ; registre T339)"""
+    from noyau.bd import executer
+    chef, compta = clients["chef"], clients["compta"]
+    connecter(chef, "jpmukendi"); connecter(compta, "plumbala")
+    executer("update produit_epargne set calcul_interet = true, taux_interet = 12 where code in ('EAV-CDF', 'EAV-USD')")
+    executer("update produit_epargne set compte_lie = '332' where code = 'EAV-CDF'")
+    r = chef.post("/api/journees", {"date": "2026-11-30"}, **H); assert r.status_code == 200, r.content
+    q = {"exercice": 2026, "mois": 11}
+    a = [x for x in compta.get("/api/autres/calculs/interets-dav", q, **H).json()["lignes"] if x["etat"] == "À servir"]
+    cdf, usd = [x for x in a if x["devise"] == "CDF"], [x for x in a if x["devise"] == "USD"]
+    assert cdf and usd, a
+    r = compta.post("/api/autres/calculs/interets-dav", q, **H); assert r.status_code == 200, r.content
+    assert (solde_compte("611"), solde_compte("610")) == (sum(x["interet"] for x in cdf), sum(x["interet"] for x in usd))
+    assert "Aucun intérêt à servir" in compta.post("/api/autres/calculs/interets-dav", q, **H).json()["message"]
+
+
 def test_calculs_et_clotures(clients, journee):
     """S128 (p. 163) : frais de tenue de compte, intérêts courus des DAT. S127 : clôture du mois (PCCI § 3.4, réévaluation § 7.1) et de l'exercice
     (classe 8, résultat au compte 13)."""

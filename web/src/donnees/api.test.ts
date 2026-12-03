@@ -5369,6 +5369,23 @@ describe("journée de guichet", () => {
     await connecter("engalula");
     await expect(api.etatsFinanciers.bilan(q)).rejects.toThrow("Droit manquant");
   });
+  it("intérêts des DAV (S128 ; PCCI, compte 61 ; registre T339) : compte sur livret (332) au 611, épargne (330) au 610", async () => {
+    await connecter("jpmukendi");
+    await api.journees.ouvrir("2026-11-30");
+    const E0 = _etat();
+    const eav = E0.produits.find((p) => p.code === "EAV-CDF")!; eav.calculerInteret = true; eav.tauxInteret = "12";
+    E0.comptes.find((c) => c.id === 2)!.pcci = "332";
+    const solde = (n: string) => E0.ecritures.flatMap((e) => e.lignes).filter((x) => x.compte.startsWith(n)).reduce((t, x) => t + (x.sens === "D" ? x.montant : -x.montant), 0);
+    await connecter("plumbala");
+    const q = { exercice: 2026, mois: 11 };
+    const a = (await api.finPeriode.apercuInteretsDav(q)).lignes.filter((x) => x.etat === "À servir");
+    const livret = a.find((x) => x.compteId === 2)!, autres = a.filter((x) => x.compteId !== 2);
+    expect([livret.interet > 0, autres.length > 0]).toEqual([true, true]);
+    await api.finPeriode.passerInteretsDav(q);
+    expect([solde("611"), solde("610")]).toEqual([livret.interet, autres.reduce((t, x) => t + x.interet, 0)]);
+    await expect(api.finPeriode.passerInteretsDav(q)).rejects.toThrow("Aucun intérêt à servir");
+  });
+
   it("calculs (S128) et clôtures (S127) : frais de tenue, intérêts courus des DAT, clôture du mois et de l'exercice, comme le serveur", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("jpmukendi");

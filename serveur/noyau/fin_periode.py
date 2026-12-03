@@ -31,6 +31,7 @@ from .services import compte_du_produit, cours, exiger, compte_ecriture, journee
 
 TENUE, COMPTE_TENUE = "TENUE_COMPTE", "720"          # PCCI 720 Commissions de tenue des comptes (proposé ; le compte du frais l'emporte)
 INTERET_DAV = "610"                                  # PCCI 610 Intérêts sur épargne et comptes ordinaires
+INTERET_LIVRET = "611"                               # PCCI 611 Intérêts sur comptes sur livrets (compte 332)
 DOTATION = "6902"                                    # PCCI 690 : dotation aux provisions sur créances (S99)
 PERTE_CHANGE, PROFIT_CHANGE = "623", "723"           # PCCI 623 Pertes de change ; 723 Profits de change
 MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"]
@@ -200,7 +201,7 @@ def apercu_interets_dav(u, p: dict) -> dict:
 
 
 def passer_interets_dav(u, p: dict) -> dict:
-    """Bouton Valider : débit 610, crédit du compte du client pour le net et du 433 pour la retenue"""
+    """Bouton Valider : débit 610 (611 pour un compte sur livret, compte 332), crédit du compte du client pour le net et du 433 pour la retenue"""
     exiger(u)
     a = apercu_interets_dav(u, p)
     j = jour_ouvert(u)
@@ -209,7 +210,8 @@ def passer_interets_dav(u, p: dict) -> dict:
         if x["etat"] != "À servir":
             continue
         c = une("select c.*, p.famille, p.compte_lie from compte_depot c join produit_epargne p on p.id = c.produit_id where c.id = %s", (x["compteId"],))
-        lg = [{"compte": INTERET_DAV, "sens": "D", "devise": x["devise"], "montant": x["interet"]}]
+        charge = INTERET_LIVRET if compte_du_produit(c).startswith("332") else INTERET_DAV      # PCCI, compte 61 : 610 ou 611
+        lg = [{"compte": charge, "sens": "D", "devise": x["devise"], "montant": x["interet"]}]
         if x["net"]:
             lg.append({"compte": compte_du_produit(c), "contrat": f"depot:{c['id']}", "sens": "C", "devise": x["devise"], "montant": x["net"]})
         if x["retenue"]:
