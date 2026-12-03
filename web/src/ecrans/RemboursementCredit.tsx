@@ -343,6 +343,7 @@ export function Remboursement() {
           <tr><th scope="row">Montant</th><td className="chiffres">{montant(passe.montant, dv)}</td></tr>
           {REPARTITION.map(([c, l]) => { const v = (passe.repartition[c] ?? 0) + (c === "penalite" ? passe.repartition.anticipation ?? 0 : 0);
             return v ? <tr key={c}><th scope="row">{l}</th><td className="chiffres">{montant(v, dv)}</td></tr> : null; })}
+          {passe.capitalRestant === 0 && d.interetRestant > 0 && <tr><th scope="row">Réserve des intérêts restant dus</th><td className="chiffres">{montant(d.interetRestant, dv)}</td></tr>}
         </tbody></table></div>
         <div className="actions-onglets sans-impression"><button className="bouton secondaire" type="button" onClick={() => setFiche("")}>Fermer</button>
           <button className="bouton" type="button" onClick={() => window.print()}>Imprimer</button></div></>}

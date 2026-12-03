@@ -3674,6 +3674,23 @@ describe("journée de guichet", () => {
     expect((await api.remboursementsCredit.consultation(cid)).interetAnticipation).toBe(true);
   });
 
+  it("V055-2 : capital soldé, intérêts encore dus : l'avis de remboursement porte la réserve des intérêts (Code civil, livre III, art. 481 ; registre T384)", async () => {
+    const cid = await creditDebloque();
+    const c = _etat().credits.find((x) => x.id === cid)!;
+    for (const e of c.echeancier) e.date = "2026-10-05";   // tout est échu
+    let d = await api.remboursementsCredit.detail(cid);
+    const cap = d.du.capital!, moitie = Math.round(cap / 2);
+    const payer = (capital: number) => api.remboursementsCredit.rembourserCaisse(cid, { cle: cle(), mandataire: "Moi-même", montant: capital,
+      coupures: billets(Object.fromEntries([20000, 10000, 5000, 1000, 500, 200, 100, 50].map((v) => [v, 1e6])), capital), repartition: { capital } });
+    await payer(moitie);
+    let st = await api.remboursementsCredit.situation(cid);
+    expect(st.reel.at(-1)!.capitalRestant).toBeGreaterThan(0);   // capital encore dû : pas de réserve sur l'avis
+    await payer(cap - moitie);
+    st = await api.remboursementsCredit.situation(cid);
+    d = await api.remboursementsCredit.detail(cid);
+    expect([st.reel.at(-1)!.capitalRestant, d.interetRestant > 0, c.statut]).toEqual([0, true, "debloque"]);   // l'avis porte « Réserve des intérêts restant dus »
+  });
+
   it("déblocage en espèces au seuil (Instr. BCC 15 bis, art. 4, 6 et 7 ; registre E01-5) : transmis à l'examen renforcé, autorisé, puis débloqué", async () => {
     const cid = await creditVise();
     await connecter("engalula");

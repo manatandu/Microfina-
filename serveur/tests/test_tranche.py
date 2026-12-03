@@ -6305,6 +6305,28 @@ def test_compensation_a_l_echeance(clients, journee):
     assert balance_equilibree(caisse)
 
 
+def test_reserve_des_interets(clients, journee):
+    """V055-2 : capital soldé, intérêts encore dus, le crédit reste ouvert : l'avis de remboursement porte la réserve des intérêts
+    (Code civil, livre III, art. 481 ; registre T384)"""
+    from django.db import connection
+    caisse, chef = clients["caisse"], clients["chef"]
+    cid = credit_debloque(clients, journee, PRODUIT)
+    with connection.cursor() as cur:                                     # tout est échu
+        cur.execute("update echeance set date_due = '2026-10-05' where credit_id = %s", (cid,))
+    cap = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()["du"]["capital"]
+    def payer(capital):
+        cp, _ = billets({str(v): 10 ** 6 for v in (20000, 10000, 5000, 1000, 500, 200, 100, 50)}, capital)
+        cp["50"] = cp.get("50", 0) + (1 if capital % 5000 else 0)
+        r = caisse.post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), "mandataire": "Moi-même", "montant": capital, "coupures": cp,
+                                                             "repartition": {"capital": capital}}, **H)
+        assert r.status_code == 200, r.content
+        return chef.get(f"/api/credit/credits/{cid}/situation", **H).json()["reel"][-1]["capitalRestant"]
+    assert payer(cap // 2) > 0                                          # capital encore dû : pas de réserve sur l'avis
+    assert payer(cap - cap // 2) == 0
+    d = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()
+    assert d["interetRestant"] > 0 and ident("select statut from credit where id = %s", (cid,)) == "debloque"
+
+
 def test_credits_litigieux(clients, journee):
     """Fin des partiels du Crédit : compensation du dépôt nanti (CR-21b ; loi 11/020, art. 48), intérêts en hors bilan (CR-19 ; Instr. BCC 003, art. 11),
     prorogation une seule fois et contentieux (CR-16b ; art. 5, 8 et 12), dirigeants et associés d'une société indexée (S97-4 ; Instr. BCC 13, art. 7 b)"""
