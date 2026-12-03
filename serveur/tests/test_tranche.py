@@ -4868,11 +4868,44 @@ def test_centrale_incidents(clients, journee):
     x = lu()
     assert [x[k] for k in ("genre", "dateNaissance", "lieuNaissance", "adresse", "formeJuridique", "typeCompte", "natureCompte", "devise", "statutCompte")] == \
         ["Féminin", "", "", "Matete, quartier Kinsaku", "", "Compte d'épargne", "Compte individuel", "USD", "Ouvert"]
-    assert x["rib"] == "00123004120000003180187" and int(x["rib"]) % 97 == 0      # 00123, 00412, 00000031801 (0412-000318-01 sans le code agence), clé 87
+    assert x["rib"] == ""                                                           # code agence du RIB pas encore attribué (registre T362)
     nk = next(e for e in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if e["type"] == "nouveau_client" and e["tiersId"] == t["id"])
     assert [nk[k] for k in ("dateNaissance", "lieuNaissance", "typeCompte", "natureCompte", "rib", "statutCompte")] == ["1993-07-01", "Kinshasa", "", "", "", ""]
+
+
+def test_coordonnees_bancaires(clients, journee):
+    """Instr. BCC 28, annexe (registres T362 et T363) : code agence du RIB, cinq chiffres attribués par l'institution, sur la page Agence (§ 1 et 6) ;
+    numéro de compte de onze chiffres attribué à l'ouverture (§ 1 et 7) ; RIB de 23 chiffres, clé 97 - (100 x N modulo 97) (§ 2 et 4), porté par
+    la déclaration du compte au SRCC (Instr. BCC 52, art. 14)"""
+    from noyau.bd import valeur
     from noyau.cip import rib
-    assert rib("123", "0412", "0412-0412-000318-01") == x["rib"] and rib("123", "0412", "0412-123456789012") == "" and rib("123", "KIN", "KIN-000318-01") == ""
+    chef = clients["chef"]
+    assert rib("123", "00412", "00000000318") == "00123004120000000031858" and int("00123004120000000031858") % 97 == 0
+    assert [rib("", "00412", "00000000318"), rib("123", "", "00000000318"), rib("123", "412", "00000000318"), rib("123", "00412", "0412-000318")] == ["", "", "", ""]
+    # Numéro de compte du RIB : onze chiffres tirés de l'identifiant, attribués à l'ouverture ; le numéro de Microfina++ (S17) ne change pas
+    usd = C("0412-000318-01")
+    assert valeur("select numero_rib from compte_depot where id = %s", (usd,)) == str(usd).zfill(11)
+    assert valeur("select count(*) from compte_depot where numero_rib <> lpad(id::text, 11, '0')") == 0
+    # Code agence du RIB : cinq chiffres, un par agence ; vide permis (pas encore attribué)
+    soc = chef.get("/api/societe", **H).json()
+    a = soc["agences"][0]
+    assert a["codeRib"] == ""
+    r = chef.post(f"/api/societe/agences/{a['id']}", {**a, "codeRib": "412"}, **H)
+    assert r.status_code == 422 and r.json()["message"] == "Code agence (RIB) : cinq chiffres (Instr. BCC 28, annexe)."
+    r = chef.post(f"/api/societe/agences/{a['id']}", {**a, "codeRib": "00412"}, **H)
+    assert r.status_code == 200, r.content
+    assert next(x for x in r.json()["agences"] if x["id"] == a["id"])["codeRib"] == "00412"
+    lemba = {"code": "0413", "nom": "Lemba", "autorisationReference": "BCC/DSIF/2026/41", "autorisationLe": "2026-10-01", "fuseau": "Africa/Kinshasa"}
+    r = chef.post("/api/societe/agences", {**lemba, "codeRib": "00412"}, **H)
+    assert r.status_code == 422 and r.json()["message"] == "Ce Code agence (RIB) existe déjà."
+    assert chef.post("/api/societe/agences", {**lemba, "codeRib": ""}, **H).status_code == 200
+    # Déclaration au SRCC : vide sans code établissement ; puis 23 chiffres, reste nul par 97 ; rien pour un événement sans compte
+    lu = lambda t: [e for e in chef.get("/api/conformite/cip?du=2000-01-01&au=2026-11-30", **H).json() if e["type"] == t]
+    assert next(e for e in lu("ouverture_compte") if e["objetId"] == usd)["rib"] == ""
+    assert chef.post("/api/societe", {**soc["institution"], "codeEtablissement": "123"}, **H).status_code == 200
+    x = next(e for e in lu("ouverture_compte") if e["objetId"] == usd)["rib"]
+    assert x == rib("123", "00412", str(usd).zfill(11)) and len(x) == 23 and x.startswith("0012300412") and int(x) % 97 == 0
+    assert {e["rib"] for e in lu("nouveau_client")} == {""}
 
 
 def test_interdiction_judiciaire(clients, journee):

@@ -118,8 +118,8 @@ function InformationSociete() {
   );
 }
 
-type SaisieAgence = Adresse & { code: string; nom: string; autorisationReference: string; autorisationLe: string; fuseau: string; siege: boolean };
-const AGENCE_VIDE: SaisieAgence = { code: "", nom: "", autorisationReference: "", autorisationLe: "", fuseau: "Africa/Kinshasa", siege: false, pays: "", province: "", ville: "", commune: "", quartier: "", rue: "", numeroRue: "" };
+type SaisieAgence = Adresse & { code: string; codeRib: string; nom: string; autorisationReference: string; autorisationLe: string; fuseau: string; siege: boolean };
+const AGENCE_VIDE: SaisieAgence = { code: "", codeRib: "", nom: "", autorisationReference: "", autorisationLe: "", fuseau: "Africa/Kinshasa", siege: false, pays: "", province: "", ville: "", commune: "", quartier: "", rue: "", numeroRue: "" };
 function Agences() {
   const [f, setF] = useState<SaisieAgence>(AGENCE_VIDE);
   const [choisi, setChoisi] = useState<number | null>(null);
@@ -138,6 +138,8 @@ function Agences() {
           () => api.societe.enregistrerAgence(f, choisi ?? undefined))}>
       <div className="ligne-champ">
         <Champ libelle="Code : *">{(p) => <input {...p} className="saisie code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />}</Champ>
+        {/* Instr. BCC 28, annexe, § 1 et 6 : code agence du RIB, cinq chiffres attribués par l'institution (registre T362) */}
+        <Champ libelle="Code agence (RIB) :">{(p) => <input {...p} className="saisie code" value={f.codeRib} onChange={(e) => setF({ ...f, codeRib: e.target.value })} />}</Champ>
         <Champ libelle="Nom : *">{(p) => <input {...p} className="saisie" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} />}</Champ>
         {/* Plan d'allègement, point 11.4 ; registre T153 : le jour et l'heure de l'agence se calculent dans ce fuseau */}
         <Champ libelle="Fuseau horaire : *">{(p) => <select {...p} className="saisie" value={f.fuseau} onChange={(e) => setF({ ...f, fuseau: e.target.value })}>

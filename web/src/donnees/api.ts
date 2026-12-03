@@ -6773,20 +6773,19 @@ const CATEGORIES_CIP: Record<string, string> = { physique: "Personne physique", 
 const TYPE_COMPTE_CIP: Record<string, string> = { EPARGNE: "Compte d'épargne", BLOQUE: "Compte d'épargne", TONTINE: "Compte d'épargne" };
 const NATURE_COMPTE_CIP: Record<string, string> = { physique: "Compte individuel", groupe: "Compte joint ou indivis", morale: "Compte professionnel d'entreprise" };
 const GENRES_CIP: Record<string, string> = { M: "Masculin", F: "Féminin" };
-/** Instr. BCC 28, annexe : 23 chiffres, code établissement (5), code agence (5), numéro de compte (11), clé RIB (2) ; « Clé RIB = 97 - (reste de la division
- *  100xN/97) ». Le numéro de compte : les chiffres du numéro sans le code agence qui le précède. Vide s'il manque un élément, s'il n'est pas numérique ou
- *  s'il dépasse sa longueur. Même calcul que serveur/noyau/cip.py (rib). */
-export function rib(codeEtablissement: string | undefined, codeAgence: string | undefined, numero: string | undefined): string {
-  const e = (codeEtablissement ?? "").trim(), a = (codeAgence ?? "").trim();
-  let n = (numero ?? "").trim();
-  while (a && n.startsWith(`${a}-`)) n = n.slice(a.length + 1);
-  n = n.replace(/[-\s./]/g, "");
-  if (!([[e, 5], [a, 5], [n, 11]] as const).every(([x, k]) => /^[0-9]+$/.test(x) && x.length <= k)) return "";
-  const base = e.padStart(5, "0") + a.padStart(5, "0") + n.padStart(11, "0");
+/** Instr. BCC 28, annexe : 23 chiffres, code établissement (5, attribué par la BCC, complété de 0 à gauche), code agence (5, page Agence), numéro de compte
+ *  (11, attribué à l'ouverture), clé RIB (2) ; « Clé RIB = 97 - (reste de la division 100xN/97) ». Vide tant que le code établissement ou le code agence
+ *  manque (registres T292 et T363). Même calcul que serveur/noyau/cip.py (rib). */
+export function rib(codeEtablissement: string | undefined, codeAgence: string | undefined, numeroRib: string | undefined): string {
+  const e = (codeEtablissement ?? "").trim(), a = (codeAgence ?? "").trim(), n = (numeroRib ?? "").trim();
+  if (!/^[0-9]{1,5}$/.test(e) || !/^[0-9]{5}$/.test(a) || !/^[0-9]{11}$/.test(n)) return "";
+  const base = e.padStart(5, "0") + a + n;
   let r = 0;
   for (const ch of `${base}00`) r = (r * 10 + Number(ch)) % 97;   // reste de 100 x N par 97, chiffre par chiffre
   return base + String(97 - r).padStart(2, "0");
 }
+/** Instr. BCC 28, annexe, § 1 et 7 : numéro de compte du RIB, onze chiffres attribués à l'ouverture, tirés de l'identifiant (comme compte_depot.numero_rib) */
+export const numeroRib = (c: CompteDepot) => c.numeroRib ?? String(c.id).padStart(11, "0");
 const cip = {
   evenements(du: string, au: string, statut = "") {
     lectureAdmin(["SC02"]);
@@ -6805,7 +6804,7 @@ const cip = {
         genre: ph ? GENRES_CIP[t.sexe] ?? "" : "", dateNaissance: ph ? t.naissance ?? "" : "", lieuNaissance: ph ? t.lieuNaissance ?? "" : "", adresse: ph ? t.adresse ?? "" : "",
         formeJuridique: mo ? t.formeJuridique ?? "" : "", rccm: mo ? t.registre ?? "" : "", idNat: mo ? t.idNat ?? "" : "", siege: mo ? t.adresse ?? "" : "",
         typeCompte: k ? TYPE_COMPTE_CIP[produitDuCompte(k)?.famille ?? ""] ?? "" : "", natureCompte: k ? NATURE_COMPTE_CIP[t.type] ?? "" : "",
-        statutCompte: k ? (k.closLe ? "Clos" : "Ouvert") : "", rib: k ? rib(E.institution.codeEtablissement, E.agence.code, k.numero) : "" }];
+        statutCompte: k ? (k.closLe ? "Clos" : "Ouvert") : "", rib: k ? rib(E.institution.codeEtablissement, E.agences.find((x) => x.id === E.agence.id)?.codeRib, numeroRib(k)) : "" }];
     });
   },
   declarer(d: { evenements: { type: string; objetId: number }[]; date: string; reference: string }) {
@@ -12179,7 +12178,7 @@ const societe = {
       valeurPart: E.paramAdhesion.find((x) => estPart(x.compte) && (x.valeur ?? 0) > 0)?.valeur ?? null, partEffet: i.partEffet ?? "",   // registre T134
       autorisationModifReference: i.autorisationModifReference ?? "", autorisationModifLe: i.autorisationModifLe ?? "" };
     return { institution, types: Object.entries(PROFILS_INSTITUTION).map(([code, libelle]) => ({ code, libelle })), localites: localites(), arbreLieux: arbreLieux(),
-      agences: E.agences.filter((a) => !a.supprime).sort((a, b) => a.code.localeCompare(b.code)).map(({ id, code, nom, autorisationReference, autorisationLe, fuseau, siege, ...x }) => ({ id, code, nom,
+      agences: E.agences.filter((a) => !a.supprime).sort((a, b) => a.code.localeCompare(b.code)).map(({ id, code, codeRib, nom, autorisationReference, autorisationLe, fuseau, siege, ...x }) => ({ id, code, codeRib: codeRib ?? "", nom,
         autorisationReference: autorisationReference ?? "", autorisationLe: autorisationLe ?? "", fuseau: fuseau ?? FUSEAU_PAR_DEFAUT, siege: !!siege,   // A3 ; point 11.4 ; T233
         ...Object.fromEntries(CHAMPS_ADRESSE.map((k) => [k, (x as Adresse)[k] ?? ""])) as Required<Adresse> })),
       securite: { motDePasseMin: 8, essais: 5, fenetreMinutes: 15, inactiviteMinutes: E.institution.inactiviteMinutes ?? 15 }, fuseaux: Object.entries(FUSEAUX).map(([code, libelle]) => ({ code, libelle })) };   // cadre « Info sécurité », règles en vigueur (S32-6 ; noyau/securite.py)
@@ -12239,7 +12238,7 @@ const societe = {
     enregistrer(); return societe.lire();
   },
   /** Page Agence : Code et Nom (registre S32-5) ; le code d'une agence qui a des clients ne change plus (il entre dans leurs numéros, S15) */
-  enregistrerAgence(d: { code?: string; nom?: string; autorisationReference?: string; autorisationLe?: string; fuseau?: string; siege?: boolean } & Adresse, id?: number) {
+  enregistrerAgence(d: { code?: string; codeRib?: string; nom?: string; autorisationReference?: string; autorisationLe?: string; fuseau?: string; siege?: boolean } & Adresse, id?: number) {
     exiger("chef_agence");
     const code = d.code?.trim() ?? "", nom = d.nom?.trim() ?? "";
     const manque = manquants([["Code", code], ["Nom", nom]]);
@@ -12248,6 +12247,10 @@ const societe = {
     if (id !== undefined && !actuel) throw new ErreurMetier("Agence introuvable.");
     if (actuel && code !== actuel.code && E.tiers.length && actuel.id === E.agence.id) throw new ErreurMetier("Des clients sont rattachés à cette agence : son code entre dans leurs numéros et ne change plus.");
     if (E.agences.some((a) => a.code === code && a.id !== id)) throw new ErreurMetier("Ce Code existe déjà.");
+    // Instr. BCC 28, annexe, § 1 (ordre 2) et § 6 : code agence du RIB, cinq chiffres attribués par l'institution (registre T362). Comme le serveur.
+    const codeRib = d.codeRib?.trim() ?? "";
+    if (codeRib && !/^[0-9]{5}$/.test(codeRib)) throw new ErreurMetier("Code agence (RIB) : cinq chiffres (Instr. BCC 28, annexe).");
+    if (codeRib && E.agences.some((a) => a.codeRib === codeRib && !a.supprime && a.id !== id)) throw new ErreurMetier("Ce Code agence (RIB) existe déjà.");
     // Adresse de l'agence, la même que partout (décision du porteur du 21/11/2026, registre T41)
     const adr = Object.fromEntries(CHAMPS_ADRESSE.map((k) => [k, (d[k] ?? "").trim()])) as Required<Adresse>;
     controlerAdresse(adr, false, "Adresse de l'agence");
@@ -12264,8 +12267,8 @@ const societe = {
     if (!(fuseau in FUSEAUX)) throw new ErreurMetier("À remplir : fuseau horaire.");
     const aut = ref ? { autorisationReference: ref, autorisationLe: le } : {};
     let agence = actuel;
-    if (agence) { Object.assign(agence, { code, nom, fuseau, ...adr, ...aut }); if (agence.id === E.agence.id) Object.assign(E.agence, { code, nom }); }
-    else { agence = { id: prochain(E.agences), code, nom, fuseau, supprime: false, ...adr, ...aut }; E.agences.push(agence); }
+    if (agence) { Object.assign(agence, { code, codeRib, nom, fuseau, ...adr, ...aut }); if (agence.id === E.agence.id) Object.assign(E.agence, { code, nom }); }
+    else { agence = { id: prochain(E.agences), code, codeRib, nom, fuseau, supprime: false, ...adr, ...aut }; E.agences.push(agence); }
     // Siège : une seule agence le porte ; il choisit le compte de liaison des fonds entre agences (PCCI, compte 45 ; registre T233). Comme le serveur.
     if (typeof d.siege === "boolean" && d.siege !== !!agence.siege) {
       if (d.siege) for (const a of E.agences) a.siege = false;

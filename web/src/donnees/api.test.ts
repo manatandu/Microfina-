@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, compteParts, enrolementVide, calculRuptureDat, exemplesDemo, rib } from "./api";
+import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, compteParts, enrolementVide, calculRuptureDat, exemplesDemo, rib, numeroRib } from "./api";
 
 /** Mentions de l'identité et de la pièce exigées à l'enrôlement (Instr. BCC 15, art. 12 et 13 ; registre S37-1) */
 const IDENTITE = { prenom: "Marie", naissance: "1990-01-15", lieuNaissance: "Kinshasa", adresse: "Matete, avenue Kinsaku 12", pieceDelivreeLe: "2024-01-10",
@@ -881,16 +881,35 @@ describe("journée de guichet", () => {
     const x = await lu();
     expect([x.genre, x.dateNaissance, x.lieuNaissance, x.adresse, x.formeJuridique, x.typeCompte, x.natureCompte, x.devise, x.statutCompte]).toEqual(
       ["Féminin", "", "", "Matete, quartier Kinsaku", "", "Compte d'épargne", "Compte individuel", "USD", "Ouvert"]);
-    expect([x.rib, Number(BigInt(x.rib) % 97n)]).toEqual(["00123004120000003180187", 0]);
+    expect(x.rib).toBe("");   // code agence du RIB pas encore attribué (registre T362)
     const nk = (await api.conformite.cip("2026-11-01", "2026-11-30")).find((e) => e.type === "nouveau_client" && e.tiersId === t.id)!;
     expect([nk.dateNaissance, nk.lieuNaissance, nk.typeCompte, nk.natureCompte, nk.rib, nk.statutCompte]).toEqual(["1993-07-01", "Kinshasa", "", "", "", ""]);
   });
 
-  it("RIB (Instr. BCC 28, annexe) : 00123 00412 00000031801, clé 97 - (100 x N modulo 97) = 87, comme le serveur", () => {
-    // N = 001230041200000031801 ; 100 x N = 97 x 1268083711340238970 + 10, d'où la clé 97 - 10 = 87
-    expect(rib("123", "0412", "0412-000318-01")).toBe("00123004120000003180187");
-    expect(rib("123", "0412", "0412-0412-000318-01")).toBe("00123004120000003180187");   // préfixe d'agence (S17) retiré
-    expect([rib("", "0412", "0412-000318-01"), rib("123456", "0412", "0412-000318-01"), rib("123", "KIN", "KIN-000318-01"), rib("123", "0412", "0412-123456789012")]).toEqual(["", "", "", ""]);
+  it("RIB (Instr. BCC 28, annexe) : 00123 00412 00000000318, clé 97 - (100 x N modulo 97) = 58, comme le serveur", () => {
+    expect(rib("123", "00412", "00000000318")).toBe("00123004120000000031858");
+    expect(Number(BigInt("00123004120000000031858") % 97n)).toBe(0);   // § 4 : reste nul
+    expect([rib("", "00412", "00000000318"), rib("123456", "00412", "00000000318"), rib("123", "412", "00000000318"), rib("123", "00412", "0412-000318")]).toEqual(["", "", "", ""]);
+  });
+
+  it("coordonnées bancaires (Instr. BCC 28, annexe ; registres T362 et T363) : code agence du RIB sur la page Agence, numéro de compte de onze chiffres, RIB déclaré au SRCC", async () => {
+    await connecter("jpmukendi");
+    const usd = _etat().comptes.find((c) => c.numero === "0412-000318-01")!;
+    expect(numeroRib(usd)).toBe(String(usd.id).padStart(11, "0"));
+    const soc = await api.societe.lire();
+    const a = soc.agences[0]!;
+    expect(a.codeRib).toBe("");
+    await expect(api.societe.enregistrerAgence({ ...a, codeRib: "412" }, a.id)).rejects.toThrow("Code agence (RIB) : cinq chiffres (Instr. BCC 28, annexe).");
+    expect((await api.societe.enregistrerAgence({ ...a, codeRib: "00412" }, a.id)).agences.find((x) => x.id === a.id)!.codeRib).toBe("00412");
+    const lemba = { code: "0413", nom: "Lemba", autorisationReference: "BCC/DSIF/2026/41", autorisationLe: "2026-10-01", fuseau: "Africa/Kinshasa" };
+    await expect(api.societe.enregistrerAgence({ ...lemba, codeRib: "00412" })).rejects.toThrow("Ce Code agence (RIB) existe déjà.");
+    await api.societe.enregistrerAgence({ ...lemba, codeRib: "" });
+    const lu = async (type: string) => (await api.conformite.cip("2000-01-01", "2026-11-30")).filter((e) => e.type === type);
+    expect((await lu("ouverture_compte")).find((e) => e.objetId === usd.id)!.rib).toBe("");   // code établissement absent
+    await api.societe.enregistrer({ ...soc.institution, codeEtablissement: "123" });
+    const x = (await lu("ouverture_compte")).find((e) => e.objetId === usd.id)!.rib;
+    expect([x, x.length, x.slice(0, 10), Number(BigInt(x) % 97n)]).toEqual([rib("123", "00412", String(usd.id).padStart(11, "0")), 23, "0012300412", 0]);
+    expect([...new Set((await lu("nouveau_client")).map((e) => e.rib))]).toEqual([""]);
   });
 
   it("visa refusé sans copie de la pièce d'identité (écart E03, décision du porteur ; Instr. BCC 15, art. 12 et 29)", async () => {

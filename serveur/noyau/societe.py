@@ -43,7 +43,7 @@ def lire(u) -> dict:
         une("select autorisation_modif_reference, autorisation_modif_le from institution where id = %s", (i,)))
     from .adresse import arbre
     return {"institution": r, "types": [{"code": k, "libelle": v} for k, v in PROFILS.items()], "localites": localites(), "arbreLieux": arbre(),
-            "agences": lignes(f"""select id, code, nom, coalesce(autorisation_bcc_reference, '') as "autorisationReference",
+            "agences": lignes(f"""select id, code, code_rib as "codeRib", nom, coalesce(autorisation_bcc_reference, '') as "autorisationReference",
                                      coalesce(autorisation_bcc_le::text, '') as "autorisationLe", fuseau, siege, {', '.join(f'{c} as "{k}"' for k, c in ADRESSE.items())}
                                   from agence where institution_id = %s and not supprime order by code""", (i,)),
             "securite": regles_securite(), "fuseaux": [{"code": k, "libelle": v} for k, v in FUSEAUX.items()]}
@@ -153,6 +153,12 @@ def enregistrer_agence(u, d, aid: int | None = None) -> dict:
             raise ErreurMetier("Des clients sont rattachés à cette agence : son code entre dans leurs numéros et ne change plus.")
     if une("select 1 from agence where institution_id = %s and code = %s and id is distinct from %s", (i, code, aid)):
         raise ErreurMetier("Ce Code existe déjà.")
+    # Instr. BCC 28, annexe, § 1 (ordre 2) et § 6 : code agence du RIB, cinq chiffres attribués par l'institution (registre T362) ; vide : pas encore attribué
+    code_rib = d.get("codeRib").strip() if isinstance(d.get("codeRib"), str) else ""
+    if code_rib and not re.fullmatch(r"[0-9]{5}", code_rib):
+        raise ErreurMetier("Code agence (RIB) : cinq chiffres (Instr. BCC 28, annexe).")
+    if code_rib and une("select 1 from agence where institution_id = %s and code_rib = %s and not supprime and id is distinct from %s", (i, code_rib, aid)):
+        raise ErreurMetier("Ce Code agence (RIB) existe déjà.")
     # Adresse de l'agence, la même que partout (décision du porteur du 21/11/2026, registre T41)
     from .adresse import controler
     adr = {k: (d.get(k).strip() if isinstance(d.get(k), str) else "") for k in ADRESSE}
@@ -173,11 +179,11 @@ def enregistrer_agence(u, d, aid: int | None = None) -> dict:
     if fuseau not in FUSEAUX:
         raise ErreurMetier("À remplir : fuseau horaire.")
     if aid is None:
-        aid = valeur("insert into agence (institution_id, code, nom, autorisation_bcc_reference, autorisation_bcc_le, fuseau) values (%s, %s, %s, %s, %s, %s) returning id",
-                     (i, code, nom, ref, le, fuseau))
+        aid = valeur("insert into agence (institution_id, code, code_rib, nom, autorisation_bcc_reference, autorisation_bcc_le, fuseau) values (%s, %s, %s, %s, %s, %s, %s) returning id",
+                     (i, code, code_rib, nom, ref, le, fuseau))
     else:
-        executer("update agence set code = %s, nom = %s, autorisation_bcc_reference = coalesce(%s, autorisation_bcc_reference), autorisation_bcc_le = coalesce(%s, autorisation_bcc_le), fuseau = %s where id = %s",
-                 (code, nom, ref or None, le or None, fuseau, aid))
+        executer("update agence set code = %s, code_rib = %s, nom = %s, autorisation_bcc_reference = coalesce(%s, autorisation_bcc_reference), autorisation_bcc_le = coalesce(%s, autorisation_bcc_le), fuseau = %s where id = %s",
+                 (code, code_rib, nom, ref or None, le or None, fuseau, aid))
     executer(f"update agence set {', '.join(f'{c} = %s' for c in ADRESSE.values())} where id = %s", (*adr.values(), aid))
     # Siège : une seule agence le porte ; il choisit le compte de liaison des fonds entre agences (PCCI, compte 45 : 450 avec le siège, 451 entre agences ;
     # registre T233). Le cocher sur une agence le retire à l'autre.

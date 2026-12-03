@@ -26,7 +26,7 @@ export interface CriteresAtypiques { montantUsd: number | null; montantEleveUsd:
   fractionnementUsd?: number | null }   // P7 : fractionnement (Instr. BCC 15, art. 36)   // écart E05 : décision du Conseil qui délègue l'admission des membres
 /** Une seule adresse, la même partout (décision du porteur du 21/11/2026, registre T41) : « rue » est l'avenue, « numeroRue » le N° */
 export interface Adresse { pays?: string; province?: string; ville?: string; commune?: string; quartier?: string; rue?: string; numeroRue?: string }
-export interface Agence extends Adresse { id: number; code: string; nom: string; autorisationReference?: string; autorisationLe?: string; fermetureReference?: string; fermetureLe?: string; fuseau?: string; siege?: boolean }   // A3 : Instr. BCC 41, art. 35 ; fuseau : point 11.4
+export interface Agence extends Adresse { id: number; code: string; codeRib?: string; nom: string; autorisationReference?: string; autorisationLe?: string; fermetureReference?: string; fermetureLe?: string; fuseau?: string; siege?: boolean }   // A3 : Instr. BCC 41, art. 35 ; fuseau : point 11.4
 /** Guichet ; champs de « Gestion des guichets » (S08, manuel p. 18) */
 export interface Guichet {
   id: number; code: string; nom: string;
@@ -194,6 +194,7 @@ export interface CompteDepot {
   produitId?: number;   // S63 : produit du compte (les comptes de la graine se reconnaissent à l'intitulé et à la devise)
   ouvertLe?: string;
   cle?: string;
+  numeroRib?: string;   // Instr. BCC 28, annexe, § 1 et 7 : onze chiffres attribués à l'ouverture ; à défaut, l'identifiant complété de 0 (registre T363)
 }
 
 export interface Ligne {

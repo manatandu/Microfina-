@@ -45,17 +45,14 @@ STATUT_COMPTE = {"a_viser": "À viser", "ouvert": "Ouvert", "clos": "Clos"}
 GENRE = {"M": "Masculin", "F": "Féminin"}
 
 
-def rib(code_etablissement: str | None, code_agence: str | None, numero: str | None) -> str:
-    """Instr. BCC 28, annexe : 23 chiffres, code établissement (5), code agence (5), numéro de compte (11), clé RIB (2) ; « Clé RIB = 97 - (reste de
-    la division 100xN/97) » (§ 2). Le numéro de compte : les chiffres du numéro sans le code agence qui le précède (S17). Vide s'il manque un élément,
-    s'il n'est pas numérique ou s'il dépasse sa longueur. Même calcul que web/src/donnees/api.ts (rib)."""
-    e, a, n = (code_etablissement or "").strip(), (code_agence or "").strip(), (numero or "").strip()
-    while a and n.startswith(a + "-"):
-        n = n[len(a) + 1:]
-    n = re.sub(r"[-\s./]", "", n)
-    if not all(re.fullmatch(r"[0-9]+", x) and len(x) <= k for x, k in ((e, 5), (a, 5), (n, 11))):
+def rib(code_etablissement: str | None, code_agence: str | None, numero_rib: str | None) -> str:
+    """Instr. BCC 28, annexe : 23 chiffres, code établissement (5, attribué par la BCC, complété de 0 à gauche), code agence (5, page Agence),
+    numéro de compte (11, attribué à l'ouverture), clé RIB (2) ; « Clé RIB = 97 - (reste de la division 100xN/97) » (§ 2). Vide tant que le code
+    établissement ou le code agence manque (registres T292 et T363). Même calcul que web/src/donnees/api.ts (rib)."""
+    e, a, n = (code_etablissement or "").strip(), (code_agence or "").strip(), (numero_rib or "").strip()
+    if not (re.fullmatch(r"[0-9]{1,5}", e) and re.fullmatch(r"[0-9]{5}", a) and re.fullmatch(r"[0-9]{11}", n)):
         return ""
-    base = e.zfill(5) + a.zfill(5) + n.zfill(11)
+    base = e.zfill(5) + a + n
     return f"{base}{97 - int(base) * 100 % 97:02d}"
 
 
@@ -143,7 +140,7 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
                                                      p.sexe, p.date_naissance, p.lieu_naissance, p.adresse, m.forme, m.rccm, m.id_nat, m.adresse_siege
                                               from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id
                                               where t.id = any(%s)""", (list({r["tiers"] for r in rows}),))} if rows else {}
-    comptes = {c["id"]: c for c in lignes("select c.id, c.numero, c.statut, a.code as agence from compte_depot c join agence a on a.id = c.agence_id where c.id = any(%s)",
+    comptes = {c["id"]: c for c in lignes("select c.id, c.numero, c.numero_rib, c.statut, a.code_rib from compte_depot c join agence a on a.id = c.agence_id where c.id = any(%s)",
                                           (list({r["compte_id"] for r in rows if r["compte_id"]}),))} if rows else {}
     etablissement = valeur("select code_etablissement from institution where id = %s", (u["institution_id"],))
     for r in rows:
@@ -166,7 +163,7 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
                        "formeJuridique": (t["forme"] or "") if mo else "", "rccm": (t["rccm"] or "") if mo else "", "idNat": (t["id_nat"] or "") if mo else "",
                        "siege": (t["adresse_siege"] or "") if mo else "", "typeCompte": TYPE_COMPTE.get(r["famille"], "") if k else "",
                        "natureCompte": NATURE_COMPTE[t["type"]] if k else "", "statutCompte": STATUT_COMPTE[k["statut"]] if k else "",
-                       "rib": rib(etablissement, k["agence"], k["numero"]) if k else ""})
+                       "rib": rib(etablissement, k["code_rib"], k["numero_rib"]) if k else ""})
     return sortie
 
 
