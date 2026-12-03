@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { MentionExemplaire, PiedDocument, TeteA4, useEntete, useImpression, type EnteteDoc, type Exemplaire } from "../composants/Documents";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { enClair } from "../lib/enclair";
-import { api, IMAGE_MAX, ageAu, MAJORITE, type RepresentantSaisi } from "../donnees/api";
+import { api, IMAGE_MAX, ageAu, MAJORITE, personnaliteJuridique, type RepresentantSaisi } from "../donnees/api";
 import type { Representant, Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { vers } from "./registre";
@@ -82,7 +82,8 @@ export function VisaClient({ initial, fait }: { initial?: Tiers; fait?: () => vo
   const vise = t?.statut === "actif";
   // Écart E03 : le visa montre si la copie de la pièce et le justificatif d'adresse sont déposés (Instr. BCC 15, art. 12 et 29)
   // E1 : pour une personne morale, copie des statuts et du registre aux mêmes emplacements (loi 22/068, art. 34 ; Instr. BCC 15, art. 17 et 29 ; registre T43)
-  const libellesCopies = t?.type === "morale" ? ["copie des statuts", "copie du registre (acte de constitution)"] : ["copie de la pièce d'identité", "justificatif d'adresse"];
+  // groupe doté de la personnalité juridique : de même (Instr. BCC 15, art. 17 a)
+  const libellesCopies = t?.type === "morale" || (t?.type === "groupe" && personnaliteJuridique(t.formeJuridique)) ? ["copie des statuts", "copie du registre (acte de constitution)"] : ["copie de la pièce d'identité", "justificatif d'adresse"];
   const manquantes = copies ? [!copies.copiePiece && libellesCopies[0], !copies.justificatifAdresse && libellesCopies[1],
     t?.type === "physique" && t.secteurActivite && !copies.copieHabilitation && "pièce d'habilitation professionnelle"].filter(Boolean) : [];   // A7
 
@@ -586,8 +587,9 @@ export function InformationsClient() {
         </>}
         {t && onglet === 3 && <div className="formulaire">
           {t.type === "morale" ? <>{image("Copie des statuts", detail?.images.copiePiece)}{image("Copie du registre", detail?.images.justificatifAdresse)}</> : <>
-            {image("Photo", detail?.images.photo)}{image("Signature", detail?.images.signature)}{image("Copie de la pièce d'identité", detail?.images.copiePiece)}
-            {image("Justificatif d'adresse", detail?.images.justificatifAdresse)}{t.type === "physique" && image("Pièce d'habilitation professionnelle", detail?.images.copieHabilitation)}</>}
+            {image("Photo", detail?.images.photo)}{image("Signature", detail?.images.signature)}
+            {t.type === "groupe" && personnaliteJuridique(t.formeJuridique) ? <>{image("Copie des statuts", detail?.images.copiePiece)}{image("Copie du registre", detail?.images.justificatifAdresse)}</>
+              : <>{image("Copie de la pièce d'identité", detail?.images.copiePiece)}{image("Justificatif d'adresse", detail?.images.justificatifAdresse)}</>}{t.type === "physique" && image("Pièce d'habilitation professionnelle", detail?.images.copieHabilitation)}</>}
         </div>}
         {t && onglet === 4 && (
           <table className="grille" aria-label="Comptes du membre">
@@ -859,6 +861,8 @@ export function PhotosSignatures() {
       </div>
       <div className="cadre-signature apercu-grand">{apercu ? <img src={apercu} alt={`Aperçu : ${titre}`} /> : t && <p className="muet">Aucune image déposée</p>}</div>
     </fieldset>);
+  // personne morale, ou groupe doté de la personnalité juridique : statuts et registre aux emplacements de la pièce et du justificatif (registre T43)
+  const statuts = t?.type === "morale" || (t?.type === "groupe" && personnaliteJuridique(t.formeJuridique));
   return (
     <>
       <h2>Modification ou Ajout (Photo/Signature) : {genre}</h2>
@@ -892,8 +896,8 @@ export function PhotosSignatures() {
               <p className="muet">APERCU SIGNATURE</p>
               <div className="cadre-signature apercu-grand">{apercuSignature && <img src={apercuSignature} alt="Aperçu de la signature" />}</div>
             </fieldset>
-            {cadreImage(t?.type === "morale" ? "Copie des statuts" : "Copie de la pièce d'identité", apercuPiece, setPiece)}
-            {cadreImage(t?.type === "morale" ? "Copie du registre (acte de constitution)" : "Justificatif d'adresse", apercuAdresse, setAdresse)}
+            {cadreImage(statuts ? "Copie des statuts" : "Copie de la pièce d'identité", apercuPiece, setPiece)}
+            {cadreImage(statuts ? "Copie du registre (acte de constitution)" : "Justificatif d'adresse", apercuAdresse, setAdresse)}
             {/* A7 : loi 22/068, art. 33, al. 4 ; Instr. BCC 15, art. 13, al. 2 et 29 */}
             {t?.type === "physique" && cadreImage("Pièce d'habilitation professionnelle", habilitation ?? actuelles?.copieHabilitation ?? null, setHabilitation)}
           </div>

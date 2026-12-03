@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { enClair } from "../lib/enclair";
-import { api, enrolementVide, IMAGE_MAX, NATURES_EFFECTIF, type Images, type NouveauTiers, type RepresentantSaisi } from "../donnees/api";
+import { api, enrolementVide, IMAGE_MAX, NATURES_EFFECTIF, personnaliteJuridique, type Images, type NouveauTiers, type RepresentantSaisi } from "../donnees/api";
 import type { Beneficiaire, ControleEffectif, Tiers } from "../donnees/types";
 import { BlocAdresse } from "../composants/Adresse";
 import { useDonnees, message } from "../lib/useDonnees";
@@ -94,7 +94,7 @@ function InformationsDeBase({ genre, f, maj, ctx, numero, depot, setDepot, chois
         <Champ libelle="Type de compte à créer *">{(p) => <select {...p} className="saisie" required {...sel("produitCode")}><option value=""></option>
           {ctx.produits.map((x) => <option key={x.code} value={x.code}>{x.libelle} {x.devise}</option>)}</select>}</Champ>
         <Champ libelle={`Premier dépôt :${produit ? ` (${produit.devise})` : ""}`}>{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" value={depot} onChange={(e) => setDepot(e.target.value)} />}</Champ>
-        <ChampsRelation f={f} maj={maj} morale={genre === "entreprise"} />
+        <ChampsRelation f={f} maj={maj} morale={entreprise || (groupe && personnaliteJuridique(f.formeJuridique))} />
       </div>
     </div>
   );
@@ -397,8 +397,8 @@ function IdentitePhysique({ f, maj, ctx }: { f: NouveauTiers; maj: (p: Partial<N
 
 /** Onglet Autres renseignements (Autre Info en S46) : domicile (S20), coordonnées, activité (S14, S14a, S14c, S14h), personne exposée (registre S37-1, S37-2).
  * Groupe : Catégorie de groupe, S14j (registre S39-1) */
-function AutresRenseignements({ f, maj, ctx, physique }: { f: NouveauTiers; maj: (p: Partial<NouveauTiers>) => void; ctx: Ctx;
-  physique?: boolean }) {
+function AutresRenseignements({ f, maj, ctx, physique, activiteRequise }: { f: NouveauTiers; maj: (p: Partial<NouveauTiers>) => void; ctx: Ctx;
+  physique?: boolean; activiteRequise?: boolean }) {
   const texte = (k: CleTexte, libelle: string, classe = "saisie") => (
     <Champ libelle={libelle}>{(p) => <input {...p} className={classe} autoComplete="off" value={f[k] ?? ""} onChange={(e) => maj({ [k]: e.target.value })} />}</Champ>);
   return (
@@ -416,7 +416,8 @@ function AutresRenseignements({ f, maj, ctx, physique }: { f: NouveauTiers; maj:
       </div>
       <div className="pile">
         {/* Une seule liste « Activité » ; le secteur s'en déduit (plan d'allègement, point 2.1 ; Instr. BCC 15, art. 13) */}
-        <Champ libelle="Activité :">{(p) => <select {...p} className="saisie" value={f.typeActivite ?? ""}
+        {/* Personne morale, groupe doté de la personnalité juridique : activité exigée (Instr. BCC 15, art. 17 ; loi 22/068, art. 34, al. 3) */}
+        <Champ libelle={activiteRequise ? "Activité : *" : "Activité :"}>{(p) => <select {...p} className="saisie" required={activiteRequise} value={f.typeActivite ?? ""}
           onChange={(e) => maj({ typeActivite: e.target.value, secteurActivite: ctx.typesActivite.find((t) => t.libelle === e.target.value)?.secteur ?? "" })}>
           <option value=""></option>{ctx.typesActivite.map((t) => <option key={`${t.secteur}-${t.libelle}`} value={t.libelle}>{t.libelle}</option>)}</select>}</Champ>
         <Champ libelle="Secteur :">{(p) => <Lecture {...p} value={enClair(f.secteurActivite ?? "")} />}</Champ>
@@ -502,7 +503,9 @@ function RenseignementsGroupe({ f, maj, ctx }: { f: NouveauTiers; maj: Maj; ctx:
       <Champ libelle="Dénomination : *">{(p) => <input {...p} className="saisie" required autoComplete="off" {...texte("nom")} />}</Champ>
       <Champ libelle="Forme juridique : *">{(p) => <select {...p} className="saisie" required value={f.formeJuridique} onChange={(e) => maj({ formeJuridique: e.target.value })}>
         <option value=""></option>{(ctx.listesFiche.formeJuridiqueGroupe ?? []).map((x) => <option key={x} value={x}>{enClair(x)}</option>)}</select>}</Champ>
-      <Champ libelle="N° du registre ou de l'acte :">{(p) => <input {...p} className="saisie code" autoComplete="off" {...texte("registre")} />}</Champ>
+      {/* Groupe doté de la personnalité juridique : acte de constitution exigé (loi 22/068, art. 34 ; Instr. BCC 15, art. 17 a) */}
+      <Champ libelle={personnaliteJuridique(f.formeJuridique) ? "N° du registre ou de l'acte : *" : "N° du registre ou de l'acte :"}>{(p) =>
+        <input {...p} className="saisie code" required={personnaliteJuridique(f.formeJuridique)} autoComplete="off" {...texte("registre")} />}</Champ>
     </div>
   );
 }
@@ -552,10 +555,12 @@ function Rubrique({ titre, children }: { titre: string; children: ReactNode }) {
 
 /** Onglet « Photos et pièces » : un cadre par document, dans les trois natures ; statuts et registre pour l'entreprise
  *  (Instr. BCC 15, art. 12, 13 et 17 a : copies exigées dès l'entrée en relation ; plan d'allègement, point 3.4) */
-function PhotosEtPieces({ nature, images, onChange, erreur }: { nature: Nature; images: Images; onChange: (i: Images) => void; erreur: (m: string) => void }) {
+function PhotosEtPieces({ nature, images, onChange, erreur, statuts }: { nature: Nature; images: Images; onChange: (i: Images) => void; erreur: (m: string) => void;
+  statuts?: boolean }) {   // statuts : groupe doté de la personnalité juridique, statuts et registre aux mêmes emplacements (Instr. BCC 15, art. 17 a ; registre T43)
   const cadres: [keyof Images, string][] = nature === "entreprise"
     ? [["copiePiece", "Copie des statuts"], ["justificatifAdresse", "Copie du registre (acte de constitution)"]]
-    : [["photo", "Photo"], ["signature", "Signature"], ["copiePiece", "Copie de la pièce d'identité"], ["justificatifAdresse", "Justificatif d'adresse"],
+    : [["photo", "Photo"], ["signature", "Signature"], ["copiePiece", statuts ? "Copie des statuts" : "Copie de la pièce d'identité"],
+      ["justificatifAdresse", statuts ? "Copie du registre (acte de constitution)" : "Justificatif d'adresse"],
       ...(nature === "physique" ? [["copieHabilitation", "Pièce d'habilitation professionnelle"]] as [keyof Images, string][] : [])];
   function charger(k: keyof Images, fichier: File | undefined) {
     if (!fichier) return;
@@ -676,7 +681,7 @@ export function EnrolementEntreprise() {
 
       {c.onglet === 1 && <RenseignementsEntreprise f={f} maj={maj} ctx={ctx} />}
 
-      {c.onglet === 2 && <AutresRenseignements f={f} maj={maj} ctx={ctx} />}
+      {c.onglet === 2 && <AutresRenseignements f={f} maj={maj} ctx={ctx} activiteRequise />}
 
       {c.onglet === 3 && <>
         <Rubrique titre="Dirigeant">
@@ -709,17 +714,21 @@ export function EnrolementGroupe() {
   const c = useCommun();
   const [membres, setMembres] = useState<RepresentantSaisi[]>([]);
   const [solidaires, setSolidaires] = useState<Tiers[]>([]);   // groupement solidaire : fiches existantes (plan 3.12)
+  const [dirigeant, setDirigeant] = useState<RepresentantSaisi>(REPRESENTANT_VIDE);   // groupe doté de la personnalité juridique (Instr. BCC 15, art. 17 et 21)
+  const [effectifs, setEffectifs] = useState<Tiers[]>([]);
+  const [controles, setControles] = useState<Controles>({});
   const [images, setImages] = useState<Images>({});
   if (!c.donnees) return <Chargement />;
   const { ctx } = c.donnees;
   const { f, maj } = c;
-  const groupement = estGroupement(f);
+  const groupement = estGroupement(f), pj = personnaliteJuridique(f.formeJuridique);
   return (
     <Enrolement titre="Nouveau membre : groupe" onglets={ONGLETS_MEMBRE} numero={c.cree?.numero} onglet={c.onglet} setOnglet={c.setOnglet}
       boite={c.boite} setBoite={c.setBoite}
-      enregistrer={() => c.confirmer(async (m) => { const t = await api.tiers.creerGroupe({ ...f, premierDepot: m, liees: c.liees.map((t) => t.id), ...(groupement ? { membresSolidaires: solidaires.map((x) => x.id) } : {}) },
-        groupement ? [] : membres, images); await marquer(t, apparente); return t; },
-        () => { setMembres([]); setSolidaires([]); setImages({}); setApparente(""); })}
+      enregistrer={() => c.confirmer(async (m) => { const t = await api.tiers.creerGroupe({ ...f, premierDepot: m, liees: c.liees.map((t) => t.id), ...(groupement ? { membresSolidaires: solidaires.map((x) => x.id) } : {}),
+        ...(pj ? { beneficiairesEffectifs: effectifs.map((t) => t.id), controleEffectifs: versControles(effectifs, controles) } : {}) },
+        groupement ? [] : membres, images, pj ? dirigeant : null); await marquer(t, apparente); return t; },
+        () => { setMembres([]); setSolidaires([]); setDirigeant(REPRESENTANT_VIDE); setEffectifs([]); setControles({}); setImages({}); setApparente(""); })}
       textes={["Manuel Microfina++, p. 47 : groupements, associations, ONG ; p. 50 : onglets, champs de l'onglet Informations de base, membres du groupe (Ajouter, Enregistrer), personnes liées, photo",
         "Onglet Autres renseignements et listes : comme le client physique (S37) ; Type de groupe (S14f), Catégorie de groupe (S14j), Forme juridique du groupe (S14o ; loi 004/2001, art. 2) : Paramétrage > Info de base > Client > Général ; Sensibilisateur, Gestionnaire, Commercial : Agence > Paramètre (S33)",
         "Manuel Microfina++, p. 10 et 11 : boîtes de confirmation, de succès et d'erreur",
@@ -733,16 +742,24 @@ export function EnrolementGroupe() {
 
       {c.onglet === 1 && <RenseignementsGroupe f={f} maj={maj} ctx={ctx} />}
 
-      {c.onglet === 2 && <AutresRenseignements f={f} maj={maj} ctx={ctx} />}
+      {c.onglet === 2 && <AutresRenseignements f={f} maj={maj} ctx={ctx} activiteRequise={pj} />}
 
       {c.onglet === 3 && <>
+        {/* Groupe doté de la personnalité juridique : dirigeant exigé, comme l'entreprise (loi 22/068, art. 34, al. 4 ; Instr. BCC 15, art. 17 et 21) */}
+        {pj && <Rubrique titre="Dirigeant">
+          <RepriseFiche reprendre={(p) => setDirigeant({ ...dirigeant, ...p })} /><ChampsRepresentant r={dirigeant} maj={(p) => setDirigeant({ ...dirigeant, ...p })} ctx={ctx} qualite exposee />
+          <ChargementImages images={{ photo: dirigeant.photo, signature: dirigeant.signature, copiePiece: dirigeant.copiePiece, copiePouvoir: dirigeant.copiePouvoir }}
+            onChange={(i) => setDirigeant({ ...dirigeant, ...i })} erreur={c.erreur} qualite />
+        </Rubrique>}
         <Rubrique titre="Membres du groupe">{groupement ? <PersonnesLiees key={c.generation} liees={solidaires} onChange={setSolidaires} />
-          : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={membres} onChange={setMembres} ctx={ctx} erreur={c.erreur} />}</Rubrique>
-        <Rubrique titre="Personnes liées"><PersonnesLiees key={c.generation} liees={c.liees} onChange={c.setLiees} /></Rubrique>
+          : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={membres} onChange={setMembres} ctx={ctx} qualite={pj} erreur={c.erreur} />}</Rubrique>
+        <Rubrique titre={pj ? "Personnes liées et bénéficiaires effectifs" : "Personnes liées"}>
+          <PersonnesLiees key={c.generation} liees={c.liees} onChange={c.setLiees} {...(pj ? { effectifs, onEffectifs: setEffectifs, controles, onControles: setControles } : {})} />
+        </Rubrique>
         <Apparente valeur={apparente} onChange={setApparente} />
       </>}
 
-      {c.onglet === 4 && <PhotosEtPieces key={c.generation} nature="groupe" images={images} onChange={setImages} erreur={c.erreur} />}
+      {c.onglet === 4 && <PhotosEtPieces key={c.generation} nature="groupe" statuts={pj} images={images} onChange={setImages} erreur={c.erreur} />}
     </Enrolement>
   );
 }
@@ -826,10 +843,12 @@ export function MiseAJourClient() {
   function vider() { setT(null); setF(null); setInterdiction(null); setSolidaires([]); setLiees([]); setEffectifs([]); setControles({}); setListe([]); setImages({}); setOnglet(0); }
   function terminer() {
     if (!t || !f) { setBoite({ type: "erreur", message: "Rechercher d'abord le membre." }); return; }
-    const d = { ...f, liees: liees.map((x) => x.id), ...(t.type === "morale" ? { beneficiairesEffectifs: effectifs.map((x) => x.id), controleEffectifs: versControles(effectifs, controles) } : {}) };
+    const pj = t.type === "groupe" && personnaliteJuridique(f.formeJuridique);
+    const d = { ...f, liees: liees.map((x) => x.id), ...(t.type === "morale" || pj ? { beneficiairesEffectifs: effectifs.map((x) => x.id), controleEffectifs: versControles(effectifs, controles) } : {}) };
     const groupement = t.type === "groupe" && estGroupement(f);
     if (groupement) Object.assign(d, { membresSolidaires: solidaires.map((x) => x.id) });
-    const r = t.type === "morale" ? { dirigeant: avecDirigeant ? dirigeant : null, signataires: liste } : t.type === "groupe" ? { membres: groupement ? [] : liste } : {};
+    const r = t.type === "morale" ? { dirigeant: avecDirigeant ? dirigeant : null, signataires: liste }
+      : t.type === "groupe" ? { membres: groupement ? [] : liste, dirigeant: pj ? dirigeant : null } : {};
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
       try {
         await api.tiers.modifier(t.id, d, r);
@@ -843,6 +862,7 @@ export function MiseAJourClient() {
   }
   const erreur = (m: string) => setBoite({ type: "erreur", message: m });
   const types = genre === "morale" ? ctx.typesEntreprise : genre === "groupe" ? ctx.typesGroupe : ctx.typesClient;
+  const pj = genre === "groupe" && personnaliteJuridique(f?.formeJuridique);   // groupe doté de la personnalité juridique : identifié comme une personne morale
 
   return (
     <>
@@ -874,7 +894,7 @@ export function MiseAJourClient() {
                     <Champ libelle="Nombre d'Homme :">{(p) => <input {...p} className="saisie code court" inputMode="numeric" autoComplete="off" {...nombre("nbHommes")} />}</Champ>
                     <Champ libelle="Nombre de Femme :">{(p) => <input {...p} className="saisie code court" inputMode="numeric" autoComplete="off" {...nombre("nbFemmes")} />}</Champ>
                   </>}
-                  <ChampsRelation f={f} maj={maj} morale={genre === "morale"} />
+                  <ChampsRelation f={f} maj={maj} morale={genre === "morale" || pj} />
                 </div>
                 <div className="pile">
                   <Champ libelle="ICU (BCC) :">{(p) => <input {...p} className="saisie code" autoComplete="off" value={icu} onChange={(e) => setIcu(e.target.value)} />}</Champ>
@@ -885,7 +905,7 @@ export function MiseAJourClient() {
             )}
             {nom === "Identité" && (genre === "physique" ? <IdentitePhysique f={f} maj={maj} ctx={ctx} />
               : genre === "morale" ? <RenseignementsEntreprise f={f} maj={maj} ctx={ctx} /> : <RenseignementsGroupe f={f} maj={maj} ctx={ctx} />)}
-            {nom === "Adresse et activité" && <AutresRenseignements f={f} maj={maj} ctx={ctx} physique={genre === "physique"} />}
+            {nom === "Adresse et activité" && <AutresRenseignements f={f} maj={maj} ctx={ctx} physique={genre === "physique"} activiteRequise={genre === "morale" || pj} />}
             {nom === "Personnes" && <>
               {genre === "morale" && <>
                 <Rubrique titre="Dirigeant">
@@ -896,15 +916,20 @@ export function MiseAJourClient() {
                 </Rubrique>
                 <Rubrique titre="Signataires"><ListeRepresentants fiche="Signataire" ajouter="+Ajouter" liste={liste} onChange={setListe} ctx={ctx} qualite erreur={erreur} /></Rubrique>
               </>}
+              {pj && <Rubrique titre="Dirigeant">
+                <RepriseFiche reprendre={(p) => setDirigeant({ ...dirigeant, ...p })} /><ChampsRepresentant r={dirigeant} maj={(p) => setDirigeant({ ...dirigeant, ...p })} ctx={ctx} qualite exposee />
+                <ChargementImages images={{ photo: dirigeant.photo, signature: dirigeant.signature, copiePiece: dirigeant.copiePiece, copiePouvoir: dirigeant.copiePouvoir }}
+                  onChange={(i) => setDirigeant({ ...dirigeant, ...i })} erreur={erreur} qualite />
+              </Rubrique>}
               {genre === "groupe" && <Rubrique titre="Membres du groupe">{estGroupement(f) ? <PersonnesLiees liees={solidaires} onChange={setSolidaires} />
-                : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={liste} onChange={setListe} ctx={ctx} erreur={erreur} />}</Rubrique>}
-              <Rubrique titre={genre === "morale" ? "Personnes liées et bénéficiaires effectifs" : "Personnes liées"}>
-                <PersonnesLiees liees={liees} onChange={setLiees} {...(genre === "morale" ? { effectifs, onEffectifs: setEffectifs, controles, onControles: setControles } : {})} />
+                : <ListeRepresentants fiche="Membre du groupe" ajouter="Ajouter" liste={liste} onChange={setListe} ctx={ctx} qualite={pj} erreur={erreur} />}</Rubrique>}
+              <Rubrique titre={genre === "morale" || pj ? "Personnes liées et bénéficiaires effectifs" : "Personnes liées"}>
+                <PersonnesLiees liees={liees} onChange={setLiees} {...(genre === "morale" || pj ? { effectifs, onEffectifs: setEffectifs, controles, onControles: setControles } : {})} />
               </Rubrique>
               {genre === "physique" && <Rubrique titre="Héritiers désignés"><Beneficiaires liste={f.beneficiaires ?? []} onChange={(l) => maj({ beneficiaires: l })} filiations={ctx.listesFiche.filiation ?? []} /></Rubrique>}
               <Apparente valeur={apparente} onChange={setApparente} />
             </>}
-            {nom === "Photos et pièces" && <PhotosEtPieces nature={genre === "morale" ? "entreprise" : genre} images={images} onChange={setImages} erreur={erreur} />}
+            {nom === "Photos et pièces" && <PhotosEtPieces nature={genre === "morale" ? "entreprise" : genre} statuts={pj} images={images} onChange={setImages} erreur={erreur} />}
           </fieldset>
         )}
         <div className="actions-onglets">

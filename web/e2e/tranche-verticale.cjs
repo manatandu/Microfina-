@@ -329,20 +329,31 @@ const OUT = process.argv[2];
   await p.getByLabel('Nombre de Femme :').fill('12');
   await p.getByLabel('Type de compte à créer *').selectOption('EAV-CDF'); await etape('05g-groupe');
   await p.getByLabel('Objet et nature de la relation : *').fill('Épargne et crédit');   // A8 : loi 22/068, art. 47
+  await p.getByLabel('Origine des fonds :').fill('Cotisations des membres');   // association : Instr. BCC 15, art. 17 b
   await p.getByRole('button', { name: 'Suivant' }).click();
   await p.getByLabel('Dénomination : *').fill('Mamans de Kinsaku');
   await p.getByRole('tab', { name: 'Adresse et activité' }).click(); await adresseKinsaku('Kinsaku', ''); await p.getByRole('tab', { name: 'Identité' }).click();
   await p.getByLabel('Forme juridique : *').selectOption('Association sans but lucratif à caractère culturel, social, éducatif ou économique'); await etape('05g2-groupe-renseignements');   // S39-5 : formes des groupes
   if (await p.getByLabel('Forme juridique : *').locator('option', { hasText: 'Société anonyme' }).count()) throw new Error('Groupe : forme de société proposée');
-  await p.getByRole('tab', { name: 'Personnes' }).click(); await p.getByRole('region', { name: 'Membres du groupe' }).getByRole('button', { name: 'Ajouter', exact: true }).click();
+  // groupe doté de la personnalité juridique : acte, dirigeant, pouvoir des membres (loi 22/068, art. 34 ; Instr. BCC 15, art. 11, 17 et 21)
+  await p.getByLabel("N° du registre ou de l'acte : *").fill('F.92/0412/2020');
+  await p.getByRole('tab', { name: 'Personnes' }).click();
+  await representant(p.getByRole('region', { name: 'Dirigeant' }), 'Kalala', 'Didier', 'Passeport', 'DG1', 'Président');
+  await p.getByRole('region', { name: 'Membres du groupe' }).getByRole('button', { name: 'Ajouter', exact: true }).click();
   const mb = p.getByRole('dialog', { name: 'Membre du groupe' });
-  await representant(mb, 'Mbuyi', 'Anne', "Carte d'électeur", '1-0412-7777');
+  await representant(mb, 'Mbuyi', 'Anne', "Carte d'électeur", '1-0412-7777', 'Trésorière');
   await etape('05h-fiche-membre');
   await mb.getByRole('button', { name: 'Enregistrer' }).click(); await mb.getByRole('button', { name: 'Fermer' }).click();
   await p.getByRole('cell', { name: 'Mbuyi' }).waitFor(); await etape('05i-membres-groupe');
   await p.getByRole('tab', { name: 'Adresse et activité' }).click();
-  await p.getByLabel('Activité :').selectOption('Pisciculture'); await etape('05i2-groupe-autres');   // registre S39-1
-  await p.getByRole('tab', { name: 'Photos et pièces' }).click(); await p.getByRole('button', { name: 'Enregistrer' }).click(); await p.getByRole('button', { name: 'Oui', exact: true }).click();
+  await p.getByLabel('Activité : *').selectOption('Pisciculture'); await etape('05i2-groupe-autres');   // registre S39-1 ; activité exigée (Instr. BCC 15, art. 17)
+  await p.getByRole('tab', { name: 'Photos et pièces' }).click();
+  // copie des statuts et de l'acte, avant le visa (loi 22/068, art. 34, al. 1 ; Instr. BCC 15, art. 17 a et 29)
+  for (const quoi of ['Copie des statuts', 'Copie du registre (acte de constitution)'])
+    await p.getByLabel(`Choisir : ${quoi}`, { exact: true }).setInputFiles({ name: 'statuts.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+  await p.getByRole('img', { name: 'Aperçu : Copie des statuts' }).waitFor();
+  await p.getByRole('button', { name: 'Enregistrer' }).click(); await p.getByRole('button', { name: 'Oui', exact: true }).click();
   await succes();
   // Entreprise : même écran, nature Entreprise (plan 3.1)
   await aller('/clients/s37?nature=entreprise');
@@ -354,7 +365,7 @@ const OUT = process.argv[2];
   await p.getByLabel('Dénomination : *').fill('Boulangerie Kinsaku SARL'); await p.getByLabel('Forme juridique : *').selectOption('Société à responsabilité limitée');
   await p.getByLabel('N° du registre : *').fill('CD/KNG/RCCM/24-B-00001');
   await p.getByRole('button', { name: 'Suivant' }).click(); await adresseKinsaku('Kinsaku', '3');
-  await p.getByLabel('Activité :').selectOption('Pisciculture'); await etape('05b2-entreprise-autres');
+  await p.getByLabel('Activité : *').selectOption('Pisciculture'); await etape('05b2-entreprise-autres');
   await p.getByRole('tab', { name: 'Personnes' }).click();
   await representant(p.getByRole('region', { name: 'Dirigeant' }), 'Ilunga', 'Paul', 'Passeport', 'OP9', 'Gérant');
   await etape('05c-dirigeant');

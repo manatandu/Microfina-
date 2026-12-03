@@ -1191,20 +1191,32 @@ def controler_entreprise(u: dict, d: dict, tid: int | None = None):
     if texte("formeJuridique") not in libelles_liste(u, "forme_juridique"):
         raise ErreurMetier("Forme juridique : valeur inconnue (Paramétrage > Info de base > Client > Général).")
     fiche = controler_fiche_physique(u, d, texte, j, identite=False)   # listes, lieu, email, agents (registre S38-1)
-    dirigeant = d.get("dirigeant")
-    if dirigeant is not None:
-        # mise à jour, même pièce : la fiche enregistrée garde ses copies (registre T45)
-        actuel = une("select piece_type, piece_numero from representant where tiers_id = %s and role = 'dirigeant' and retire_le is null order by id desc limit 1",
-                     (tid,)) if tid else None
-        garde = bool(actuel) and (actuel["piece_type"], actuel["piece_numero"]) == cle_representant(dirigeant)
-        controler_representant(dirigeant, "Dirigeant", j, qualite=True, copies=not garde)
+    controler_activite(texte)
+    dirigeant = controler_dirigeant(u, d, j, tid)
     signataires = d.get("signataires") or []
     controler_representants(signataires, "Signataire", j, anciens_representants(tid, "signataire") if tid else None, qualite=True)
+    return b, texte, fiche, dirigeant, signataires
+
+
+def controler_activite(texte):
+    """Activité d'une personne morale, ou d'un groupe doté de la personnalité juridique : « comprendre la nature de l'activité des personnes morales »
+    (Instr. BCC 15, art. 17, dernier alinéa) ; objet et nature de la relation d'affaires (loi 22/068, art. 34, al. 3)"""
+    if not texte("typeActivite"):
+        raise ErreurMetier("À remplir : activité (Instr. BCC 15, art. 17 ; loi 22/068, art. 34, al. 3).")
+
+
+def controler_dirigeant(u: dict, d: dict, j: dict | None, tid: int | None) -> dict:
+    """Dirigeant d'une personne morale ou d'un groupe doté de la personnalité juridique, identifié comme un client, avec la copie de sa pièce et de son
+    pouvoir. Mise à jour, même pièce : la fiche enregistrée garde ses copies (registre T45)."""
+    dirigeant = d.get("dirigeant")
     if dirigeant is None:
         # Loi 22/068, art. 34, al. 4 : « obtenir et vérifier les noms des personnes exerçant des fonctions de direction au sein des personnes
         # morales ». Faute d'autre bénéficiaire effectif, le dirigeant est tenu pour tel (art. 34 bis, 3°). Confrontation du 21/11/2026, E1.
         raise ErreurMetier("Dirigeant : à remplir. Le dirigeant d'une personne morale est identifié à l'entrée en relation (loi 22/068, art. 34).")
-    return b, texte, fiche, dirigeant, signataires
+    actuel = une("select piece_type, piece_numero from representant where tiers_id = %s and role = 'dirigeant' and retire_le is null order by id desc limit 1",
+                 (tid,)) if tid else None
+    garde = bool(actuel) and (actuel["piece_type"], actuel["piece_numero"]) == cle_representant(dirigeant)
+    return controler_representant(dirigeant, "Dirigeant", j, qualite=True, copies=not garde)
 
 
 def creer_entreprise(u: dict, d: dict) -> dict:
@@ -1250,11 +1262,12 @@ def inserer_representants(tid: int, liste: list[tuple[str, dict]]):
 
 def controler_groupe(u: dict, d: dict, tid: int | None = None):
     """S39, et S46 pour la mise à jour (tid) : mêmes contrôles que controlerGroupe (web/src/donnees/api.ts)"""
-    # Une seule « Forme juridique » ; le type de groupe, qui donne l'agent économique, s'en déduit (plan d'allègement, point 2.5 ; registre S39-2)
+    # Une seule « Forme juridique », toujours remplie : elle dit si le groupe a la personnalité juridique (Instr. BCC 15, art. 17 et 21) ;
+    # le type de groupe, qui donne l'agent économique, s'en déduit (plan d'allègement, point 2.5 ; registre S39-2)
+    forme = (d.get("formeJuridique") or "").strip()
+    if not forme:
+        raise ErreurMetier("À remplir : forme juridique.")
     if (d.get("typeClient") or "").strip() not in libelles_liste(u, "type_groupe"):
-        forme = (d.get("formeJuridique") or "").strip()
-        if not forme:
-            raise ErreurMetier("À remplir : forme juridique.")
         d["typeClient"] = "Groupement solidaire" if forme.startswith("Groupement") else "Association"
     b = controler_base(u, d, [("date demande", "dateDemande"), ("type de groupe", "typeClient"), ("type de compte à créer", "produitCode"),
                               ("dénomination", "nom"), ("adresse", "adresse")], libelles_liste(u, "type_groupe"), False)
@@ -1266,9 +1279,23 @@ def controler_groupe(u: dict, d: dict, tid: int | None = None):
     if any(not isinstance(n, int) or isinstance(n, bool) or n < 0 for n in nombres):
         raise ErreurMetier("Nombre d'hommes ou de femmes invalide.")
     j = journee_courante(u)
+    pj = personnalite_juridique(forme)
+    dirigeant = None
+    if pj:
+        # Groupe doté de la personnalité juridique (association, ONG, coopérative...) : identifié comme une personne morale, acte de constitution,
+        # activité, dirigeant et pouvoir de ses représentants (Instr. BCC 15, art. 11, 16, 17 a et dernier alinéa, art. 21 ; loi 22/068, art. 34)
+        if not texte("registre"):
+            raise ErreurMetier("À remplir : n° du registre ou de l'acte (loi 22/068, art. 34 ; Instr. BCC 15, art. 17 a).")
+        controler_activite(texte)
+        dirigeant = controler_dirigeant(u, d, j, tid)
     membres = d.get("membres") or []
-    controler_representants(membres, "Membre", j, anciens_representants(tid, "membre") if tid else None)
-    return b, texte, fiche, nombres, membres
+    controler_representants(membres, "Membre", j, anciens_representants(tid, "membre") if tid else None, qualite=pj)
+    return b, texte, fiche, nombres, membres, dirigeant
+
+
+def personnalite_juridique(forme: str | None) -> bool:
+    """Un groupe a la personnalité juridique sauf « Groupement sans personnalité juridique » (liste S39-5 ; même test que estGroupement, Membres.tsx)"""
+    return bool(forme) and not forme.strip().startswith("Groupement")
 
 
 def membres_solidaires(u: dict, tid: int, texte, d: dict) -> None:
@@ -1283,8 +1310,8 @@ def membres_solidaires(u: dict, tid: int, texte, d: dict) -> None:
 def creer_groupe(u: dict, d: dict) -> dict:
     """S39 : Client > Enrôlement > Groupe (manuel p. 47 et 51). Mêmes contrôles que controlerGroupe (web/src/donnees/api.ts)."""
     exiger(u)
-    b, texte, fiche, nombres, membres = controler_groupe(u, d)
-    controler_relation(texte, False)                                 # A8
+    b, texte, fiche, nombres, membres, dirigeant = controler_groupe(u, d)
+    controler_relation(texte, dirigeant is not None)                 # A8 ; provenance des fonds d'un groupe doté de la personnalité juridique (art. 17 b)
     images = d.get("images") or {}
     controler_image(images.get("photo"), "Photo"); controler_image(images.get("signature"), "Signature")
     controler_image(images.get("copiePiece"), "Copie de la pièce d'identité"); controler_image(images.get("justificatifAdresse"), "Justificatif d'adresse")
@@ -1293,7 +1320,7 @@ def creer_groupe(u: dict, d: dict) -> dict:
                 values (%s, %s, %s, %s, %s, %s, %s, %s)""",
              (tid, texte("nom"), texte("formeJuridique") or None, texte("registre") or None, texte("adresse"), texte("typeActivite") or None, *nombres))
     ecrire_fiche_morale(tid, texte, fiche)
-    inserer_representants(tid, [("membre", r) for r in membres])
+    inserer_representants(tid, ([("dirigeant", dirigeant)] if dirigeant is not None else []) + [("membre", r) for r in membres])
     membres_solidaires(u, tid, texte, d)                             # plan 3.12
     if any(images.get(k) for k in ("photo", "signature", "copiePiece", "justificatifAdresse")):
         executer("insert into specimen (tiers_id, photo, signature, copie_piece, justificatif_adresse, depose_le) values (%s, %s, %s, %s, %s, jour_agence())",
@@ -1377,7 +1404,8 @@ def viser_tiers(u: dict, tid: int, d: dict | None = None) -> dict:
             raise ErreurMetier(f"Manquant : {', '.join(manque)}. À déposer avant le visa (Client > Fiche du membre, bouton Photos et signatures ; Instr. BCC 15, art. 10, 12 et 29).")
     # E1 : personne morale, copie des statuts et du registre (loi 22/068, art. 34, al. 1 : « Il en est pris photocopie » ; Instr. BCC 15, art. 17 a et 29).
     # Mêmes emplacements que la copie de la pièce et le justificatif d'adresse d'une personne physique (registre T43).
-    if t["type"] == "morale":
+    # Groupe doté de la personnalité juridique : de même (Instr. BCC 15, art. 17 a)
+    if t["type"] == "morale" or (t["type"] == "groupe" and personnalite_juridique(valeur("select forme from tiers_morale where tiers_id = %s", (tid,)))):
         sp = une("select copie_piece, justificatif_adresse from specimen where tiers_id = %s order by id desc limit 1", (tid,)) or {}
         manque = [n for k, n in (("copie_piece", "copie des statuts"), ("justificatif_adresse", "copie du registre (acte de constitution)")) if not sp.get(k)]
         if manque:
@@ -1465,7 +1493,7 @@ def modifier_tiers(u: dict, tid: int, d: dict) -> dict:
         remplacer_representants(u, tid, "signataire", signataires)
         return terminer_modification(u, tid, b, avant, effectifs=True)
     if t["type"] == "groupe":
-        b, texte, fiche, nombres, membres = controler_groupe(u, d, tid)
+        b, texte, fiche, nombres, membres, dirigeant = controler_groupe(u, d, tid)
         executer("""update tiers set date_demande = %s, type_client = %s, agent_economique = %s, zone_id = %s, residence = %s, prelever_agios = %s,
                                      calculer_interet = %s, personne_exposee = %s, statut = 'modifie_a_revalider' where id = %s""",
                  (texte("dateDemande"), texte("typeClient"), (TYPES_GROUPE.get(texte("typeClient")) or "menages"), b["zone"], "resident" if d.get("resident", True) else "non_resident",
@@ -1473,9 +1501,13 @@ def modifier_tiers(u: dict, tid: int, d: dict) -> dict:
         executer("""update tiers_morale set raison_sociale = %s, forme = %s, rccm = %s, adresse_siege = %s, activite = %s, nb_hommes = %s, nb_femmes = %s where tiers_id = %s""",
                  (texte("nom"), texte("formeJuridique") or None, texte("registre") or None, texte("adresse"), texte("typeActivite") or None, *nombres, tid))
         ecrire_fiche_morale(tid, texte, fiche)
+        if dirigeant is not None:
+            remplacer_dirigeant(u, tid, dirigeant)
+        else:
+            remplacer_representants(u, tid, "dirigeant", [])         # groupement sans personnalité juridique : pas de dirigeant (E8 : gardé comme retiré)
         remplacer_representants(u, tid, "membre", membres)
         membres_solidaires(u, tid, texte, d)                             # plan 3.12
-        return terminer_modification(u, tid, b, avant)
+        return terminer_modification(u, tid, b, avant, effectifs=dirigeant is not None)
     d = {**d, "typeClient": d.get("typeClient") or "Client"}   # plan d'allègement, point 2.3
     b = controler_base(u, d,
                        [("date demande", "dateDemande"), ("type client", "typeClient"), ("nom", "nom"), ("type de pièce", "pieceType"),

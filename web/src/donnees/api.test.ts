@@ -9,6 +9,9 @@ const PNG = "data:image/png;base64,iVBORw0KGgo=";
 // avec la copie de sa pièce et de son pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
 const REP = { naissance: "1980-05-02", lieuNaissance: "Kinshasa", pieceDelivreeLe: "2024-01-10", pieceLieu: "Kinshasa", pieceAutorite: "DGM", pieceExpire: "2030-01-10",
   province: "Kinshasa", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku", qualite: "Gérant", copiePiece: PNG, copiePouvoir: PNG };
+// activité d'une personne morale ou d'un groupe doté de la personnalité juridique (Instr. BCC 15, art. 17 ; loi 22/068, art. 34, al. 3)
+const ACTIVITE = { secteurActivite: "Tertiaire", typeActivite: "Commerce, vente et grande distribution" };
+const ASBL = "Association sans but lucratif à caractère culturel, social, éducatif ou économique";
 // A12 : donneur d'ordre et bénéficiaire d'un virement (loi 22/068, art. 57 et 61)
 const PARTIES = { donneurOrdre: { nom: "Entreprise Lukaku SARL", compte: "RAW-0001-USD", identification: "Gombe, avenue du Port 4", institution: "Rawbank" },
   beneficiaire: { nom: "Kalala Mbuyi Josée", compte: "TMB-778-USD" } };
@@ -852,12 +855,13 @@ describe("journée de guichet", () => {
   it("enrôlement d'une entreprise (S38) : zone obligatoire (p. 50), mentions de l'art. 17, dirigeant et signataires", async () => {
     await connecter("bkasongo");
     const sig = { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9", signature: "data:image/png;base64,iVBORw0KGgo=" };
-    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Boulangerie Kinsaku SARL",
+    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, ...ACTIVITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Boulangerie Kinsaku SARL",
       formeJuridique: "Société à responsabilité limitée", registre: "CD/KNG/RCCM/24-B-00001", adresse: "Matete, avenue Kinsaku" };
     await expect(api.tiers.creerEntreprise({ ...base, zone: "" }, null, [sig])).rejects.toThrow("zone");
+    await expect(api.tiers.creerEntreprise({ ...base, secteurActivite: "", typeActivite: "" }, sig, [sig])).rejects.toThrow("À remplir : activité");   // Instr. BCC 15, art. 17 ; loi 22/068, art. 34, al. 3
     await expect(api.tiers.creerEntreprise({ ...base, typeClient: "Client" }, null, [sig])).rejects.toThrow("Type inconnu");
     await expect(api.tiers.creerEntreprise(base, { ...sig, pieceType: "Badge" }, [sig])).rejects.toThrow("Dirigeant : Type de pièce non admis");
-    await expect(api.tiers.creerEntreprise(base, null, [{ ...sig, nom: "" }])).rejects.toThrow("Signataire 1 : à remplir : nom");
+    await expect(api.tiers.creerEntreprise(base, sig, [{ ...sig, nom: "" }])).rejects.toThrow("Signataire 1 : à remplir : nom");
     // mentions complètes (loi 22/068, art. 31 et 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1)
     await expect(api.tiers.creerEntreprise(base, { ...sig, naissance: "" }, [sig])).rejects.toThrow("date de naissance");
     await expect(api.tiers.creerEntreprise(base, sig, [{ ...sig, qualite: "" }])).rejects.toThrow("qualité ou pouvoir");
@@ -875,12 +879,14 @@ describe("journée de guichet", () => {
     await journeeOuverte();
     await connecter("bkasongo");
     const sig = { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9", signature: "data:image/png;base64,iVBORw0KGgo=" };
-    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Boulangerie Kinsaku SARL",
+    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, ...ACTIVITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Boulangerie Kinsaku SARL",
       formeJuridique: "Société à responsabilité limitée", registre: "CD/KNG/RCCM/24-B-00001", adresse: "Matete, avenue Kinsaku" };
     const e = await api.tiers.creerEntreprise(base, { ...sig, pieceNumero: "OP1", signature: undefined }, [sig]);
-    const g = await api.tiers.creerGroupe({ ...enrolementVide("2026-11-05"), typeClient: "Association", produitCode: "EAV-CDF", nom: "Mamans de Kinsaku", adresse: "Matete", nbFemmes: 12, objetRelation: "Épargne du groupe" },
-      [{ ...sig, pieceNumero: "OP8" }, { ...sig, nom: "Mbuyi", pieceNumero: "OP7" }]);
+    const g = await api.tiers.creerGroupe({ ...enrolementVide("2026-11-05"), ...IDENTITE, ...ACTIVITE, formeJuridique: ASBL, registre: "F.92/0412/2020", produitCode: "EAV-CDF",
+      nom: "Mamans de Kinsaku", adresse: "Matete", nbFemmes: 12, objetRelation: "Épargne du groupe" },
+      [{ ...sig, pieceNumero: "OP8" }, { ...sig, nom: "Mbuyi", pieceNumero: "OP7" }], {}, { ...sig, nom: "Kalala", pieceNumero: "DG1" });
     await api.tiers.changerSpecimen(e.id, { copiePiece: PNG, justificatifAdresse: PNG });   // statuts et registre (loi 22/068, art. 34)
+    await api.tiers.changerSpecimen(g.id, { copiePiece: PNG, justificatifAdresse: PNG });
     await connecter("jpmukendi"); await api.tiers.viser(e.id); await api.tiers.viser(g.id); await connecter("bkasongo");
     const garde = (r: Representant) => ({ ...r, photo: undefined, signature: undefined, copiePiece: undefined, copiePouvoir: undefined,
       existant: { photo: r.photo, specimen: r.specimen, copiePiece: r.copiePiece, copiePouvoir: r.copiePouvoir } });
@@ -893,9 +899,14 @@ describe("journée de guichet", () => {
     const m = await api.tiers.modifier(e.id, { ...te, centreActivite: "Lemba" }, { dirigeant, signataires: [...te.signataires.map(garde), nouveau] });
     expect(m).toMatchObject({ statut: "modifie_a_revalider", centreActivite: "Lemba", signataires: [{ nom: "Ilunga", specimen: true }, { nom: "Kabila", specimen: false }] });
     const tg = (await api.tiers.lire(g.id))!;
-    const mg = await api.tiers.modifier(g.id, { ...tg, nbFemmes: 20 }, { membres: tg.membres.slice(1).map(garde) });
+    // groupe doté de la personnalité juridique : dirigeant et acte gardés à la mise à jour (Instr. BCC 15, art. 10, 17 et 21). Comme le serveur.
+    await expect(api.tiers.modifier(g.id, tg, { membres: tg.membres.map(garde) })).rejects.toThrow("Dirigeant : à remplir");
+    await expect(api.tiers.modifier(g.id, { ...tg, registre: "" }, { membres: tg.membres.map(garde), dirigeant: garde(tg.dirigeant!) })).rejects.toThrow("registre ou de l'acte");
+    const mg = await api.tiers.modifier(g.id, { ...tg, nbFemmes: 20 }, { membres: tg.membres.slice(1).map(garde), dirigeant: garde(tg.dirigeant!) });
+    expect(mg.dirigeant).toMatchObject({ nom: "Kalala", copiePiece: true });
     expect([mg.nbFemmes, mg.membres.map((x) => x.nom), mg.statut]).toEqual([20, ["Mbuyi"], "modifie_a_revalider"]);
-    expect(mg.representantsRetires?.map((x) => [x.nom, x.specimen])).toEqual([["Ilunga", true]]);   // E8 : retiré, gardé avec sa signature (loi 22/068, art. 48)
+    // E8 : retiré, gardé avec sa signature (loi 22/068, art. 48) ; le dirigeant mis à jour garde sa fiche précédente
+    expect(mg.representantsRetires?.map((x) => [x.nom, x.specimen])).toEqual([["Kalala", true], ["Ilunga", true]]);
     // registre T45 : un dirigeant enregistré sans copie (avant la règle) est gardé tel quel ; une autre pièce exige les copies
     _etat().tiers.find((x) => x.id === e.id)!.dirigeant = { ...te.dirigeant!, copiePiece: false, copiePouvoir: false };
     const ancien = (await api.tiers.lire(e.id))!;
@@ -907,7 +918,7 @@ describe("journée de guichet", () => {
   it("fiche de l'entreprise (S38) : forme juridique et listes de S14, bénéficiaire effectif personne physique (Instr. BCC 15, art. 18)", async () => {
     await connecter("bkasongo");
     const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Kinsaku Pain SARL",
-      formeJuridique: "Société à responsabilité limitée", registre: "R2", adresse: "Matete", secteurActivite: "Primaire", email: "contact@exemple.cd" };
+      formeJuridique: "Société à responsabilité limitée", registre: "R2", adresse: "Matete", ...ACTIVITE, email: "contact@exemple.cd" };
     const dir = { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9" };
     await expect(api.tiers.creerEntreprise(base, null, [])).rejects.toThrow("Dirigeant : à remplir");   // loi 22/068, art. 34, al. 4 (confrontation du 21/11/2026, E1)
     const morale = (await api.tiers.creerEntreprise({ ...base, nom: "Témoin SA", formeJuridique: "Société anonyme" }, dir, [])).id;
@@ -920,7 +931,7 @@ describe("journée de guichet", () => {
     await expect(api.tiers.creerEntreprise({ ...base, beneficiairesEffectifs: [1] }, dir, [])).rejects.toThrow("nature du contrôle");
     await expect(api.tiers.creerEntreprise({ ...base, beneficiairesEffectifs: [1], controleEffectifs: [{ nature: "Participation de contrôle", part: "20" }] }, dir, [])).rejects.toThrow("25 %");
     const t = await api.tiers.creerEntreprise({ ...base, beneficiairesEffectifs: [1], controleEffectifs: [{ nature: "Participation de contrôle", part: "40,5" }] }, dir, []);
-    expect(t).toMatchObject({ formeJuridique: "Société à responsabilité limitée", secteurActivite: "Primaire", email: "contact@exemple.cd", beneficiairesEffectifs: [1], liees: [],
+    expect(t).toMatchObject({ formeJuridique: "Société à responsabilité limitée", secteurActivite: "Tertiaire", email: "contact@exemple.cd", beneficiairesEffectifs: [1], liees: [],
       controleEffectifs: [{ nature: "Participation de contrôle", part: "40,50" }] });
     // Loi 22/068, art. 53 : « le client ou un bénéficiaire effectif du client » ; une personne exposée parmi les bénéficiaires effectifs
     // d'une entreprise exige l'autorisation de la conformité avant le visa (confrontation du 21/11/2026, E3)
@@ -942,25 +953,55 @@ describe("journée de guichet", () => {
   it("enrôlement d'un groupe (S39) : type de groupe de la p. 47, nombres d'hommes et de femmes, membres", async () => {
     await connecter("bkasongo");
     const mb = { ...REP, nom: "Mbuyi", postnom: "", prenom: "Anne", pieceType: "Carte d'électeur", pieceNumero: "1-0412-7777", signature: "data:image/png;base64,iVBORw0KGgo=" };
-    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, typeClient: "Association", produitCode: "EAV-CDF", nom: "Mamans de Kinsaku", adresse: "Matete", nbFemmes: 12 };
-    await expect(api.tiers.creerGroupe({ ...base, typeClient: "" }, [mb])).rejects.toThrow("forme juridique");   // le type de groupe se déduit de la forme (plan d'allègement, point 2.5)
-    await expect(api.tiers.creerGroupe({ ...base, nbFemmes: -1 }, [mb])).rejects.toThrow("Nombre");
-    await expect(api.tiers.creerGroupe({ ...base, formeJuridique: "Société anonyme" }, [mb])).rejects.toThrow("Forme juridique du groupe");   // S39-5 : forme de société refusée
+    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, ...ACTIVITE, typeClient: "", formeJuridique: ASBL, registre: "F.92/0412/2020", produitCode: "EAV-CDF",
+      nom: "Mamans de Kinsaku", adresse: "Matete", nbFemmes: 12 };
+    const dir = { ...REP, nom: "Kalala", postnom: "", prenom: "Didier", pieceType: "Passeport", pieceNumero: "DG1" };
+    // la forme juridique, toujours remplie, dit si le groupe a la personnalité juridique (Instr. BCC 15, art. 17 et 21)
+    await expect(api.tiers.creerGroupe({ ...base, formeJuridique: "" }, [mb], {}, dir)).rejects.toThrow("forme juridique");
+    await expect(api.tiers.creerGroupe({ ...base, typeClient: "Association", formeJuridique: "" }, [mb], {}, dir)).rejects.toThrow("forme juridique");
+    await expect(api.tiers.creerGroupe({ ...base, nbFemmes: -1 }, [mb], {}, dir)).rejects.toThrow("Nombre");
+    await expect(api.tiers.creerGroupe({ ...base, formeJuridique: "Société anonyme" }, [mb], {}, dir)).rejects.toThrow("Forme juridique du groupe");   // S39-5 : forme de société refusée
     expect((await api.referentiel.contexte()).listesFiche.formeJuridiqueGroupe?.[2]).toBe("Organisation non gouvernementale (ONG)");   // comme le serveur
-    await expect(api.tiers.creerGroupe(base, [{ ...mb, pieceType: "Badge" }])).rejects.toThrow("Membre 1 : Type de pièce non admis");
-    const t = await api.tiers.creerGroupe(base, [mb]);
-    expect(t).toMatchObject({ type: "groupe", nom: "Mamans de Kinsaku", nbFemmes: 12, statut: "a_viser", membres: [{ nom: "Mbuyi", specimen: true }] });
+    await expect(api.tiers.creerGroupe(base, [{ ...mb, pieceType: "Badge" }], {}, dir)).rejects.toThrow("Membre 1 : Type de pièce non admis");
+    // groupe doté de la personnalité juridique : acte, activité, dirigeant, provenance des fonds, pouvoir des membres
+    // (Instr. BCC 15, art. 11, 16, 17 a et b, 21 ; loi 22/068, art. 34, al. 1, 3 et 4 ; art. 34 bis, 3°). Comme le serveur.
+    await expect(api.tiers.creerGroupe({ ...base, registre: "" }, [mb], {}, dir)).rejects.toThrow("n° du registre ou de l'acte");
+    await expect(api.tiers.creerGroupe({ ...base, secteurActivite: "", typeActivite: "" }, [mb], {}, dir)).rejects.toThrow("À remplir : activité");
+    await expect(api.tiers.creerGroupe(base, [mb])).rejects.toThrow("Dirigeant : à remplir");
+    await expect(api.tiers.creerGroupe(base, [mb], {}, { ...dir, copiePouvoir: undefined })).rejects.toThrow("Dirigeant : copie du pouvoir");
+    await expect(api.tiers.creerGroupe({ ...base, origineFonds: "" }, [mb], {}, dir)).rejects.toThrow("origine des fonds");
+    await expect(api.tiers.creerGroupe(base, [{ ...mb, qualite: "" }], {}, dir)).rejects.toThrow("Membre 1 : à remplir : qualité ou pouvoir");
+    await expect(api.tiers.creerGroupe(base, [{ ...mb, copiePouvoir: undefined }], {}, dir)).rejects.toThrow("Membre 1 : copie du pouvoir");
+    const t = await api.tiers.creerGroupe(base, [mb], {}, dir);
+    expect(t).toMatchObject({ type: "groupe", typeClient: "Association", nom: "Mamans de Kinsaku", nbFemmes: 12, statut: "a_viser", membres: [{ nom: "Mbuyi", specimen: true }],
+      dirigeant: { nom: "Kalala", copiePouvoir: true } });
+    // copie des statuts et de l'acte avant le visa, comme une personne morale (loi 22/068, art. 34, al. 1 ; Instr. BCC 15, art. 17 a et 29)
+    await journeeOuverte(); await connecter("jpmukendi");
+    await expect(api.tiers.viser(t.id)).rejects.toThrow("copie des statuts");
+    await api.tiers.changerSpecimen(t.id, { copiePiece: PNG, justificatifAdresse: PNG });
+    _etat().tiers.find((x) => x.id === t.id)!.dirigeant!.personneExposee = true;   // dirigeant exposé : la conformité d'abord (art. 34 bis, 3° et 53 ; Instr. BCC 15, art. 64)
+    await expect(api.tiers.viser(t.id)).rejects.toThrow("conformité");
+    _etat().tiers.find((x) => x.id === t.id)!.dirigeant!.personneExposee = false;
+    expect((await api.tiers.viser(t.id)).statut).not.toBe("a_viser");
+    // groupement sans personnalité juridique : rien de cela n'est exigé
+    await connecter("bkasongo");
+    const g = await api.tiers.creerGroupe({ ...enrolementVide("2026-11-05"), ...IDENTITE, origineFonds: "", typeClient: "", formeJuridique: "Groupement sans personnalité juridique",
+      produitCode: "EAV-CDF", nom: "Grp Kinsaku", adresse: "Matete", nbFemmes: 3 }, [{ ...mb, qualite: "", copiePouvoir: undefined }]);
+    expect(g).toMatchObject({ typeClient: "Groupement solidaire", dirigeant: null });
+    await connecter("jpmukendi");
+    expect((await api.tiers.viser(g.id)).statut).not.toBe("a_viser");
   });
 
   it("fiche du groupe (S39) : type de groupe de S14f, forme juridique et listes de S14, catégorie de groupe de S14j", async () => {
     await connecter("bkasongo");
-    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, typeClient: "ONG", produitCode: "EAV-CDF", nom: "ONG Kinsaku", adresse: "Matete", secteurActivite: "Primaire",
-      email: "ong@exemple.cd" };
+    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, ...ACTIVITE, typeClient: "ONG", formeJuridique: "Organisation non gouvernementale (ONG)", registre: "F.92/0412/2021",
+      produitCode: "EAV-CDF", nom: "ONG Kinsaku", adresse: "Matete", email: "ong@exemple.cd" };
+    const dir = { ...REP, nom: "Kalala", postnom: "", prenom: "Didier", pieceType: "Passeport", pieceNumero: "DG1" };
     expect((await api.referentiel.contexte()).typesGroupe).toEqual(["Groupement solidaire", "Association", "ONG"]);
-    await expect(api.tiers.creerGroupe({ ...base, formeJuridique: "ASBL de fait" }, [])).rejects.toThrow("Forme juridique : valeur inconnue");
-    await expect(api.tiers.creerGroupe({ ...base, email: "ong" }, [])).rejects.toThrow("Email invalide");
-    const t = await api.tiers.creerGroupe(base, []);
-    expect(t).toMatchObject({ typeClient: "ONG", secteurActivite: "Primaire", email: "ong@exemple.cd" });
+    await expect(api.tiers.creerGroupe({ ...base, formeJuridique: "ASBL de fait" }, [], {}, dir)).rejects.toThrow("Forme juridique : valeur inconnue");
+    await expect(api.tiers.creerGroupe({ ...base, email: "ong" }, [], {}, dir)).rejects.toThrow("Email invalide");
+    const t = await api.tiers.creerGroupe(base, [], {}, dir);
+    expect(t).toMatchObject({ typeClient: "ONG", secteurActivite: "Tertiaire", email: "ong@exemple.cd" });
   });
 
   it("visa du client (S40) : date de visa, intitulé, premier dépôt, une seule fois", async () => {
@@ -1184,7 +1225,7 @@ describe("journée de guichet", () => {
     await api.conformite.declarerCip({ evenements: [{ type: "deces_client", objetId: 1 }], date: "2026-11-05", reference: "SRCC-D1" });
     // Cessation d'activité ou liquidation d'une personne morale, avant la résiliation pour ce motif (S48)
     await connecter("bkasongo");
-    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Boulangerie Kinsaku SARL",
+    const base = { ...enrolementVide("2026-11-05"), ...IDENTITE, ...ACTIVITE, typeClient: "Entreprises privées", zone: "Matete", produitCode: "EAV-CDF", nom: "Boulangerie Kinsaku SARL",
       formeJuridique: "Société à responsabilité limitée", registre: "CD/KNG/RCCM/24-B-00001", adresse: "Matete, avenue Kinsaku" };
     const e = await api.tiers.creerEntreprise(base, { ...REP, nom: "Ilunga", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP9" }, []);
     await api.tiers.changerSpecimen(e.id, { copiePiece: PNG, justificatifAdresse: PNG });

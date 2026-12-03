@@ -766,21 +766,45 @@ function controlerRepresentants(l: RepresentantSaisi[], qui: string, jour: strin
 }
 
 /** S39, et S46 pour la mise à jour (anciens). Contrôles identiques côté serveur (services.controler_groupe) */
-export function controlerGroupe(d: NouveauTiers, membres: RepresentantSaisi[], images: Images, ctx: CtxControle, anciens?: Representant[]) {
-  // Une seule « Forme juridique » ; le type de groupe s'en déduit (plan d'allègement, point 2.5 ; même règle que services.controler_groupe)
-  if (!valeursListe("type_groupe").some((l) => l.libelle === d.typeClient?.trim())) {
-    if (!d.formeJuridique?.trim()) throw new ErreurMetier("À remplir : forme juridique.");
+export function controlerGroupe(d: NouveauTiers, membres: RepresentantSaisi[], images: Images, ctx: CtxControle, anciens?: Representant[],
+  dirigeant: RepresentantSaisi | null = null, actuel?: Representant | null) {
+  // Une seule « Forme juridique », toujours remplie : elle dit si le groupe a la personnalité juridique (Instr. BCC 15, art. 17 et 21) ;
+  // le type de groupe s'en déduit (plan d'allègement, point 2.5 ; même règle que services.controler_groupe)
+  if (!d.formeJuridique?.trim()) throw new ErreurMetier("À remplir : forme juridique.");
+  if (!valeursListe("type_groupe").some((l) => l.libelle === d.typeClient?.trim()))
     d.typeClient = d.formeJuridique.trim().startsWith("Groupement") ? "Groupement solidaire" : "Association";
-  }
   controlerBase(d, [["date demande", d.dateDemande], ["type de groupe", d.typeClient], ["type de compte à créer", d.produitCode],
     ["dénomination", d.nom], ["adresse", d.adresse]], valeursListe("type_groupe").map((l) => l.libelle), false, ctx);
   if (d.formeJuridique.trim() && !valeursListe("forme_juridique_groupe").some((l) => l.libelle === d.formeJuridique.trim()))   // registre S39-5
     throw new ErreurMetier("Forme juridique : valeur inconnue (Paramétrage > Info de base > Client > Général > Forme juridique du groupe).");
   controlerFichePhysique(d, ctx.jour, false, "categorie_groupe");   // registre S39-1
   if ([d.nbHommes, d.nbFemmes].some((n) => !Number.isInteger(n) || n < 0)) throw new ErreurMetier("Nombre d'hommes ou de femmes invalide.");
-  controlerRepresentants(membres, "Membre", ctx.jour, anciens);
+  const pj = personnaliteJuridique(d.formeJuridique);
+  if (pj) {
+    // Groupe doté de la personnalité juridique : identifié comme une personne morale (Instr. BCC 15, art. 11, 16, 17 et 21 ; loi 22/068, art. 34). Comme le serveur.
+    if (!d.registre?.trim()) throw new ErreurMetier("À remplir : n° du registre ou de l'acte (loi 22/068, art. 34 ; Instr. BCC 15, art. 17 a).");
+    controlerActivite(d);
+    controlerDirigeant(dirigeant, ctx, actuel);
+  }
+  controlerRepresentants(membres, "Membre", ctx.jour, anciens, pj);
   controlerImage(images.photo, "Photo"); controlerImage(images.signature, "Signature");
   controlerImage(images.copiePiece, "Copie de la pièce d'identité"); controlerImage(images.justificatifAdresse, "Justificatif d'adresse");
+  return pj;
+}
+/** Un groupe a la personnalité juridique sauf « Groupement sans personnalité juridique » (liste S39-5). Comme services.personnalite_juridique. */
+export const personnaliteJuridique = (forme?: string | null) => !!forme?.trim() && !forme.trim().startsWith("Groupement");
+/** Activité d'une personne morale ou d'un groupe doté de la personnalité juridique (Instr. BCC 15, art. 17, dernier alinéa ; loi 22/068, art. 34, al. 3). Comme le serveur. */
+function controlerActivite(d: NouveauTiers) {
+  if (!d.typeActivite?.trim()) throw new ErreurMetier("À remplir : activité (Instr. BCC 15, art. 17 ; loi 22/068, art. 34, al. 3).");
+}
+/** Dirigeant, identifié comme un client avec la copie de sa pièce et de son pouvoir ; mise à jour, même pièce : la fiche enregistrée garde ses copies (registre T45).
+ * Comme le serveur (controler_dirigeant). */
+function controlerDirigeant(dirigeant: RepresentantSaisi | null, ctx: CtxControle, actuel?: Representant | null) {
+  // Loi 22/068, art. 34, al. 4 : noms des personnes exerçant des fonctions de direction ; art. 34 bis, 3° : faute d'autre bénéficiaire effectif,
+  // le dirigeant est tenu pour tel (confrontation du 21/11/2026, E1)
+  if (!dirigeant) throw new ErreurMetier("Dirigeant : à remplir. Le dirigeant d'une personne morale est identifié à l'entrée en relation (loi 22/068, art. 34).");
+  const garde = !!actuel && actuel.pieceType === dirigeant.pieceType.trim() && actuel.pieceNumero === dirigeant.pieceNumero.trim();
+  controlerRepresentant(dirigeant, "Dirigeant", ctx.jour, true, !garde);
 }
 
 /** S38, et S46 pour la mise à jour (anciens). Contrôles identiques côté serveur (services.controler_entreprise) */
@@ -791,13 +815,9 @@ export function controlerEntreprise(d: NouveauTiers, dirigeant: RepresentantSais
   if (!valeursListe("forme_juridique").some((l) => l.libelle === d.formeJuridique.trim()))
     throw new ErreurMetier("Forme juridique : valeur inconnue (Paramétrage > Info de base > Client > Général).");
   controlerFichePhysique(d, ctx.jour, false);   // listes, lieu, email, agents (registre S38-1)
-  // mise à jour, même pièce : la fiche enregistrée garde ses copies (registre T45). Comme le serveur.
-  const garde = !!actuel && actuel.pieceType === dirigeant?.pieceType.trim() && actuel.pieceNumero === dirigeant?.pieceNumero.trim();
-  if (dirigeant) controlerRepresentant(dirigeant, "Dirigeant", ctx.jour, true, !garde);
+  controlerActivite(d);
+  controlerDirigeant(dirigeant, ctx, actuel);
   controlerRepresentants(signataires, "Signataire", ctx.jour, anciens, true);
-  // Loi 22/068, art. 34, al. 4 : noms des personnes exerçant des fonctions de direction ; art. 34 bis, 3° : faute d'autre bénéficiaire effectif,
-  // le dirigeant est tenu pour tel (confrontation du 21/11/2026, E1). Comme le serveur (controler_entreprise).
-  if (!dirigeant) throw new ErreurMetier("Dirigeant : à remplir. Le dirigeant d'une personne morale est identifié à l'entrée en relation (loi 22/068, art. 34).");
 }
 
 const versRepresentant = ({ photo, signature, copiePiece, copiePouvoir, existant: _e, ...r }: RepresentantSaisi): Representant =>
@@ -970,16 +990,17 @@ const tiers = {
     rapprocherGel([t.id]);   // A13
     enregistrer(); return t;
   },
-  creerGroupe(d: NouveauTiers, membres: RepresentantSaisi[], images: Images = {}) {
+  creerGroupe(d: NouveauTiers, membres: RepresentantSaisi[], images: Images = {}, dirigeant: RepresentantSaisi | null = null) {
     const u = utilisateur();
     if (!u) throw new SessionFermee("Session fermée.");
-    controlerGroupe(d, membres, images, ctxControle());
-    controlerRelation(d, false);   // A8
+    const pj = controlerGroupe(d, membres, images, ctxControle(), undefined, dirigeant);
+    controlerRelation(d, pj);   // A8 ; provenance des fonds d'un groupe doté de la personnalité juridique (Instr. BCC 15, art. 17 b)
     const { membresSolidaires, ...dd } = d;
     const solidaires = d.typeClient === "Groupement solidaire" ? membresSolidaires : undefined;
     if (solidaires) controlerSolidaires(null, solidaires);   // plan 3.12, avant toute écriture
-    const t = nouveauTiers({ ...dd, ...SANS_IDENTITE, personneExposee: false, centreActivite: "", activite: d.typeActivite ?? "", beneficiaires: [], categorie: categorieGroupe(d.nbHommes, d.nbFemmes) }, u.id,   // registre S39-1 ; catégorie calculée (plan 2.5)
-      { type: "groupe", dirigeant: null, signataires: [], membres: membres.map(versRepresentant), photo: !!images.photo, specimen: !!images.signature });
+    const t = nouveauTiers({ ...dd, ...SANS_IDENTITE, personneExposee: false, centreActivite: "", activite: d.typeActivite ?? "", beneficiaires: [], categorie: categorieGroupe(d.nbHommes, d.nbFemmes),
+      ...(pj ? { controleEffectifs: controlerEffectifs(d) } : { beneficiairesEffectifs: [] }) }, u.id,   // registre S39-1 ; catégorie calculée (plan 2.5)
+      { type: "groupe", dirigeant: pj && dirigeant ? versRepresentant(dirigeant) : null, signataires: [], membres: membres.map(versRepresentant), photo: !!images.photo, specimen: !!images.signature });
     if (images.photo || images.signature || images.copiePiece || images.justificatifAdresse) E.images[t.id] = images;
     if (solidaires) fixerSolidaires(t, solidaires);
     rapprocherGel([t.id]);   // A13
@@ -1023,7 +1044,7 @@ const tiers = {
       if (manque.length) throw new ErreurMetier(`Manquant : ${manque.join(", ")}. À déposer avant le visa (Client > Fiche du membre, bouton Photos et signatures ; Instr. BCC 15, art. 10, 12 et 29).`);
     }
     // E1 : personne morale, copie des statuts et du registre (loi 22/068, art. 34 ; Instr. BCC 15, art. 17 a et 29), aux mêmes emplacements (registre T43)
-    if (t.type === "morale") {
+    if (t.type === "morale" || (t.type === "groupe" && personnaliteJuridique(t.formeJuridique))) {   // groupe doté de la personnalité juridique : de même (art. 17 a)
       const manque = ([["copiePiece", "copie des statuts"], ["justificatifAdresse", "copie du registre (acte de constitution)"]] as const).filter(([k]) => !E.images[t.id]?.[k]).map(([, n]) => n);
       if (manque.length) throw new ErreurMetier(`Manquant : ${manque.join(", ")}. À déposer avant le visa (Client > Fiche du membre, bouton Photos et signatures ; loi 22/068, art. 34 ; Instr. BCC 15, art. 17 et 29).`);
     }
@@ -1078,11 +1099,14 @@ const tiers = {
       t.specimen = t.signataires.some((x) => x.specimen);
     } else if (t.type === "groupe") {
       const mb = r.membres ?? [];
-      controlerGroupe(dd, mb, {}, ctx, t.membres);
+      const pj = controlerGroupe(dd, mb, {}, ctx, t.membres, r.dirigeant ?? null, t.dirigeant);
       const solidaires = dd.typeClient !== "Groupement solidaire" ? [] : d.membresSolidaires;   // plan 3.12
       if (solidaires) controlerSolidaires(t.id, solidaires);
-      ecrire([...fiche, "nbHommes", "nbFemmes"]);
+      ecrire([...fiche, "nbHommes", "nbFemmes", ...(pj ? ["beneficiairesEffectifs"] as const : [])]);
+      if (pj) t.controleEffectifs = controlerEffectifs(d);
       if (solidaires) fixerSolidaires(t, solidaires);
+      if (pj && r.dirigeant) remplacerDirigeant(t, r.dirigeant);
+      else if (!pj && t.dirigeant) { t.representantsRetires = [...(t.representantsRetires ?? []), { ...t.dirigeant, retireLe: new Date().toISOString() }]; t.dirigeant = null; }   // comme le serveur (E8)
       Object.assign(t, { activite: d.typeActivite ?? "", categorie: categorieGroupe(t.nbHommes, t.nbFemmes), membres: remplacerRepresentants(t, t.membres, mb) });
     } else {
       modifierPhysique(t, dd, ctx);
@@ -7422,11 +7446,16 @@ export function preparerDemo() {
         formeJuridique: "Société à responsabilité limitée", registre: "CD/KNG/RCCM/DEMO-B-00002", adresse: "Matete, marché central", premierDepot: 20000000 },
         null, [{ ...sig, nom: "Mpiana", prenom: "Josée", pieceNumero: "DEMO-S002" }]).id,
     ];
+    // association : forme, acte, activité, provenance des fonds, dirigeant et copies (Instr. BCC 15, art. 17 et 21 ; loi 22/068, art. 34)
+    const asso = { formeJuridique: "Association sans but lucratif à caractère culturel, social, éducatif ou économique", secteurActivite: "Tertiaire",
+      typeActivite: "Commerce, vente et grande distribution", origineFonds: "Cotisations des membres" };
+    const statuts = { copiePiece: sig.signature, justificatifAdresse: sig.signature };
     const groupes = [
-      tiers.creerGroupe({ ...enrolementVide("2026-11-05"), typeClient: "Association", produitCode: "EAV-CDF", nom: "Mamans commerçantes de Kinsaku", adresse: "Kinsaku", nbFemmes: 14, premierDepot: 10000000 },
-        [{ ...sig, nom: "Ilunga", prenom: "Bernadette", pieceNumero: "DEMO-G001" }, { ...sig, nom: "Mbuyi", prenom: "Claudine", pieceNumero: "DEMO-G002" }]).id,
-      tiers.creerGroupe({ ...enrolementVide("2026-11-05"), typeClient: "Association", produitCode: "EAV-CDF", nom: "Maraîchers de Lemba", adresse: "Lemba", nbHommes: 8, nbFemmes: 5, premierDepot: 5000000 },
-        [{ ...sig, nom: "Kalala", prenom: "Didier", pieceNumero: "DEMO-G003" }]).id,
+      tiers.creerGroupe({ ...enrolementVide("2026-11-05"), ...asso, typeClient: "Association", registre: "DEMO-ASBL-001", produitCode: "EAV-CDF", nom: "Mamans commerçantes de Kinsaku", adresse: "Kinsaku", nbFemmes: 14, premierDepot: 10000000 },
+        [{ ...sig, nom: "Ilunga", prenom: "Bernadette", pieceNumero: "DEMO-G001" }, { ...sig, nom: "Mbuyi", prenom: "Claudine", pieceNumero: "DEMO-G002" }], statuts,
+        { ...sig, nom: "Ilunga", prenom: "Bernadette", pieceNumero: "DEMO-G001" }).id,
+      tiers.creerGroupe({ ...enrolementVide("2026-11-05"), ...asso, typeClient: "Association", registre: "DEMO-ASBL-002", produitCode: "EAV-CDF", nom: "Maraîchers de Lemba", adresse: "Lemba", nbHommes: 8, nbFemmes: 5, premierDepot: 5000000 },
+        [{ ...sig, nom: "Kalala", prenom: "Didier", pieceNumero: "DEMO-G003" }], statuts, { ...sig, nom: "Kalala", prenom: "Didier", pieceNumero: "DEMO-G003" }).id,
     ];
     // Prospects (S45)
     for (const [nom, prenom, sexe, naissance] of [["Mbuyamba", "Thérèse", "F", "1990-03-14"], ["Ngoyi", "Fabrice", "M", "1985-07-02"]] as const)

@@ -309,6 +309,14 @@ REP = {"naissance": "1980-05-02", "lieuNaissance": "Kinshasa", "pieceDelivreeLe"
        "copiePiece": PNG, "copiePouvoir": PNG}
 
 
+# activité d'une personne morale ou d'un groupe doté de la personnalité juridique (Instr. BCC 15, art. 17 ; loi 22/068, art. 34, al. 3)
+ACTIVITE = {"secteurActivite": "Tertiaire", "typeActivite": "Commerce, vente et grande distribution"}
+ASBL = "Association sans but lucratif à caractère culturel, social, éducatif ou économique"
+# groupe doté de la personnalité juridique : acte, activité, dirigeant (Instr. BCC 15, art. 11, 16, 17 et 21 ; loi 22/068, art. 34)
+ASSOCIATION = {**FICHE, **ACTIVITE, "typeClient": "", "formeJuridique": ASBL, "registre": "F.92/0412/2020", "adresse": "Matete, quartier Kinsaku",
+               "dirigeant": {**REP, "nom": "Kalala", "prenom": "Didier", "pieceType": "Passeport", "pieceNumero": "DG1"}}
+
+
 def deposer_statuts(agent, tid):
     """Copie des statuts et du registre, avant le visa d'une entreprise (loi 22/068, art. 34 ; Instr. BCC 15, art. 17 et 29)"""
     assert agent.post(f"/api/tiers/{tid}/specimen", {"copiePiece": PNG, "justificatifAdresse": PNG}, **H).status_code == 200
@@ -389,11 +397,12 @@ def test_piece_admise(clients, journee):
 def test_enrolement_entreprise(clients, journee):
     agent = clients["agent"]
     sig = {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9", "signature": "data:image/png;base64,iVBORw0KGgo="}
-    base = {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL", "formeJuridique": "Société à responsabilité limitée",
+    base = {**FICHE, **ACTIVITE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL", "formeJuridique": "Société à responsabilité limitée",
             "registre": "CD/KNG/RCCM/24-B-00001", "adresse": "Matete, avenue Kinsaku", "dirigeant": {**sig, "signature": None}, "signataires": [sig]}
     def refus(corps):
         r = agent.post("/api/tiers/entreprises", corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
     assert "zone" in refus({**base, "zone": ""})
+    assert "À remplir : activité" in refus({**base, "secteurActivite": "", "typeActivite": ""})   # Instr. BCC 15, art. 17 ; loi 22/068, art. 34, al. 3
     assert "forme juridique" in refus({**base, "formeJuridique": ""})
     assert "Type inconnu" in refus({**base, "typeClient": "Client"})
     assert "Signataire 1 : à remplir : nom" in refus({**base, "signataires": [{**sig, "nom": ""}]})
@@ -423,11 +432,11 @@ def test_fiche_entreprise(clients, journee):
     agent = clients["agent"]
     physique = ident("select id from tiers where type = 'physique' order by id limit 1")
     dirigeant = {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9"}
-    morale = agent.post("/api/tiers/entreprises", {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Témoin SA",
+    morale = agent.post("/api/tiers/entreprises", {**FICHE, **ACTIVITE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Témoin SA",
                         "formeJuridique": "Société anonyme", "registre": "R0", "adresse": "Matete", "dirigeant": dirigeant}, **H).json()["id"]
     sens = ident("select id from agent_agence where sensibilisateur and actif order by id limit 1")
     base = {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Kinsaku Pain SARL", "formeJuridique": "Société à responsabilité limitée",
-            "registre": "R2", "adresse": "Matete", "secteurActivite": "Primaire", "pays": "", "email": "contact@exemple.cd", "sensibilisateurId": sens,
+            "registre": "R2", "adresse": "Matete", **ACTIVITE, "pays": "", "email": "contact@exemple.cd", "sensibilisateurId": sens,
             "dirigeant": dirigeant}
     def refus(corps):
         r = agent.post("/api/tiers/entreprises", corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
@@ -447,7 +456,7 @@ def test_fiche_entreprise(clients, journee):
                                               "controleEffectifs": [{"nature": "Participation de contrôle", "part": "40,5"}]}, **H).json()
     assert t["personneExposee"] is False     # personne physique seulement (loi 22/068, art. 3, 40° ; plan 3.9)
     assert (t["formeJuridique"], t["secteurActivite"], t["email"], t["beneficiairesEffectifs"], t["liees"], t["controleEffectifs"]) == \
-        ("Société à responsabilité limitée", "Primaire", "contact@exemple.cd", [physique], [], [{"nature": "Participation de contrôle", "part": "40,50"}])
+        ("Société à responsabilité limitée", "Tertiaire", "contact@exemple.cd", [physique], [], [{"nature": "Participation de contrôle", "part": "40,50"}])
     # copie des statuts et du registre avant le visa (loi 22/068, art. 34 ; confrontation du 21/11/2026, E1)
     r = clients["chef"].post(f"/api/tiers/{t['id']}/visa", {}, **H)
     assert r.status_code == 422 and "copie des statuts" in r.json()["message"], r.content
@@ -473,19 +482,48 @@ def test_fiche_entreprise(clients, journee):
 def test_enrolement_groupe(clients, journee):
     agent = clients["agent"]
     mb = {**REP, "nom": "Mbuyi", "prenom": "Anne", "pieceType": "Carte d'électeur", "pieceNumero": "1-0412-7777", "signature": "data:image/png;base64,iVBORw0KGgo="}
-    base = {**FICHE, "typeClient": "Association", "nom": "Mamans de Kinsaku", "adresse": "Matete, quartier Kinsaku", "nbHommes": 0, "nbFemmes": 12, "membres": [mb]}
+    base = {**ASSOCIATION, "nom": "Mamans de Kinsaku", "nbHommes": 0, "nbFemmes": 12, "membres": [mb]}
     def refus(corps):
         r = agent.post("/api/tiers/groupes", corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
-    assert "forme juridique" in refus({**base, "typeClient": ""})   # le type de groupe se déduit de la forme (plan d'allègement, point 2.5)
-    assert "forme juridique" in refus({**base, "typeClient": "Coopérative"})   # un type qui n'est pas un type de groupe se déduit de la forme (plan d'allègement, point 2.5)
+    # la forme juridique, toujours remplie, dit si le groupe a la personnalité juridique (Instr. BCC 15, art. 17 et 21)
+    assert "forme juridique" in refus({**base, "formeJuridique": ""})
+    assert "forme juridique" in refus({**base, "typeClient": "Association", "formeJuridique": ""})
     assert "Nombre" in refus({**base, "nbFemmes": -1})
     assert "Membre 1 : Type de pièce non admis" in refus({**base, "membres": [{**mb, "pieceType": "Badge"}]})
     assert "Membre 1 : copie de la pièce d'identité à charger" in refus({**base, "membres": [{**mb, "copiePiece": None}]})
-    r = agent.post("/api/tiers/groupes", {**base, "membres": [{**mb, "copiePouvoir": None}]}, **H)
+    # groupe doté de la personnalité juridique : acte, activité, dirigeant, provenance des fonds, pouvoir des membres
+    # (Instr. BCC 15, art. 11, 16, 17 a et b, 21 ; loi 22/068, art. 34, al. 1, 3 et 4 ; art. 34 bis, 3°)
+    assert "n° du registre ou de l'acte" in refus({**base, "registre": ""})
+    assert "À remplir : activité" in refus({**base, "secteurActivite": "", "typeActivite": ""})
+    assert "Dirigeant : à remplir" in refus({**base, "dirigeant": None})
+    assert "Dirigeant : copie du pouvoir" in refus({**base, "dirigeant": {**base["dirigeant"], "copiePouvoir": None}})
+    assert "origine des fonds" in refus({**base, "origineFonds": ""})
+    assert "Membre 1 : à remplir : qualité ou pouvoir" in refus({**base, "membres": [{**mb, "qualite": ""}]})
+    assert "Membre 1 : copie du pouvoir" in refus({**base, "membres": [{**mb, "copiePouvoir": None}]})
+    r = agent.post("/api/tiers/groupes", {**base, "images": {}}, **H)
     assert r.status_code == 200, r.content
     t = r.json()
     assert (t["type"], t["nom"], t["nbFemmes"], len(t["membres"]), t["membres"][0]["specimen"], t["statut"]) == ("groupe", "Mamans de Kinsaku", 12, 1, True, "a_viser")
+    assert (t["typeClient"], t["dirigeant"]["nom"], t["dirigeant"]["copiePouvoir"], t["registre"]) == ("Association", "Kalala", True, "F.92/0412/2020")
     assert ident("select agent_economique from tiers where id = %s", (t["id"],)) == "Institutions sans but lucratif"
+    # copie des statuts et de l'acte avant le visa, comme une personne morale (loi 22/068, art. 34, al. 1 ; Instr. BCC 15, art. 17 a et 29)
+    chef = clients["chef"]
+    r = chef.post(f"/api/tiers/{t['id']}/visa", {}, **H)
+    assert r.status_code == 422 and "copie des statuts" in r.json()["message"], r.content
+    deposer_statuts(agent, t["id"])
+    # dirigeant coché « personne exposée » : l'autorisation de la conformité d'abord (loi 22/068, art. 34 bis, 3° et 53 ; Instr. BCC 15, art. 64)
+    from noyau.bd import executer
+    executer("update representant set personne_exposee = true where tiers_id = %s and role = 'dirigeant'", (t["id"],))
+    r = chef.post(f"/api/tiers/{t['id']}/visa", {}, **H)
+    assert r.status_code == 422 and "conformité" in r.json()["message"], r.content
+    executer("update representant set personne_exposee = false where tiers_id = %s", (t["id"],))
+    assert chef.post(f"/api/tiers/{t['id']}/visa", {}, **H).status_code == 200
+    # groupement sans personnalité juridique : rien de cela n'est exigé ; ses membres sont des personnes physiques
+    g = agent.post("/api/tiers/groupes", {**FICHE, "typeClient": "", "formeJuridique": "Groupement sans personnalité juridique", "nom": "Grp Kinsaku 3",
+                                          "adresse": "Matete", "origineFonds": "", "membres": [{**mb, "qualite": "", "copiePouvoir": None}], "nbFemmes": 3}, **H)
+    assert g.status_code == 200, g.content
+    assert (g.json()["typeClient"], g.json()["dirigeant"]) == ("Groupement solidaire", None)
+    assert chef.post(f"/api/tiers/{g.json()['id']}/visa", {}, **H).status_code == 200
 
 
 def test_fiche_groupe(clients, journee):
@@ -495,7 +533,7 @@ def test_fiche_groupe(clients, journee):
     ins = ident("select institution_id from agence order by id limit 1")
     executer("insert into liste_reference (institution_id, liste, code, libelle) values (%s, 'categorie_groupe', 'G1', 'Groupe de femmes')", (ins,))
     executer("insert into liste_reference (institution_id, liste, code, libelle) values (%s, 'type_groupe', '9', 'Tontine')", (ins,))
-    base = {**FICHE, "typeClient": "Tontine", "nom": "Tontine Kinsaku", "adresse": "Matete", "membres": [], "secteurActivite": "Primaire",
+    base = {**FICHE, "typeClient": "Tontine", "formeJuridique": "Groupement sans personnalité juridique", "nom": "Tontine Kinsaku", "adresse": "Matete", "membres": [], "secteurActivite": "Primaire",
             "nbHommes": 0, "nbFemmes": 3, "email": "tontine@exemple.cd"}   # catégorie calculée (plan d'allègement, point 2.5)
     def refus(corps):
         r = agent.post("/api/tiers/groupes", corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
@@ -605,10 +643,10 @@ def test_mise_a_jour_entreprise_groupe(clients, journee):
     from noyau.bd import executer
     agent, chef = clients["agent"], clients["chef"]
     sig = {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9", "signature": "data:image/png;base64,iVBORw0KGgo="}
-    e = agent.post("/api/tiers/entreprises", {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
+    e = agent.post("/api/tiers/entreprises", {**FICHE, **ACTIVITE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
                    "formeJuridique": "Société à responsabilité limitée", "registre": "CD/KNG/RCCM/24-B-00001", "adresse": "Matete, avenue Kinsaku",
                    "dirigeant": {**sig, "signature": None}, "signataires": [sig]}, **H).json()["id"]
-    g = agent.post("/api/tiers/groupes", {**FICHE, "typeClient": "Association", "nom": "Mamans de Kinsaku", "adresse": "Matete", "nbHommes": 0, "nbFemmes": 12,
+    g = agent.post("/api/tiers/groupes", {**ASSOCIATION, "nom": "Mamans de Kinsaku", "nbHommes": 0, "nbFemmes": 12,
                    "membres": [{**sig, "pieceNumero": "OP8"}, {**sig, "nom": "Mbuyi", "pieceNumero": "OP7"}]}, **H).json()["id"]
     deposer_statuts(agent, e)
     for x in (e, g):
@@ -637,8 +675,14 @@ def test_mise_a_jour_entreprise_groupe(clients, journee):
     r = agent.post(f"/api/tiers/{e}/modification", {**c, "dirigeant": {**c["dirigeant"], "pieceNumero": "OP10"}}, **H)
     assert r.status_code == 422 and "Dirigeant : copie de la pièce d'identité à charger" in r.json()["message"]
     t, c = corps(g)
+    # groupe doté de la personnalité juridique : dirigeant et acte gardés à la mise à jour (Instr. BCC 15, art. 10, 17 et 21)
+    r = agent.post(f"/api/tiers/{g}/modification", {**c, "dirigeant": None}, **H)
+    assert r.status_code == 422 and "Dirigeant : à remplir" in r.json()["message"]
+    r = agent.post(f"/api/tiers/{g}/modification", {**c, "registre": ""}, **H)
+    assert r.status_code == 422 and "registre ou de l'acte" in r.json()["message"]
     r = agent.post(f"/api/tiers/{g}/modification", {**c, "nbFemmes": 20, "membres": c["membres"][1:]}, **H)
     assert r.status_code == 200, r.content
+    assert r.json()["dirigeant"]["nom"] == "Kalala" and r.json()["dirigeant"]["copiePiece"] is True
     assert (r.json()["nbFemmes"], len(r.json()["membres"]), r.json()["statut"]) == (20, len(t["membres"]) - 1, "modifie_a_revalider")
     # E8 : le membre retiré reste en base, avec sa signature, sa date de retrait et son auteur (loi 22/068, art. 48)
     assert ident("select count(*) from representant where tiers_id = %s and retire_le is not null and retire_par is not null and signature is not null", (g,)) == 1
@@ -866,7 +910,7 @@ def test_groupement_solidaire(clients, journee):
     n = ident("select count(*) from tiers")
     assert "déjà membre du groupe « Grp Kinsaku »" in refus({**base, "nom": "Grp Matete", "membresSolidaires": [k]})
     assert ident("select count(*) from tiers") == n                                  # refus : rien n'est écrit
-    a = agent.post("/api/tiers/groupes", {**base, "typeClient": "Association", "formeJuridique": "", "nom": "Asso", "membresSolidaires": [k]}, **H).json()
+    a = agent.post("/api/tiers/groupes", {**base, **ASSOCIATION, "nom": "Asso", "membresSolidaires": [k]}, **H).json()
     assert agent.get(f"/api/tiers/{a['id']}/membres-solidaires").json() == []        # une association garde la saisie de ses membres
 
 
@@ -1266,7 +1310,7 @@ def test_parts_sociales(clients, journee):
     assert op({"tiersId": m, "sens": "retrait", "nombre": 1, "coupures": {"1000": 4}}).json()["statut"] == "validee"
     assert "résilié" in refus({"tiersId": m, "sens": "achat", "nombre": 1, "coupures": {"1000": 4}})
     # Compte de parts selon le type de client (PCCI, compte 103) : une entreprise en 1032
-    e = agent.post("/api/tiers/entreprises", {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
+    e = agent.post("/api/tiers/entreprises", {**FICHE, **ACTIVITE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
         "formeJuridique": "Société à responsabilité limitée", "registre": "R1", "adresse": "Matete", "signataires": [],
         "dirigeant": {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9"}}, **H).json()
     deposer_statuts(agent, e["id"])
@@ -4539,7 +4583,7 @@ def test_cessation_personne_morale(clients, journee):
     """Instr. BCC 52, art. 15 : cessation d'activité ou liquidation d'une personne morale, déclarée sur l'acte avant la résiliation pour ce motif (S48) ;
     déclarée à la CIP/SRCC dans les deux jours ouvrables, datée du jour où elle est saisie"""
     agent, chef = clients["agent"], clients["chef"]
-    e = agent.post("/api/tiers/entreprises", {**FICHE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
+    e = agent.post("/api/tiers/entreprises", {**FICHE, **ACTIVITE, "typeClient": "Entreprises privées", "zone": "Matete", "nom": "Boulangerie Kinsaku SARL",
         "formeJuridique": "Société à responsabilité limitée", "registre": "R1", "adresse": "Matete", "signataires": [],
         "dirigeant": {**REP, "nom": "Ilunga", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP9"}}, **H).json()
     deposer_statuts(agent, e["id"])

@@ -656,7 +656,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       rechercher: (texte: string) => get(`/tiers?q=${q(texte)}`),
       creer: (d: object, images: object = {}, prospectId?: number) => post("/tiers", { ...d, images, prospectId }),
       creerEntreprise: (d: object, dirigeant: object | null, signataires: object[]) => post("/tiers/entreprises", { ...d, dirigeant, signataires }),
-      creerGroupe: (d: object, membres: object[], images: object = {}) => post("/tiers/groupes", { ...d, membres, images }),
+      creerGroupe: (d: object, membres: object[], images: object = {}, dirigeant: object | null = null) => post("/tiers/groupes", { ...d, membres, images, dirigeant }),
       aViser: () => get("/tiers/a-viser"),
       viser: (id: number, v: object = {}) => post(`/tiers/${id}/visa`, v),
       refuser: (id: number, d: object) => post(`/tiers/${id}/refus`, d),
