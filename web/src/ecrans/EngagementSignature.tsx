@@ -1,6 +1,6 @@
 // S100 : Crédit > Engagement par signature (manuel Microfina++, p. 121, capture « Création engagement par signature ») : cadres Bénéficiaire et Détails,
 // Enregistrer, Annuler, Imprimer ; grille des engagements (gabarit liste). Registre S100-1 à S100-7, CR-22, CR-14 ; PCCI hors bilan 00 et 090, compte 715 ;
-// Instr. BCC 002, art. 23, 25 à 29.
+// Instr. BCC 002, art. 23, 25 à 29. Mise en jeu : la part non couverte devient une créance au compte 3900, remboursée sur un compte du client (PCCI, compte 39 ; T348).
 import { enClair } from "../lib/enclair";
 import { useState } from "react";
 import { api } from "../donnees/api";
@@ -33,6 +33,7 @@ export default function EngagementSignature() {
   const [choisi, setChoisi] = useState<Engagement | null>(null);
   const [doc, setDoc] = useState(false);
   const [fin, setFin] = useState<{ motif: string; montant: string } | null>(null);
+  const [remb, setRemb] = useState(false);
   const [recherche, setRecherche] = useState(false);
   const [boite, setBoite] = useState<Boite | null>(null);
   if (!donnees) return <Chargement />;
@@ -117,16 +118,18 @@ export default function EngagementSignature() {
           <button className="bouton secondaire" type="button" onClick={() => { setB(null); setF(VIDE); setChoisi(null); }}>Annuler</button>
           <button className="bouton secondaire" type="button" disabled={!choisi} onClick={() => setDoc(true)}>Imprimer</button>
           <button className="bouton secondaire" type="button" disabled={!choisi || !!choisi.clotureLe} onClick={() => setFin({ motif: "", montant: "" })}>Fin de l'engagement</button>
+          <button className="bouton secondaire" type="button" disabled={!choisi || choisi.creance - choisi.creanceRemboursee <= 0} onClick={() => setRemb(true)}>Rembourser la créance</button>
         </div>
-        <Paginee lignes={liste} colonnes={(x) => [x.reference, x.membre, x.client, x.typeLibelle, null, null, null, null, null, null]}>{(v) => (<div className="defile-x"><table className="grille">
+        <Paginee lignes={liste} colonnes={(x) => [x.reference, x.membre, x.client, x.typeLibelle, null, null, null, null, null, null, null]}>{(v) => (<div className="defile-x"><table className="grille">
           <thead><tr><th scope="col">Référence</th><th scope="col">N° Client</th><th scope="col">Client</th><th scope="col">Type engagement</th><th scope="col" className="num">Montant</th>
-            <th scope="col">Date Début</th><th scope="col">Date Fin</th><th scope="col" className="num">Frais</th><th scope="col" className="num">Garantie</th><th scope="col">Fin</th></tr>
-            <LigneFiltres titres={["Référence", "N° Client", "Client", "Type engagement", null, null, null, null, null, null]} /></thead>
-          <tbody>{v.length === 0 && <tr><td colSpan={10}>Aucune ligne.</td></tr>}
+            <th scope="col">Date Début</th><th scope="col">Date Fin</th><th scope="col" className="num">Frais</th><th scope="col" className="num">Garantie</th><th scope="col" className="num">Créance</th><th scope="col">Fin</th></tr>
+            <LigneFiltres titres={["Référence", "N° Client", "Client", "Type engagement", null, null, null, null, null, null, null]} /></thead>
+          <tbody>{v.length === 0 && <tr><td colSpan={11}>Aucune ligne.</td></tr>}
             {v.map((x) => <tr key={x.id} className="ligne-choix" tabIndex={0} aria-selected={x.id === choisi?.id} onClick={() => setChoisi(x)}>
               <td className="code">{x.reference}</td><td className="code">{x.membre}</td><td>{x.client}</td><td>{x.typeLibelle}</td>
               <td className="num chiffres">{montant(x.montant, x.devise as Devise)}</td><td className="chiffres">{fr(x.dateDebut)}</td><td className="chiffres">{fr(x.dateFin)}</td>
               <td className="num chiffres">{montant(x.frais, x.devise as Devise)}</td><td className="num chiffres">{montant(x.garantie, x.devise as Devise)}</td>
+              <td className="num chiffres">{montant(x.creance - x.creanceRemboursee, x.devise as Devise)}</td>
               <td>{x.clotureLe ? `${x.motifFin} le ${fr(x.clotureLe)}` : x.utilise ? `Payé : ${montant(x.utilise, x.devise as Devise)}` : ""}</td></tr>)}</tbody>
         </table></div>)}</Paginee>
         <Textes sources={["Manuel Microfina++, p. 121 : 11-Engagement par signature, N° Client recherché, champs (*) renseignés, Enregistrer, puis Imprimer, ou Annuler en cas d'erreur ; capture",
@@ -156,8 +159,37 @@ export default function EngagementSignature() {
           </div>
         </Formulaire>}
       </Fiche>
+      <Fiche titre="Rembourser la créance" ouverte={remb && !!choisi} fermer={() => setRemb(false)}>
+        {remb && choisi && <RemboursementCreance e={choisi} fermer={() => setRemb(false)} fini={(e) => { setChoisi(e); setRemb(false); setRelu((x) => x + 1);
+          setBoite({ type: "succes", message: "Opération effectuée avec succès !" }); }} />}
+      </Fiche>
       <Dialogue boite={boite} fermer={() => setBoite(null)} />
     </>
+  );
+}
+
+/** V048-2 : la créance née de la mise en jeu (compte 3900) se rembourse sur un compte de dépôt du client (PCCI, compte 39 ; registre T348) */
+function RemboursementCreance({ e, fermer, fini }: { e: Engagement; fermer: () => void; fini: (e: Engagement) => void }) {
+  const [f, setF] = useState({ montant: "", compte: "" });
+  const [boite, setBoite] = useState<Boite | null>(null);
+  const { donnees } = useDonnees(() => api.engagements.beneficiaire(e.tiersId), [e.tiersId]);
+  if (!donnees) return <Chargement />;
+  const dv = e.devise as Devise, k = donnees.comptes.find((x) => String(x.id) === f.compte);
+  return (
+    <div className="pile"><Formulaire className="pile" envoyer={() => setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
+      try { fini(await api.engagements.rembourserCreance(e.id, { montant: f.montant.trim() ? lireMontant(f.montant) : null, compteId: f.compte ? Number(f.compte) : null })); }
+      catch (x) { setBoite({ type: "erreur", message: message(x) }); }
+    } })}>
+      <p>{e.typeLibelle} {e.reference}, {e.client} : {montant(e.creance - e.creanceRemboursee, dv)} restant.</p>
+      <Champ libelle="Compte du client : *">{(p) => <select {...p} className="saisie code" value={f.compte} onChange={(x) => setF({ ...f, compte: x.target.value })}><option value=""></option>
+        {donnees.comptes.filter((x) => x.devise === e.devise).map((x) => <option key={x.id} value={x.id}>{x.numero}</option>)}</select>}</Champ>
+      <Champ libelle="Solde:">{(p) => <Lecture {...p} value={k ? montant(k.disponible, dv) : ""} />}</Champ>
+      <Champ libelle="Montant : *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={f.montant} onChange={(x) => setF({ ...f, montant: x.target.value })} />}</Champ>
+      <div className="actions-onglets">
+        <button className="bouton" type="submit">Enregistrer</button>
+        <button className="bouton secondaire" type="button" onClick={fermer}>Fermer</button>
+      </div>
+    </Formulaire><Dialogue boite={boite} fermer={() => setBoite(null)} /></div>
   );
 }
 

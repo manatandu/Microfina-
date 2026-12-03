@@ -4075,6 +4075,36 @@ describe("journée de guichet", () => {
     await expect(api.engagements.finir(e.id, { motif: "mainlevee" })).rejects.toThrow("déjà pris fin");
   });
 
+  it("mise en jeu : la part non couverte devient une créance au compte 3900, remboursée sur un compte du client (PCCI, compte 39 ; registre T348)", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-11-01", 100000000000);
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
+      compte: "56010003", numeroBancaire: "R-CDF-1", devise: "CDF" });
+    await connecter("bkasongo");
+    const cb = (await api.engagements.contexte()).banques.find((x) => x.numero === "R-CDF-1")!, ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
+    const e = await api.engagements.enregistrer({ tiersId: 1, reference: "ES-090", type: "caution", description: "Caution de marché", montant: 1000000, duree: 6, pourcentage: "0",
+      forfait: 0, garantie: 30000, compteEpargneId: ce.id, compteGarantiId: ce.id, compteBancaireId: cb.id, consultationCrLe: "2026-11-05", consultationCrRef: "CR-2026-0190",
+      consentementLe: "2026-11-05", consentementRef: "CS-2026-0190" });
+    const E = _etat(), j = (await api.journees.courante())!.date;
+    const dispo = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.id === ce.id)!.disponible;
+    E.blocages.push({ id: Math.max(0, ...E.blocages.map((b) => b.id)) + 1, compteId: ce.id, montant: dispo - 20000, motif: "Essai", debut: j, posePar: 1, fin: "", levePar: null, motifLevee: "" });
+    const solde = (n: string, c?: string) => E.ecritures.flatMap((x) => x.lignes).filter((x) => x.compte.startsWith(n) && (!c || x.contrat === c))
+      .reduce((t, x) => t + (x.sens === "D" ? x.montant : -x.montant), 0);
+    const f = await api.engagements.finir(e.id, { motif: "mise_en_jeu", montant: 100000 });   // 30 000 de garantie, 20 000 disponibles : 50 000 au 3900
+    const ec = E.ecritures.at(-1)!;
+    expect([f.creance, f.creanceRemboursee, f.utilise, solde("3900", "engagement:ES-090"), solde("56010003"),
+      ec.lignes.filter((x) => x.contrat === `depot:${ce.id}`).reduce((t, x) => t + x.montant, 0)]).toEqual([50000, 0, 100000, 50000, -100000, 50000]);   // comme le serveur
+    await expect(api.engagements.rembourserCreance(e.id, { montant: 50000, compteId: ce.id })).rejects.toThrow("solde disponible");
+    E.blocages.find((b) => b.motif === "Essai")!.fin = j;
+    await expect(api.engagements.rembourserCreance(e.id, { montant: 50001, compteId: ce.id })).rejects.toThrow("au plus la créance");
+    await expect(api.engagements.rembourserCreance(e.id, { montant: 50000, compteId: null })).rejects.toThrow("Compte du client");
+    const r = await api.engagements.rembourserCreance(e.id, { montant: 50000, compteId: ce.id });
+    expect([r.creanceRemboursee, solde("3900", "engagement:ES-090")]).toEqual([50000, 0]);
+    await expect(api.engagements.rembourserCreance(e.id, { montant: 1, compteId: ce.id })).rejects.toThrow("pas de créance");
+  });
+
   it("taxes (S104, p. 123 et 124) et plan des tiers (S103, p. 123) : référentiels partagés ; type de suivi du plan (S102-7)", async () => {
     sansDonneesDemo();
     await connecter("plumbala");

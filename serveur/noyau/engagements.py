@@ -86,7 +86,7 @@ def vue(e: dict) -> dict:
             "observation": e["observation"] or "", "utilise": e["utilise"], "clotureLe": e["cloture_le"].isoformat() if e["cloture_le"] else "",
             "motifFin": MOTIFS.get(e["motif_fin"] or "", ""), "consultationCrLe": e["consultation_cr_le"].isoformat() if e["consultation_cr_le"] else "",
             "consultationCrRef": e["consultation_cr_ref"] or "", "accordBccRef": e["accord_bcc_ref"] or "",
-            "accordConseilRef": e["accord_conseil_ref"] or "", "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
+            "accordConseilRef": e["accord_conseil_ref"] or "", "creance": e["creance"], "creanceRemboursee": e["creance_remboursee"], "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
 
 
 def lister(u) -> list[dict]:
@@ -196,7 +196,9 @@ def finir(u, eid: int, p) -> dict:
     """S100-7 : fin de l'engagement. Le compte 00 est crédité du montant de l'engagement devenu sans objet : utilisation totale ou partielle, réception
     de la mainlevée, mise en jeu de la garantie (PCCI, compte 00). Échéance ou mainlevée : l'engagement restant sort du hors bilan et la garantie est
     libérée. Mise en jeu : l'institution paie le bénéficiaire par la banque de l'engagement ; elle se rembourse sur la garantie bloquée puis sur le
-    compte épargne du client (compensation, loi 11/020, art. 48) ; le montant payé ne dépasse ni l'engagement restant ni ces fonds."""
+    compte épargne du client (compensation, loi 11/020, art. 48) ; le montant payé ne dépasse pas l'engagement restant. La part que ni la garantie ni le
+    compte épargne ne couvrent devient une créance sur le client au compte 3900 (PCCI, compte 39 : « des créances douteuses, non payées à l'échéance
+    sur engagements par signature » ; registre T348)."""
     exiger(u)
     p = p if isinstance(p, dict) else {}
     j = jour(u)
@@ -213,7 +215,7 @@ def finir(u, eid: int, p) -> dict:
     dv, k, reste = e["devise"].strip(), f"engagement:{e['reference']}", e["montant"] - e["utilise"]
     compte = TYPES[e["type"]][1]
     bl = une("select * from blocage where id = %s and fin is null", (e["blocage_id"],)) if e["blocage_id"] else None
-    lg, paye = [], 0
+    lg, paye, non_couvert = [], 0, 0
     if motif == "mise_en_jeu":
         paye = entier(p, "montant", "Montant payé", True)
         if paye > reste:
@@ -225,14 +227,14 @@ def finir(u, eid: int, p) -> dict:
         comptes = {x["id"]: x for x in comptes_du_tiers(e["tiers_id"])}
         cg, ce = comptes.get(e["compte_garanti_id"]), comptes.get(e["compte_epargne_id"])
         garantie = min(bl["montant"] or 0, paye) if bl and cg else 0
-        sur_epargne = paye - garantie
-        dispo = ce["disponible"] if ce else 0
-        if sur_epargne > dispo:
-            raise ErreurMetier("Mise en jeu : la garantie bloquée et le compte épargne du client ne couvrent pas ce montant ; payer au plus ce qu'ils couvrent.")
+        sur_epargne = min(paye - garantie, max(ce["disponible"] if ce else 0, 0))
+        non_couvert = paye - garantie - sur_epargne
         if garantie:
             lg.append({"compte": cg["pcci"], "contrat": f"depot:{cg['id']}", "sens": "D", "devise": dv, "montant": garantie})
         if sur_epargne:
             lg.append({"compte": ce["pcci"], "contrat": f"depot:{ce['id']}", "sens": "D", "devise": dv, "montant": sur_epargne})
+        if non_couvert:
+            lg.append({"compte": "3900", "contrat": k, "sens": "D", "devise": dv, "montant": non_couvert})
         lg.append({"compte": cb["compte"], "sens": "C", "devise": dv, "montant": paye})
         sortie = paye
         if bl and garantie:
@@ -249,6 +251,40 @@ def finir(u, eid: int, p) -> dict:
     poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=f"{MOTIFS[motif]}, engagement {e['reference']}", piece=nouvelle_piece(u, "OD", j),
            evenement="fin_engagement", cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=lg)
     fini = motif != "mise_en_jeu" or paye == reste
-    executer("update engagement_signature set utilise = utilise + %s, cloture_le = %s, motif_fin = %s, cloture_par = %s where id = %s",
-             (paye, j if fini else None, motif if fini else None, u["id"] if fini else None, eid))
+    executer("update engagement_signature set utilise = utilise + %s, creance = creance + %s, cloture_le = %s, motif_fin = %s, cloture_par = %s where id = %s",
+             (paye, non_couvert, j if fini else None, motif if fini else None, u["id"] if fini else None, eid))
     return vue(une("select * from engagement_signature where id = %s", (eid,)))
+
+
+def rembourser_creance(u, eid: int, p) -> dict:
+    """V048-2 : la créance née de la mise en jeu se rembourse sur un compte de dépôt du client : débit du compte du client, crédit de 3900
+    (PCCI, compte 39 : « Il est crédité du montant remboursé, par le débit du compte de la clientèle » ; registre T348)"""
+    exiger(u)
+    p = p if isinstance(p, dict) else {}
+    j = jour(u)
+    e = une("select * from engagement_signature where id = %s and institution_id = %s for update", (eid, u["institution_id"])) if isinstance(eid, int) else None
+    if not e:
+        raise ErreurMetier("Choisir un engagement dans la liste.")
+    reste = e["creance"] - e["creance_remboursee"]
+    if reste <= 0:
+        raise ErreurMetier("Cet engagement n'a pas de créance à rembourser.")
+    m = entier(p, "montant", "Montant", True)
+    if m > reste:
+        raise ErreurMetier("Montant : au plus la créance restant due.")
+    cid = p.get("compteId")
+    if isinstance(cid, int) and not isinstance(cid, bool) and valeur("select 1 from compte_depot where id = %s and tiers_id = %s", (cid, e["tiers_id"])):
+        compte_actif(cid, verrou=True)
+    k = next((x for x in comptes_du_tiers(e["tiers_id"]) if x["id"] == cid), None)
+    if not k:
+        raise ErreurMetier("À remplir : Compte du client.")
+    dv = e["devise"].strip()
+    if k["devise"] != dv:
+        raise ErreurMetier("Le compte n'est pas dans la devise de l'engagement.")
+    if m > k["disponible"]:
+        raise ErreurMetier("Le montant dépasse le solde disponible du compte.")
+    poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=f"Remboursement de la créance, engagement {e['reference']}", piece=nouvelle_piece(u, "OD", j),
+           evenement="remboursement_credit", cle=str(uuid.uuid4()), valide_par=u["id"],
+           lignes_ecr=[{"compte": k["pcci"], "contrat": f"depot:{k['id']}", "sens": "D", "devise": dv, "montant": m},
+                       {"compte": "3900", "contrat": f"engagement:{e['reference']}", "sens": "C", "devise": dv, "montant": m}])
+    executer("update engagement_signature set creance_remboursee = creance_remboursee + %s where id = %s", (m, e["id"]))
+    return vue(une("select * from engagement_signature where id = %s", (e["id"],)))

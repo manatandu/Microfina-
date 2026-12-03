@@ -346,6 +346,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "engagements.finir": [
 "S100"
 ],
+"engagements.rembourserCreance": [
+"S100"
+],
 "exercices.completer": [
 "S11c"
 ],

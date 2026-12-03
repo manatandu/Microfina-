@@ -189,6 +189,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       beneficiaire: (tid: number) => get(`/credit/engagements/beneficiaire/${tid}`),
       enregistrer: (p: unknown) => post("/credit/engagements", p),
       finir: (eid: number, p: unknown) => post(`/credit/engagements/${eid}/fin`, p),
+      rembourserCreance: (eid: number, p: unknown) => post(`/credit/engagements/${eid}/creance`, p),
     },
     litigieux: {
       creditsDuClient: (tid: number) => get(`/credit/litigieux/clients/${tid}`),

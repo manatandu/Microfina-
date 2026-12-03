@@ -73,7 +73,7 @@ CHEMINS = [(re.compile(m), k) for m, k in [
     (r"/journees/(\d+)(/.*)?", "journee"),                       # la journée d'une autre agence, ses opérations et ses caisses
     (r"/comptabilite/comptabilisation/(\d+)", "journee"),
     (r"/caisses/(\d+)/(?:theorique|billetages|solde-comptable)", "caisse"),   # la caisse d'une autre agence
-    (r"/credit/engagements/(\d+)/fin", "engagement"),
+    (r"/credit/engagements/(\d+)/(?:fin|creance)", "engagement"),
 ]]
 
 # Clés des paramètres et du corps qui désignent un membre ou un de ses comptes, où qu'elles soient dans le corps (listes comprises)

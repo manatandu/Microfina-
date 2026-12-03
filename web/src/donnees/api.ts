@@ -4997,7 +4997,7 @@ const vueEngagement = (e: EngagementSignature) => { const t = E.tiers.find((x) =
     compteEpargne: E.comptes.find((k) => k.id === e.compteEpargneId)!.numero, compteGaranti: E.comptes.find((k) => k.id === e.compteGarantiId)!.numero,
     banque: cb ? `${E.banques.find((b) => b.id === cb.banqueId)?.libelle ?? ""} ${cb.numeroBancaire}` : "", observation: e.observation, utilise: e.utilise ?? 0, clotureLe: e.clotureLe ?? "", motifFin: MOTIFS_FIN[e.motifFin ?? ""] ?? "",
     consultationCrLe: e.consultationCrLe ?? "", consultationCrRef: e.consultationCrRef ?? "", accordBccRef: e.accordBccRef ?? "", accordConseilRef: e.accordConseilRef ?? "",
-    piece: pieceDe(e.ecritureId) }; };
+    creance: e.creance ?? 0, creanceRemboursee: e.creanceRemboursee ?? 0, piece: pieceDe(e.ecritureId) }; };
 const MOTIFS_FIN: Record<string, string> = { echeance: "Échéance", mainlevee: "Mainlevée", mise_en_jeu: "Mise en jeu de la garantie" };
 const engagements = {
   lister() { lectureAdmin(["S100"]); return [...E.engagementsSignature].sort((a, b) => b.dateDebut.localeCompare(a.dateDebut) || b.id - a.id).map(vueEngagement); },
@@ -5067,7 +5067,8 @@ const engagements = {
     E.engagementsSignature.push(x); enregistrer();
     return vueEngagement(x);
   },
-  /** S100-7 : fin de l'engagement (PCCI, compte 00 : crédité de l'engagement devenu sans objet). Mêmes règles que serveur/noyau/engagements.py (finir) */
+  /** S100-7 : fin de l'engagement (PCCI, compte 00 : crédité de l'engagement devenu sans objet). Mise en jeu : la part que ni la garantie ni le compte
+   *  épargne ne couvrent devient une créance au compte 3900 (PCCI, compte 39 ; registre T348). Mêmes règles que serveur/noyau/engagements.py (finir) */
   finir(eid: number, p: { motif?: string; montant?: number | null }) {
     const u = exiger(), j = jourDeblocage().date;
     const e = E.engagementsSignature.find((x) => x.id === eid); if (!e) throw new ErreurMetier("Choisir un engagement dans la liste.");
@@ -5077,7 +5078,7 @@ const engagements = {
     const dv = e.devise, k = `engagement:${e.reference}`, reste = e.montant - (e.utilise ?? 0), compte = TYPES_ENGAGEMENT[e.type]![1];
     const bl = e.blocageId ? E.blocages.find((x) => x.id === e.blocageId && !x.fin) : undefined;
     const ln = (c: string, sens: "D" | "C", v: number, contrat?: string): Ligne => ({ compte: c, contrat, sens, devise: dv, montant: v, montantCdf: cdf(v, dv) });
-    const lg: Ligne[] = []; let paye = 0, sortie = reste;
+    const lg: Ligne[] = []; let paye = 0, sortie = reste, nonCouvert = 0;
     if (motif === "mise_en_jeu") {
       if (!Number.isInteger(p.montant) || p.montant! <= 0) throw new ErreurMetier("À remplir : Montant payé.");
       paye = p.montant!;
@@ -5085,10 +5086,11 @@ const engagements = {
       const cb = E.comptesBancaires.find((x) => x.id === e.compteBancaireId);
       if (!cb) throw new ErreurMetier("Mise en jeu : l'engagement n'a pas de Compte Banque pour payer le bénéficiaire.");
       const ks = comptesEngagement(e.tiersId), cg = ks.find((x) => x.id === e.compteGarantiId), ce = ks.find((x) => x.id === e.compteEpargneId);
-      const garantie = bl && cg ? Math.min(bl.montant ?? 0, paye) : 0, surEpargne = paye - garantie;
-      if (surEpargne > (ce ? ce.disponible : 0)) throw new ErreurMetier("Mise en jeu : la garantie bloquée et le compte épargne du client ne couvrent pas ce montant ; payer au plus ce qu'ils couvrent.");
+      const garantie = bl && cg ? Math.min(bl.montant ?? 0, paye) : 0, surEpargne = Math.min(paye - garantie, Math.max(ce ? ce.disponible : 0, 0));
+      nonCouvert = paye - garantie - surEpargne;
       if (garantie) lg.push(ln(cg!.pcci, "D", garantie, `depot:${cg!.id}`));
       if (surEpargne) lg.push(ln(ce!.pcci, "D", surEpargne, `depot:${ce!.id}`));
+      if (nonCouvert) lg.push(ln("3900", "D", nonCouvert, k));
       lg.push(ln(cb.compte, "C", paye));
       sortie = paye;
       if (bl && garantie) { Object.assign(bl, { fin: j, levePar: u.id, motifLevee: `Mise en jeu de l'engagement ${e.reference}` });
@@ -5099,7 +5101,27 @@ const engagements = {
     lg.push(ln("090", "D", sortie, k), ln(compte, "C", sortie, k));
     poster({ evenement: "fin_engagement", journal: "OD", journeeId: jourDeblocage().id, libelle: `${MOTIFS_FIN[motif]}, engagement ${e.reference}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
     const fini = motif !== "mise_en_jeu" || paye === reste;
-    Object.assign(e, { utilise: (e.utilise ?? 0) + paye, ...(fini ? { clotureLe: j, motifFin: motif } : {}) });
+    Object.assign(e, { utilise: (e.utilise ?? 0) + paye, creance: (e.creance ?? 0) + nonCouvert, ...(fini ? { clotureLe: j, motifFin: motif } : {}) });
+    enregistrer(); return vueEngagement(e);
+  },
+  /** V048-2 : la créance née de la mise en jeu se rembourse sur un compte de dépôt du client : débit du compte du client, crédit de 3900 (PCCI, compte 39 ;
+   *  registre T348). Comme engagements.rembourser_creance */
+  rembourserCreance(eid: number, p: { montant?: number | null; compteId?: number | null }) {
+    const u = exiger();
+    const e = E.engagementsSignature.find((x) => x.id === eid); if (!e) throw new ErreurMetier("Choisir un engagement dans la liste.");
+    const reste = (e.creance ?? 0) - (e.creanceRemboursee ?? 0);
+    if (reste <= 0) throw new ErreurMetier("Cet engagement n'a pas de créance à rembourser.");
+    if (!Number.isInteger(p.montant) || p.montant! <= 0) throw new ErreurMetier("À remplir : Montant.");
+    if (p.montant! > reste) throw new ErreurMetier("Montant : au plus la créance restant due.");
+    const k = comptesEngagement(e.tiersId).find((x) => x.id === p.compteId);
+    if (!k) throw new ErreurMetier("À remplir : Compte du client.");
+    if (k.devise !== e.devise) throw new ErreurMetier("Le compte n'est pas dans la devise de l'engagement.");
+    if (p.montant! > k.disponible) throw new ErreurMetier("Le montant dépasse le solde disponible du compte.");
+    const dv = e.devise, m = p.montant!;
+    poster({ evenement: "remboursement_credit", journal: "OD", journeeId: jourDeblocage().id, libelle: `Remboursement de la créance, engagement ${e.reference}`, piece: piece("OD"),
+      saisiPar: u.id, validePar: u.id, lignes: [{ compte: k.pcci, contrat: `depot:${k.id}`, sens: "D", devise: dv, montant: m, montantCdf: cdf(m, dv) },
+        { compte: "3900", contrat: `engagement:${e.reference}`, sens: "C", devise: dv, montant: m, montantCdf: cdf(m, dv) }] });
+    e.creanceRemboursee = (e.creanceRemboursee ?? 0) + m;
     enregistrer(); return vueEngagement(e);
   },
 };

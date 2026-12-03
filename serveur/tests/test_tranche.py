@@ -5133,6 +5133,48 @@ def test_engagement_signature(clients, journee):
     assert (solde("7151"), solde("7152"), solde("727")) == (-r3.json()["frais"], -e["frais"] - r2.json()["frais"], 0)     # 24 mois : moyen terme
 
 
+def test_engagement_creance(clients, journee):
+    """V048-2 : à la mise en jeu, la part que ni la garantie ni le compte épargne ne couvrent devient une créance au compte 3900 (PCCI, compte 39 : « des
+    créances douteuses, non payées à l'échéance sur engagements par signature ») ; elle se rembourse sur un compte du client (registre T348)"""
+    from noyau.bd import executer
+    agent, chef = clients["agent"], clients["chef"]
+    solde = lambda n, c=None: ident("""select coalesce(sum(case when l.sens = 'D' then l.montant_devise else -l.montant_devise end), 0) from ligne_ecriture l
+                                       join compte k on k.id = l.compte_id where k.numero like %s and (%s::text is null or l.contrat_ref = %s)""", (n + "%", c, c))
+    l = chef.post("/api/banques", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": "Kinshasa"}, **H).json()
+    r = chef.post("/api/banques/comptes", {"banqueId": l["banques"][0]["id"], "compte": "56010003", "numeroBancaire": "R-CDF-1", "devise": "CDF",
+                                           "journalId": l["journaux"][0]["id"], "contactNom": "Mutombo"}, **H)
+    assert r.status_code == 200, r.content
+    cb = next(x["id"] for x in agent.get("/api/credit/engagements/contexte", **H).json()["banques"] if x["numero"] == "R-CDF-1")
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    k = T("0412-000318")
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    r = agent.post("/api/credit/engagements", {"tiersId": k, "reference": "ES-090", "type": "caution", "description": "Caution de marché", "montant": 1000000, "duree": 6,
+                                               "pourcentage": "0", "forfait": 0, "garantie": 30000, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "compteBancaireId": cb,
+                                               "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0190", "consentementLe": "2026-11-03",
+                                               "consentementRef": "CS-2026-0190"}, **H)
+    assert r.status_code == 200, r.content
+    eid = r.json()["id"]
+    dispo = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["id"] == ce["id"])["disponible"]
+    executer("insert into blocage (compte_id, montant, motif, pose_par) values (%s, %s, 'Essai', %s)", (ce["id"], dispo - 20000, ident("select min(id) from utilisateur")))
+    f = agent.post(f"/api/credit/engagements/{eid}/fin", {"motif": "mise_en_jeu", "montant": 100000}, **H)   # 30 000 de garantie, 20 000 disponibles
+    assert f.status_code == 200, f.content
+    assert (f.json()["creance"], f.json()["creanceRemboursee"], f.json()["utilise"]) == (50000, 0, 100000)
+    assert (solde("3900", "engagement:ES-090"), solde("56010003")) == (50000, -100000)
+    assert ident("""select sum(l.montant_devise) from ligne_ecriture l where l.contrat_ref = %s and l.sens = 'D'
+                    and l.ecriture_id = (select max(ecriture_id) from ligne_ecriture where contrat_ref = 'engagement:ES-090')""", (f"depot:{ce['id']}",)) == 50000
+    rem = lambda corps: agent.post(f"/api/credit/engagements/{eid}/creance", corps, **H)
+    assert "solde disponible" in rem({"montant": 50000, "compteId": ce["id"]}).json()["message"]
+    executer("update blocage set fin = now() where motif = 'Essai'")
+    assert "au plus la créance" in rem({"montant": 50001, "compteId": ce["id"]}).json()["message"]
+    assert "Compte du client" in rem({"montant": 50000, "compteId": None}).json()["message"]
+    r = rem({"montant": 50000, "compteId": ce["id"]})
+    assert r.status_code == 200, r.content
+    assert (r.json()["creanceRemboursee"], solde("3900", "engagement:ES-090")) == (50000, 0)
+    assert "pas de créance" in rem({"montant": 1, "compteId": ce["id"]}).json()["message"]
+    assert balance_equilibree(agent)
+    assert clients["caisse"].post(f"/api/credit/engagements/{eid}/creance", {"montant": 1, "compteId": ce["id"]}, **H).status_code == 403
+
+
 def test_engagement_apparente_conseil(clients, journee):
     """Conformité C3 (V024-3) : société de microfinance ou entreprise de microcrédit, l'engagement par signature d'une personne apparentée porte la
     référence de l'approbation préalable du Conseil d'administration (Instr. BCC 51, art. 2 et 8) ; une COOPEC n'est pas visée par l'Instr. 51"""

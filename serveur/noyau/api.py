@@ -878,6 +878,12 @@ def engagements_finir(request, eid: int, corps: dict = Body(...)):
     return en.finir(u(request), eid, corps)
 
 
+@api.post("/credit/engagements/{eid}/creance")
+def engagements_creance(request, eid: int, corps: dict = Body(...)):
+    from . import engagements as en
+    return en.rembourser_creance(u(request), eid, corps)
+
+
 @api.get("/credit/visas/contexte")
 def visas_contexte(request):
     from .services import est_coopec
