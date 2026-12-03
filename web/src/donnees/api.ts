@@ -4307,13 +4307,16 @@ function controlerOuverture(tid: number) {
   if (i) { const cible = i.tiersId === tid ? "" : `, comme dirigeant ou associé de ${titulaire(E.tiers.find((t) => t.id === i.tiersId)!)}`;
     throw new ErreurMetier(`Mise à l'index de la BCC (décision ${i.referenceBcc}${cible}) : pas d'ouverture de compte (Instr. BCC 13, art. 7).`); }
 }
-/** CR-15 : pas de nouveau crédit à un client qui a un crédit en retard (Instr. BCC 003, art. 5, al. 3). Mêmes règles que serveur/noyau/dossiers.py (controler_retard) */
+/** CR-15 : pas de nouveau crédit à un client qui a un crédit en retard (Instr. BCC 003, art. 5, al. 3) ; son compte courant douteux compte comme un crédit en
+ * retard (art. 7, al. 2). Mêmes règles que serveur/noyau/dossiers.py (controler_retard) */
 function controlerRetard(tid: number) {
   const j = jourDossier();
   for (const c of E.credits.filter((x) => x.tiersId === tid && x.statut === "debloque" && x.debloqueLe && x.debloqueLe <= j)) {
     const n = etatCredit(c, j).joursRetard;
     if (n > 0) throw new ErreurMetier(`Le crédit ${c.numero} de ce client est en retard de ${n} jour${n > 1 ? "s" : ""} : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).`);
   }
+  const numero = tiersDouteux(j, tid).get(tid);   // le compte courant douteux est un crédit douteux (art. 7, al. 2)
+  if (numero) throw new ErreurMetier(`Le compte courant ${numero} de ce client est un crédit douteux (débiteur sans versement depuis plus de 30 jours, Instr. BCC 003, art. 7, al. 2) : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).`);
 }
 function controlerListeRouge(tid: number) {
   const i = bloquantRouge(tid);
@@ -4853,8 +4856,8 @@ const creancesRadiees = {
 // au compte 39 (PCCI, fiche du compte 33) et provisionné au taux de sa tranche (art. 12) ; le compte 39 est crédité du montant remboursé. ----------
 const COMPTE_RETARD: Record<number, string> = { 2: "3900", 3: "3901", 4: "3902", 5: "3903", 6: "3904", 7: "3904" };   // PCCI 390
 type DecouvertDouteux = NonNullable<Etat["decouvertsDouteux"]>[number];
-function candidatsDecouvert(d: string) {
-  return E.comptes.filter((k) => !k.closLe && produitDuCompte(k)?.categorie === "Courant").flatMap((k) => {
+function candidatsDecouvert(d: string, tid?: number) {
+  return E.comptes.filter((k) => !k.closLe && produitDuCompte(k)?.categorie === "Courant" && (tid === undefined || k.tiersId === tid)).flatMap((k) => {
     let solde = 0, dernier = "", premier = "";
     for (const e of E.ecritures) { const j = E.journees.find((x) => x.id === e.journeeId); if (!j || j.date > d) continue;
       for (const l of e.lignes) if (l.contrat === `depot:${k.id}`) { solde += l.sens === "D" ? l.montant : -l.montant;
@@ -4865,6 +4868,17 @@ function candidatsDecouvert(d: string) {
     return [{ compteId: k.id, numero: k.numero, client: titulaire(E.tiers.find((t) => t.id === k.tiersId)!), devise: k.devise as string, solde, dernierVersement: dernier,
       retardDepuis: depuis, joursRetard: jours, degre: lib, tranche: g - 1, taux: tauxProvision(g) }];
   }).sort((a, b) => a.numero.localeCompare(b.numero));
+}
+/** Titulaires d'un compte courant douteux à la date, avec le numéro du compte : créance déjà virée au 39 et pas soldée à la date, ou compte débiteur sans
+ * versement depuis plus de 30 jours, pas encore classé (Instr. BCC 003, art. 7, al. 2). Comme decouverts.tiers_douteux */
+function tiersDouteux(d: string, tid?: number) {
+  const out = new Map<number, string>();
+  for (const x of [...(E.decouvertsDouteux ?? [])].reverse()) {
+    const k = E.comptes.find((c) => c.id === x.compteId);
+    if (k && (tid === undefined || k.tiersId === tid) && x.classeLe <= d && (!x.soldeLe || x.soldeLe > d) && !out.has(k.tiersId)) out.set(k.tiersId, k.numero);
+  }
+  for (const c of candidatsDecouvert(d, tid)) { const t = E.comptes.find((k) => k.id === c.compteId)!.tiersId; if (!out.has(t)) out.set(t, c.numero); }
+  return out;
 }
 function vueDecouvert(x: DecouvertDouteux, d: string) {
   const k = E.comptes.find((c) => c.id === x.compteId)!, jours = joursEntre(x.retardDepuis, d), [g, lib] = degreDe(jours, d);

@@ -312,7 +312,8 @@ def encours(u, tiers_ids: list[int] | None = None) -> int:
 
 def controler_retard(u, tid: int):
     """CR-15 : pas de nouveau crédit à un client qui a un crédit en retard, pour qu'aucun crédit ne serve à rembourser un crédit en retard
-    (Instr. BCC 003, art. 5, al. 3). Le retard se lit au jour de la journée, comme au remboursement (S76)."""
+    (Instr. BCC 003, art. 5, al. 3). Le retard se lit au jour de la journée, comme au remboursement (S76). Son compte courant douteux compte comme un
+    crédit en retard (art. 7, al. 2)."""
     from .remboursements import etat
     j = jour(u)
     for c in lignes("select * from credit where tiers_id = %s and statut = 'debloque' and debloque_le <= %s", (tid, j)):
@@ -320,6 +321,11 @@ def controler_retard(u, tid: int):
         if n > 0:
             raise ErreurMetier(f"Le crédit {c['numero']} de ce client est en retard de {n} jour{'s' if n > 1 else ''} : aucun nouveau crédit ne peut servir "
                                "à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).")
+    from .decouverts import tiers_douteux                             # le compte courant douteux est un crédit douteux (art. 7, al. 2)
+    numero = tiers_douteux(u, j, tid).get(tid)
+    if numero:
+        raise ErreurMetier(f"Le compte courant {numero} de ce client est un crédit douteux (débiteur sans versement depuis plus de 30 jours, Instr. BCC 003, "
+                           "art. 7, al. 2) : aucun nouveau crédit ne peut servir à rembourser un crédit en retard (Instr. BCC 003, art. 5, al. 3).")
 
 
 def groupe_signature(u, tid: int) -> list[int]:

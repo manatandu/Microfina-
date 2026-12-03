@@ -5131,6 +5131,49 @@ def test_refinancement_retard(clients, journee):
     assert a.status_code == 422 and "en retard" in a.json()["message"]
 
 
+def test_refinancement_compte_courant_douteux(clients, journee, monkeypatch):
+    """V033-1 : le compte courant douteux du client (débiteur sans versement depuis plus de 30 jours) compte comme un crédit en retard : ni demande ni
+    approbation, avant comme après Classer et provisionner, jusqu'au recouvrement total (Instr. BCC 003, art. 5, al. 3 ; art. 7, al. 2)"""
+    from datetime import date as D
+    from noyau import decouverts as dc, dossiers as ds
+    from noyau.bd import executer, une
+    from noyau.services import compte_du_produit, solde_contrat
+    agent, chef = clients["agent"], clients["chef"]          # S99 : droit de l'agent de crédit
+    cid = credit_debloque(clients, journee)
+    pid = ident("select produit_id from credit where id = %s", (cid,))
+    mw, kid = T("0412-000319"), C("0412-000319-02")
+    k = une("select c.*, p.famille, p.compte_lie from compte_depot c join produit_epargne p on p.id = c.produit_id where c.id = %s", (kid,))
+    executer("update produit_epargne set categorie_compte = 'Courant', solde_negatif = true where id = %s", (k["produit_id"],))
+    ctx = agent.get("/api/credit/dossiers/contexte", **H).json()
+    pr = next(x for x in ctx["provinces"] if x["nom"] == "Kinshasa")["id"]; vi = next(x for x in ctx["villes"] if x["provinceId"] == pr)["id"]
+    e = {"nbHommes": 0, "nbFemmes": 1, "montantHommes": 0, "montantFemmes": 100000000, "nbGroupes": 0}
+    corps = {"produitId": pid, "tiersId": mw, "duree": 12, "provinceId": pr, "villeId": vi, **e, "ressaisie": e, "consentementLe": "2026-11-01", "consentementRef": "CR-1",
+             **infos_credit(chef, mw)}
+    x = agent.post("/api/credit/dossiers", corps, **H)                   # compte courant créditeur : la demande passe
+    assert x.status_code == 200, x.content
+    clients["resp"].post(f"/api/credit/dossiers/{x.json()['id']}/controle", VERIF, **H)
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'")
+    util["roles"] = ["comptable"]
+    solde = solde_contrat(f"depot:{kid}", k["devise"], "C")
+    dc.ecrire(util, D(2026, 11, 5), "Découvert d'essai", "provision_credit",        # le compte passe débiteur de 3 000 000
+              [{"compte": compte_du_produit(k), "contrat": f"depot:{kid}", "sens": "D", "devise": "CDF", "montant": solde + 3_000_000},
+               {"compte": "57000000", "contrat": "", "sens": "C", "devise": "CDF", "montant": solde + 3_000_000}])
+    approuver = lambda: chef.post(f"/api/credit/dossiers/{x.json()['id']}/approbation", {"montantApprouve": 100000000, **DECISION}, **H)
+    for m in (dc, ds):
+        monkeypatch.setattr(m, "jour", lambda u: D(2026, 12, 20))                   # 45 jours sans versement : crédit douteux (art. 7, al. 2)
+    for r in (agent.post("/api/credit/dossiers", corps, **H), approuver()):
+        assert r.status_code == 422 and "compte courant 0412-000319-02" in r.json()["message"] and "art. 5, al. 3" in r.json()["message"], r.content
+    c = agent.post("/api/credit/provisions/decouverts/classement", **H).json()["creances"][0]        # viré au 39 : la créance reste due
+    assert solde_contrat(f"depot:{kid}", "CDF", "C") == 0
+    for r in (agent.post("/api/credit/dossiers", corps, **H), approuver()):
+        assert r.status_code == 422 and "compte courant 0412-000319-02" in r.json()["message"], r.content
+    dc.ecrire(util, D(2026, 11, 5), "Versement d'essai", "provision_credit",
+              [{"compte": "57000000", "contrat": "", "sens": "D", "devise": "CDF", "montant": 3_000_000},
+               {"compte": compte_du_produit(k), "contrat": f"depot:{kid}", "sens": "C", "devise": "CDF", "montant": 3_000_000}])
+    assert agent.post(f"/api/credit/provisions/decouverts/{c['id']}/recouvrement", {"montant": 3_000_000}, **H).json()["creances"] == []
+    assert approuver().status_code == 200                                         # recouvrement total : l'approbation passe
+
+
 def test_centrale_risques(clients, journee):
     """Écart E26, CR-10 : octroi, chaque remboursement, engagement par signature, modification du client pendant le crédit ; déclaration notée
     (Instr. BCC 05, annexe I, art. 1, 4, 5, 7 et 10)"""

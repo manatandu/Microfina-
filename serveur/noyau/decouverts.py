@@ -15,20 +15,34 @@ from .remboursements import degre_de
 from .services import compte_du_produit, exiger, journee_courante, nouvelle_piece, poster, solde_contrat, titulaire
 
 
-def candidats(u, d: date) -> list[dict]:
-    """Comptes courants débiteurs à la date, sans versement depuis plus de 30 jours"""
+def candidats(u, d: date, tid: int | None = None) -> list[dict]:
+    """Comptes courants débiteurs à la date, sans versement depuis plus de 30 jours ; ceux d'un seul titulaire quand tid est donné"""
     out = []
     for k in lignes("""select k.id, k.numero, k.tiers_id, k.devise, sum(case l.sens when 'D' then l.montant_devise else -l.montant_devise end) as solde,
                               max(case when l.sens = 'C' then e.date_valeur end) as dernier_credit, min(e.date_valeur) as premier
                        from compte_depot k join produit_epargne pe on pe.id = k.produit_id join ligne_ecriture l on l.contrat_ref = 'depot:' || k.id
                        join ecriture e on e.id = l.ecriture_id where pe.institution_id = %s and pe.categorie_compte = 'Courant' and e.date_valeur <= %s
-                       group by k.id, k.numero, k.tiers_id, k.devise order by k.numero""", (u["institution_id"], d)):
+                       and (%s::bigint is null or k.tiers_id = %s)
+                       group by k.id, k.numero, k.tiers_id, k.devise order by k.numero""", (u["institution_id"], d, tid, tid)):
         depuis = k["dernier_credit"] or k["premier"]
         if int(k["solde"]) > 0 and (d - depuis).days > 30:
             g, lib = degre_de((d - depuis).days, d)
             out.append({"compteId": k["id"], "numero": k["numero"], "client": titulaire(k["tiers_id"]), "devise": k["devise"].strip(), "solde": int(k["solde"]),
                         "dernierVersement": k["dernier_credit"].isoformat() if k["dernier_credit"] else "", "retardDepuis": depuis.isoformat(),
                         "joursRetard": (d - depuis).days, "degre": lib, "tranche": g - 1, "taux": taux(g)})
+    return out
+
+
+def tiers_douteux(u, d: date, tid: int | None = None) -> dict[int, str]:
+    """Titulaires d'un compte courant douteux à la date, avec le numéro du compte : créance déjà virée au 39 et pas soldée à la date, ou compte débiteur
+    sans versement depuis plus de 30 jours, pas encore classé. Le compte courant débiteur sans mouvement créditeur significatif de plus de 30 jours est
+    inclus dans les crédits douteux (Instr. BCC 003, art. 7, al. 2)"""
+    out = {r["tiers_id"]: r["numero"] for r in lignes("""select k.tiers_id, k.numero from decouvert_douteux x join compte_depot k on k.id = x.compte_id
+                                                          where x.institution_id = %s and x.classe_le <= %s and (x.solde_le is null or x.solde_le > %s)
+                                                          and (%s::bigint is null or k.tiers_id = %s) order by x.id""",
+                                                       (u["institution_id"], d, d, tid, tid))}
+    for c in candidats(u, d, tid):
+        out.setdefault(valeur("select tiers_id from compte_depot where id = %s", (c["compteId"],)), c["numero"])
     return out
 
 

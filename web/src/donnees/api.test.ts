@@ -3667,6 +3667,31 @@ describe("journée de guichet", () => {
     await expect(api.dossiers.demander({ produitId: c.produitId, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1" })).rejects.toThrow("en retard de 10 jours");   // comme le serveur
   });
 
+  it("refinancement d'un retard (V033-1) : le compte courant douteux du client compte comme un crédit en retard (Instr. BCC 003, art. 5, al. 3 ; art. 7, al. 2)", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, modele = E.comptes.find((k) => k.numero === "0412-000319-02")!;
+    E.produits.find((x) => x.libelle === modele.intitule && x.devise === modele.devise)!.categorie = "Courant";
+    const k = { ...modele, id: 9001, numero: "0412-000319-09" };   // un compte courant débiteur sans versement depuis plus de 30 jours
+    E.comptes.push(k); E.journees.unshift({ id: 9001, date: "2026-09-01", statut: "fermee" });
+    const ligne = (compte: string, contrat: string | undefined, sens: "D" | "C", montant: number) => ({ compte, contrat, sens, devise: "CDF" as const, montant, montantCdf: montant });
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9001, numero: "ESSAI-1", journeeId: 9001, libelle: "Découvert d'essai", piece: "ESSAI-1",
+      lignes: [ligne(k.pcci, `depot:${k.id}`, "D", 3000000), ligne("570", undefined, "C", 3000000)] });
+    await connecter("bkasongo");
+    const ctx = await api.dossiers.contexte();
+    const pr = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, vi = ctx.villes.find((x) => x.provinceId === pr)!.id;
+    const e = { nbHommes: 0, nbFemmes: 1, montantHommes: 0, montantFemmes: 100000000, nbGroupes: 0 };
+    const ce = E.comptes.filter((x) => x.tiersId === modele.tiersId && x.devise === "CDF" && x.id !== k.id).sort((a, b) => a.numero.localeCompare(b.numero))[0]!.id;
+    const demander = () => api.dossiers.demander({ produitId: c.produitId, tiersId: modele.tiersId, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1",
+      objetId: E.demandes.find((x) => x.tiersId === c.tiersId)!.objetId, compteEpargneId: ce });
+    await expect(demander()).rejects.toThrow("compte courant 0412-000319-09 de ce client est un crédit douteux");   // comme le serveur
+    const x = (await api.decouverts.classer()).creances[0]!;   // viré au 39 : la créance reste due
+    await expect(demander()).rejects.toThrow("art. 5, al. 3");
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9002, numero: "ESSAI-2", journeeId: 9001, libelle: "Versement d'essai", piece: "ESSAI-2",
+      lignes: [ligne("570", undefined, "D", 3000000), ligne(k.pcci, `depot:${k.id}`, "C", 3000000)] });
+    expect((await api.decouverts.recouvrer(x.id, { montant: 3000000 })).creances).toEqual([]);
+    await expect(demander()).resolves.toBeTruthy();   // recouvrement total : la demande passe
+  });
+
   it("suivi du recouvrement (plan d'allègement, point 6.17 ; Instr. BCC 007, art. 33) : démarches sur un crédit en retard, liste des crédits en retard", async () => {
     const cid = await creditDebloque();
     const j = (await api.journees.courante())!.date;
