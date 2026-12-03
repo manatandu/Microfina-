@@ -3716,6 +3716,7 @@ function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: s
     const regles = [...(fonds ? ["20 % des fonds propres prudentiels (Instr. BCC 002, art. 25)"] : []), ...(depots ? ["20 % des dépôts des membres (loi 002/2002, art. 59, 4°)"] : [])];
     // dépassement noté, qu'il soit refusé ou couvert par la BCC (Instr. BCC 008, art. 43 et 49). Comme le serveur
     if (regles.length) noterIncident(`Plafond des personnes apparentées dépassé, client ${E.tiers.find((y) => y.id === tid)?.numero ?? ""} : ${regles.join(" ; ")}${bcc ? `. Référence BCC : ${bcc}` : ""}`, tot, "CDF");
+    // sans dérogation (Instr. BCC 002, art. 25 ; loi 22/069, art. 48, al. 2 ; T320). Comme le serveur
     if (fonds) throw new ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).");
     if (depots && !bcc) throw new ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.");
   }

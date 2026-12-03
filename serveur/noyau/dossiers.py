@@ -402,7 +402,7 @@ def controler_assujetti(u, tid: int):
 
 def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, faitiere_ref: str | None = None):
     """Plafonds par client et des apparentés, crédits et engagements par signature confondus (CR-14 ; Instr. BCC 002, art. 23, 25 à 29 ;
-    loi 002/2002, art. 59 et 60). Commun à l'approbation (S88) et à l'engagement par signature (S100)."""
+    loi 002/2002, art. 59 et 60 ; loi 22/069, art. 48, al. 2). Commun à l'approbation (S88) et à l'engagement par signature (S100)."""
     fp = fonds_propres(u)
     if not fp:
         raise ErreurMetier("Fonds propres prudentiels non arrêtés : la direction les arrête d'abord dans Normes prudentielles (registre CR-2 ; Instr. BCC 002).")
@@ -440,7 +440,7 @@ def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, fait
             regles += ["20 % des dépôts des membres (loi 002/2002, art. 59, 4°)"] if depots else []
             noter(u, f"Plafond des personnes apparentées dépassé, client {valeur('select numero from tiers where id = %s', (tid,))} : " + " ; ".join(regles)
                   + (f". Référence BCC : {bcc}" if bcc else ""), tot, "CDF")
-        if fonds:
+        if fonds:                                                  # sans dérogation (Instr. BCC 002, art. 25 ; loi 22/069, art. 48, al. 2 ; T320)
             raise ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).")
         if depots and not bcc:
             raise ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.")
