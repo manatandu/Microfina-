@@ -360,6 +360,7 @@ export interface ChequeClient {   // S59
   montant: number; devise: Devise; deposant: string; pieceType: string; pieceNumero: string; etabliA: string; dateExpiration: string;
   statut: "depose" | "encaisse" | "retourne"; dateEncaissement: string; saisiPar: number;
   ecritureId?: number;   // S111 : écriture passée à la comptabilisation (registre S59-4)
+  traitePar?: number;    // qui a encaissé ou retourné : bordereau d'encaissement (registre T361)
 }
 
 export interface Operation {

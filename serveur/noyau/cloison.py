@@ -29,6 +29,11 @@ AGENCE_DE = {
     "analyse": "select t.agence_id from analyse_financiere a join tiers t on t.id = a.tiers_id where a.id = %s",
     "plainte": "select coalesce(t.agence_id, p.agence_id) from plainte p left join tiers t on t.id = p.tiers_id where p.id = %s",
     "cheque": "select t.agence_id from cheque_client c join tiers t on t.id = c.tiers_id where c.id = %s",
+    # Virement et prélèvement : le client du compte de l'opération ; sans client, l'agence de l'opération (registre T361)
+    "operation_banque": """select coalesce(t.agence_id, o.agence_id) from operation_banque o left join compte_depot c on c.id = o.compte_depot_id
+                           left join tiers t on t.id = coalesce(c.tiers_id, o.tiers_id) where o.id = %s""",
+    "operation_comptable": """select coalesce(t.agence_id, o.agence_id) from operation_comptable o left join compte_depot c on c.id = o.compte_depot_id
+                              left join tiers t on t.id = c.tiers_id where o.id = %s""",
     "garantie": "select t.agence_id from garantie g join credit c on c.id = g.credit_id join tiers t on t.id = c.tiers_id where g.id = %s",
     "blocage": "select t.agence_id from blocage b join compte_depot c on c.id = b.compte_id join tiers t on t.id = c.tiers_id where b.id = %s",
     "procuration": "select t.agence_id from procuration p join tiers t on t.id = p.mandant_id where p.id = %s",

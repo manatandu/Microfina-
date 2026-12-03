@@ -7,12 +7,13 @@ import { api } from "../donnees/api";
 import { fr, jourDe } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";
 import { message } from "../lib/useDonnees";
+import { montant, montantEnLettres, type Devise } from "@design/montant.js";
 
 export type EnteteDoc = { nom: string; sigle: string; adresse: string; telephone: string; bp: string; ville: string; commune: string; pays: string; email: string;
   agrement: string; ifu: string; logo: string | null; plaintes?: string };
 export type Exemplaire = { exemplaire: number; duplicata: number; le: string; par: string };
 export type DocumentImprime = "recu" | "contrat_pret" | "reconnaissance_dette" | "convention" | "contrat_dat" | "avis_rupture" | "acte_engagement"
-  | "lettre_inactivite" | "accuse_plainte" | "releve" | "demande_adhesion";
+  | "lettre_inactivite" | "accuse_plainte" | "releve" | "demande_adhesion" | "bordereau_cheque" | "bordereau_encaissement" | "bordereau_banque" | "bordereau_virement";
 
 /** L'institution qui remet le document : logo, nom, agence, adresse, agrément de la BCC */
 export function EnTeteDocument({ e, agence }: { e: EnteteDoc; agence?: string }) {
@@ -102,4 +103,38 @@ export function useImpression(document: DocumentImprime, objet: number | null | 
     } catch (e) { setErreur(message(e)); }
   };
   return { exemplaire, erreur, imprimer: lancer };
+}
+
+/** Ce que porte le bordereau d'une opération enregistrée : gardé jusqu'à l'opération suivante */
+export type PieceBordereau = { document: DocumentImprime; objet: number; titre: string; lignes: [string, string][]; montant: number; devise: Devise; signatures: [string, string] };
+
+/** Bordereau remis au client du chèque et du virement (Instr. BCC 40, art. 13 ; registre T361) : le bouton Imprimer de l'écran l'imprime */
+export function useBordereau() {
+  const [piece, poser] = useState<PieceBordereau | null>(null);
+  const imp = useImpression(piece?.document ?? "bordereau_cheque", piece?.objet, "#bordereau");
+  return { piece, poser, ...imp };
+}
+
+/** Le bordereau, au gabarit du reçu (ticket de 80 mm, registre T215) ; il ne paraît qu'à l'impression */
+export function Bordereau({ b, agence }: { b: ReturnType<typeof useBordereau>; agence?: string }) {
+  const e = useEntete();
+  const p = b.piece;
+  if (!e || !p) return null;
+  return (
+    <div hidden>
+      <div className="a-imprimer" id="bordereau">
+        <article className="ticket" aria-label={p.titre}>
+          <EnTeteDocument e={e} agence={agence} />
+          <h2 className="ticket-titre">{p.titre}</h2>
+          <dl className="ticket-lignes">
+            {p.lignes.filter(([, v]) => v).map(([l, v]) => <div key={l}><dt>{l}</dt><dd>{v}</dd></div>)}
+            <div className="ticket-montant"><dt>Montant</dt><dd>{montant(p.montant, p.devise)}</dd></div>
+            <div className="ticket-lettres"><dt>En lettres</dt><dd>{montantEnLettres(p.montant, p.devise)}</dd></div>
+          </dl>
+          <div className="ticket-signatures"><span>{p.signatures[0]}</span><span>{p.signatures[1]}</span></div>
+          <MentionExemplaire x={b.exemplaire} />
+        </article>
+      </div>
+    </div>
+  );
 }

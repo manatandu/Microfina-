@@ -1749,6 +1749,36 @@ describe("journée de guichet", () => {
     await expect(api.chequesClients.deposer({ ...base, cle: cle(), numeroCheque: "9" })).rejects.toThrow("Droit manquant");
   });
 
+  it("V021-9 : bordereau du chèque et du virement, au journal des impressions comme le reçu (Instr. BCC 40, art. 13 ; registre T361)", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
+      compte: "56010001", numeroBancaire: "R-USD-1", devise: "USD" });
+    await connecter("plumbala");
+    const usd = (await api.banqueOperations.lire()).comptes[0]!.id;
+    const cusd = (await api.tiers.comptes(1)).find((c) => c.devise === "USD")!;
+    const noter = (document: string, objet: number) => api.impressions.noter({ document, objet });
+    const x = await api.chequesClients.deposer({ cle: cle(), date: "2026-11-05", compteDepotId: cusd.id, compteBancaireId: usd, numeroCheque: "0007001", tireur: "Kabeya Jean",
+      banqueTireur: "Equity", montant: 40000, deposant: "Kabeya Jean", pieceType: "", pieceNumero: "", etabliA: "", dateExpiration: "" });
+    expect([x.compte, x.traitePar]).toEqual([cusd.numero, ""]);
+    expect([(await noter("bordereau_cheque", x.id)).exemplaire, (await noter("bordereau_cheque", x.id)).exemplaire]).toEqual([1, 2]);
+    const v = await api.banqueOperations.enregistrerVirement({ cle: cle(), type: "virement_client", date: "2026-11-05", compteBancaireId: usd, compteDepotId: cusd.id,
+      libelle: "Salaire", montant: 30000, ...PARTIES });
+    expect((await noter("bordereau_banque", v.id)).exemplaire).toBe(1);
+    const k = (await api.operationsCompta.comptesDuClient(1)).find((c) => c.devise === "CDF" && c.famille === "EPARGNE")!;
+    const r = (await api.operationsCompta.comptesDuClient(2)).find((c) => c.devise === "CDF")!;
+    const w = await api.operationsCompta.enregistrerCompteACompte({ cle: cle(), onglet: "dav", emetteurId: k.id, recepteurId: r.id, montant: 2000, ordreClient: "Ordre de virement du 05/11/2026" });
+    expect((await noter("bordereau_virement", w.id)).exemplaire).toBe(1);
+    await expect(noter("bordereau_virement", 99999)).rejects.toThrow("Document inconnu");
+    await connecter("jpmukendi");
+    const e = await api.chequesClients.traiter(x.id, "encaisser", { dateEncaissement: "2026-11-05" });
+    expect([e.traitePar.length > 0, e.traitePar !== e.saisiPar]).toEqual([true, true]);
+    expect((await noter("bordereau_encaissement", x.id)).exemplaire).toBe(1);      // l'encaissement a son propre original
+    await connecter("bkasongo");                                                     // l'agent de crédit n'a ni S59, ni S53, ni SE03, ni S116
+    for (const [d, o] of [["bordereau_cheque", x.id], ["bordereau_banque", v.id], ["bordereau_virement", w.id]] as const) await expect(noter(d, o)).rejects.toThrow("Droit manquant");
+  });
+
   it("chéquier de l'institution (S60) : génération, numéros sur 8 chiffres, chèque utilisé une fois dans S52 (registre S60-1 à S60-4)", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");

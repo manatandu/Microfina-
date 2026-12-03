@@ -19,6 +19,11 @@ DOCUMENTS = {
     "accuse_plainte": ("plainte", ["SC03"]),
     "releve": ("releve", ["S64"]),
     "demande_adhesion": ("tiers", ["S40"]),
+    # Instr. BCC 40, art. 13 : un bordereau au client du chèque et du virement (registre T361)
+    "bordereau_cheque": ("cheque", ["S59"]),                         # dépôt du chèque
+    "bordereau_encaissement": ("cheque", ["S59"]),                   # encaissement du chèque
+    "bordereau_banque": ("operation_banque", ["S53", "S116"]),       # virement ou prélèvement contre un compte bancaire
+    "bordereau_virement": ("operation_comptable", ["SE03", "S116"]),  # virement ou prélèvement contre un compte du plan ; virement entre comptes
 }
 
 
@@ -33,7 +38,7 @@ def noter(u: dict, d) -> dict:
     sorte, ecrans = DOCUMENTS[document]
     if not droits_utilisateur(u["id"]) & set(ecrans):
         raise ErreurMetier("Droit manquant : impression de ce document (Administration > Sécurité > Profils et droits).", 403)
-    if une(cloison.AGENCE_DE[sorte], (objet,)) is None:               # l'objet existe (opération, crédit, compte, DAT, engagement, plainte, relevé, membre)
+    if une(cloison.AGENCE_DE[sorte], (objet,)) is None:               # l'objet existe (opération, crédit, compte, DAT, engagement, plainte, relevé, membre, chèque, virement)
         raise ErreurMetier("Document inconnu.")
     cloison.exiger(u, sorte, objet)                                # un membre de son agence (registre T213)
     # Un rang par document : deux impressions au même instant ne prennent pas le même numéro

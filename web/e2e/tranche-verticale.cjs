@@ -1010,6 +1010,8 @@ const OUT = process.argv[2];
   await etape('06c11-depot-cheque');
   await p.getByRole('button', { name: 'Enregistrer' }).click(); await p.getByRole('button', { name: 'Oui', exact: true }).click();
   await succes(); await etape('06c12-depot-cheque-resultat');
+  // Instr. BCC 40, art. 13 (registre T361) : le bordereau du dépôt s'imprime après Enregistrer
+  if (!(await p.getByRole('button', { name: 'Imprimer', exact: true }).isEnabled())) throw new Error('S59 : Imprimer inactif après le dépôt (T361)');
   // Un onglet « Liste des chèques » avec un filtre Statut, au lieu de « Encaisser » et « Historique »
   await p.getByRole('tab', { name: 'Liste des chèques' }).click(); await p.getByLabel('Banque *', { exact: true }).selectOption({ label: 'Rawbank' });
   await p.getByLabel('Compte Bancaire *').selectOption({ label: '05100-01234567-89 (USD)' }); await p.getByRole('cell', { name: '0001234' }).waitFor();

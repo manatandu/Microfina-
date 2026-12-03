@@ -2089,7 +2089,8 @@ export type SaisieCheque = { cle: string; date: string; compteDepotId?: number; 
   montant: number; deposant: string; pieceType: string; pieceNumero: string; etabliA: string; dateExpiration: string };
 const LIBELLES_CHEQUE = { depose: "Déposé", encaisse: "Encaissé", retourne: "Retourné" } as const;
 const vueCheque = (c: ChequeClient) => { const t = E.tiers.find((x) => x.id === c.tiersId);
-  return { ...c, client: t ? (t.intitule || titulaire(t)) : "", statutLibelle: LIBELLES_CHEQUE[c.statut], saisiPar: E.utilisateurs.find((x) => x.id === c.saisiPar)?.nom ?? "" }; };
+  return { ...c, client: t ? (t.intitule || titulaire(t)) : "", statutLibelle: LIBELLES_CHEQUE[c.statut], saisiPar: E.utilisateurs.find((x) => x.id === c.saisiPar)?.nom ?? "",
+    compte: E.comptes.find((x) => x.id === c.compteDepotId)?.numero ?? "", traitePar: nomUtilisateur(c.traitePar) }; };   // bordereau (registre T361)
 const chequesClients = {
   /** Enregistrement Dépôt de Chèque (p. 68) */
   deposer(d: SaisieCheque) {
@@ -2136,6 +2137,7 @@ const chequesClients = {
     const c = E.chequesClients.find((x) => x.id === id);
     if (!c || c.statut !== "depose") throw new ErreurMetier("Ce chèque n'est pas en attente d'encaissement.");
     if (action === "encaisser" && c.saisiPar === u.id) throw new ErreurMetier("Quatre yeux : l'encaissement vient d'une autre personne que celle qui a enregistré le dépôt.");   // S59-4
+    c.traitePar = u.id;
     if (action === "retourner") c.statut = "retourne";
     else {
       const j = journees.courante();
@@ -12764,6 +12766,11 @@ const DOCUMENTS_IMPRIMES: Record<string, { ecrans: string[]; existe: (id: number
   accuse_plainte: { ecrans: ["SC03"], existe: (id) => E.plaintes.some((p) => p.id === id) },
   releve: { ecrans: ["S64"], existe: (id) => E.relevesEdites.some((x) => x.numero === id) },   // la démonstration numérote ses relevés sans identifiant à part
   demande_adhesion: { ecrans: ["S40"], existe: (id) => E.tiers.some((t) => t.id === id) },
+  // Instr. BCC 40, art. 13 : un bordereau au client du chèque et du virement (registre T361)
+  bordereau_cheque: { ecrans: ["S59"], existe: (id) => E.chequesClients.some((c) => c.id === id) },
+  bordereau_encaissement: { ecrans: ["S59"], existe: (id) => E.chequesClients.some((c) => c.id === id) },
+  bordereau_banque: { ecrans: ["S53", "S116"], existe: (id) => E.operationsBanque.some((o) => o.id === id) },
+  bordereau_virement: { ecrans: ["SE03", "S116"], existe: (id) => E.operationsCompta.some((o) => o.id === id) },
 };
 const impressions = {
   noter(d: { document?: string; objet?: number }) {

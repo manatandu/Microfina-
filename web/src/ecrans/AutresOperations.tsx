@@ -12,11 +12,12 @@ import { decimal, lireMontant, montant, type Devise } from "@design/montant.js";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, Lecture, Textes, type Boite, Paginee, Formulaire } from "../composants";
 import { RechercheClient } from "./Visa";
 import { ChoixBanque } from "./OperationsBanque";
+import { Bordereau, useBordereau } from "../composants/Documents";
 
 export type Ctx = Awaited<ReturnType<typeof api.operationsCompta.lire>>;
 type Compte = Awaited<ReturnType<typeof api.operationsCompta.comptesDuClient>>[number];
 type Poser = (b: Boite | null) => void;
-const nomDe = (t: Tiers | null) => (t ? [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ") : "");
+export const nomDe = (t: Tiers | null) => (t ? [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ") : "");
 const SOURCES = ["Manuel Microfina++, p. 133 à 135 : Autres opérations, quatre onglets ; captures « Virement/Prélèvement », « Compte DAV vers un Autre Compte », « Opération diverse », « Operations deplacées »",
   "Manuel Microfina++, p. 160 et 161 : transfert entre comptes, virement et prélèvement sur compte, opérations diverses ; p. 94 : une opération déplacée est faite par le client d'une agence dans une autre agence",
   "Instr. BCC 37, art. 2 et 3, annexe, point 2 : le virement de compte à compte dans le même établissement est gratuit",
@@ -95,14 +96,19 @@ export function VirementEntreComptes() {
   const [cle, setCle] = useState(nouvelleCle);
   const [cherche, setCherche] = useState<"" | "e" | "r">("");
   const [boite, setBoite] = useState<Boite | null>(null);
+  const b = useBordereau();   // Instr. BCC 40, art. 13 : le bordereau du client (registre T361)
   if (!ctx) return <Chargement />;
-  const annuler = () => { e.choisir(null); r.choisir(null); setSaisie(""); setOrdre(""); setCle(nouvelleCle()); };
+  const annuler = () => { e.choisir(null); r.choisir(null); setSaisie(""); setOrdre(""); setCle(nouvelleCle()); b.poser(null); };
   const m = lireMontant(saisie);
   const tontine = e.c?.famille === "TONTINE";
   function enregistrer() {
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
-      try { await api.operationsCompta.enregistrerCompteACompte({ cle, onglet: tontine ? "tontine" : "dav", emetteurId: e.c?.id ?? null, recepteurId: r.c?.id ?? null, montant: m, ordreClient: ordre });
-        annuler(); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+      try { const o = await api.operationsCompta.enregistrerCompteACompte({ cle, onglet: tontine ? "tontine" : "dav", emetteurId: e.c?.id ?? null, recepteurId: r.c?.id ?? null, montant: m, ordreClient: ordre });
+        annuler();
+        b.poser({ document: "bordereau_virement", objet: o.id, titre: "Bordereau de virement", montant: o.montant, devise: o.devise as Devise, signatures: ["L'agent", "Le client"],
+          lignes: [["Transaction", o.transaction], ["Date", fr(o.date)], ["Emetteur", o.clientEmetteur], ["Compte Emetteur", o.compteEmetteur], ["Recepteur", o.clientRecepteur],
+            ["Compte Recepteur", o.compteRecepteur], ["Ordre du client", ordre], ["Agent", o.saisiPar]] });
+        setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
   }
@@ -117,11 +123,15 @@ export function VirementEntreComptes() {
         <Champ libelle="Ordre du client : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={ordre} onChange={(x) => setOrdre(x.target.value)} />}</Champ>
       </fieldset>
     </div>
-    <div className="actions-onglets"><button className="bouton" type="submit">Enregistrer</button><button className="bouton secondaire" type="button" onClick={annuler}>Annuler</button></div></Formulaire>
+    <div className="actions-onglets"><button className="bouton" type="submit">Enregistrer</button><button className="bouton secondaire" type="button" onClick={annuler}>Annuler</button>
+      <button className="bouton secondaire" type="button" disabled={!b.piece} onClick={() => void b.imprimer()}>Imprimer</button></div>
+    {b.erreur && <p className="attention" role="alert">{b.erreur}</p>}</Formulaire>
     <Textes sources={["Manuel Microfina++, p. 134 : Virement compte à compte (Compte DAV vers un Autre Compte, Compte Tontine vers un Compte DAV ; Emetteur, Recepteur)",
       "Plan d'allègement, point 5.12 : un formulaire, rangé sous Épargne ; visé (Comptabilité > Visa) puis validé (Comptabilité > Validation)",
-      "Instr. BCC 37, art. 2 et 3, annexe, point 2 : le virement de compte à compte dans le même établissement est gratuit"]} />
+      "Instr. BCC 37, art. 2 et 3, annexe, point 2 : le virement de compte à compte dans le même établissement est gratuit",
+      "Instr. BCC 40, art. 13 : un bordereau à tout client qui a bénéficié d'un service financier (bouton Imprimer)"]} />
     <Recherche ouverte={cherche !== ""} fermer={() => setCherche("")} choisir={(x) => (cherche === "e" ? e : r).choisir(x)} />
+    <Bordereau b={b} agence={ctx.agence.nom} />
     <Dialogue boite={boite} fermer={() => setBoite(null)} />
   </section>;
 }

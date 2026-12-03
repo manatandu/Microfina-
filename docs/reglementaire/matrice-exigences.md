@@ -334,6 +334,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 40, art. 2, 4 (al. 2) et 6 | Conditions de banque exactes : taux applicables à la clientèle | Paramétrage (SP01 Conditions de banque) | Taux annuel du produit pour le DAT, « négociable » s'il l'est ; taux différé et fonds de solidarité des produits de crédit (registre T358, E15-3 retiré) | Conforme |
 | Instr. BCC 40, art. 4, al. 2 | Libellés précis et clairs des prestations | Paramétrage (SP01 Conditions de banque) | Opération des frais écrite en clair, plus de code en capitales (registre T359 ; langues nationales : T273) | Conforme |
 | Instr. BCC 40, art. 5 | Police d'au moins 12 sur les documents remis au client | Crédit et épargne (contrat de prêt, plan d'épargne, échéanciers S84 et S89) | Échéanciers imprimés en 12 points, en-têtes compris ; le relevé reste l'écart accepté S64-7 (registre T360) | Conforme |
+| Instr. BCC 40, art. 13 | Bordereau ou autre document remis à tout client qui a bénéficié d'un produit ou service financier | Banque (S59 Chèque client, S53 Virement et prélèvement), Épargne (SE03 Virement entre comptes) | Bordereau au gabarit du reçu, imprimé après Enregistrer ou Encaisser, noté au journal des impressions avec droit et agence contrôlés (registre T361, S59-4 corrigé) | Conforme |
 
 ## Sources retenues (21/11/2026)
 

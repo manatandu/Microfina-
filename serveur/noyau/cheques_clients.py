@@ -19,7 +19,9 @@ def vue(c: dict) -> dict:
     return {"id": c["id"], "date": c["date_operation"].isoformat(), "tiersId": c["tiers_id"], "client": titulaire(c["tiers_id"]), "compteDepotId": c["compte_depot_id"],
             "compteBancaireId": c["compte_bancaire_id"], "numeroCheque": c["numero_cheque"], "tireur": c["tireur"], "banqueTireur": c["banque_tireur"] or "",
             "montant": c["montant"], "devise": c["devise"].strip(), "deposant": c["deposant"], "statut": c["statut"], "statutLibelle": LIBELLES[c["statut"]],
-            "dateEncaissement": c["date_encaissement"].isoformat() if c["date_encaissement"] else "", "saisiPar": nom_utilisateur(c["saisi_par"])}
+            "dateEncaissement": c["date_encaissement"].isoformat() if c["date_encaissement"] else "", "saisiPar": nom_utilisateur(c["saisi_par"]),
+            "compte": valeur("select numero from compte_depot where id = %s", (c["compte_depot_id"],)) or "",   # bordereau (registre T361)
+            "traitePar": nom_utilisateur(c["traite_par"])}
 
 
 def deposer(u, d) -> dict:

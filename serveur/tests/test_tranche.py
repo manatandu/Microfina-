@@ -8376,6 +8376,45 @@ def test_impressions_autres_documents(clients, journee):
     assert agent.post("/api/impressions", {"document": "releve", "objet": 999999}, **H).json()["message"] == "Document inconnu."
 
 
+def test_bordereaux_cheque_virement(clients, journee):
+    """Instr. BCC 40, art. 13 (registre T361) : le dépôt et l'encaissement du chèque, le virement et le prélèvement, le virement entre comptes
+    donnent un bordereau au client, noté au journal des impressions comme le reçu ; refusé sans le droit et pour le membre d'une autre agence (registre T213)"""
+    from django.db import connection
+    chef, compta, agent = clients["chef"], clients["compta"], clients["agent"]
+    ids = banque_usd(chef)
+    cusd = C("0412-000318-01")
+    noter = lambda c, doc, oid: c.post("/api/impressions", {"document": doc, "objet": oid}, **H)
+    x = compta.post("/api/banque/cheques", {"cle": cle(), "date": "2026-11-05", "compteDepotId": cusd, "compteBancaireId": ids["R-USD-1"], "numeroCheque": "0007001",
+                                            "tireur": "Kabeya Jean", "banqueTireur": "Equity", "montant": 40000, "deposant": "Kabeya Jean"}, **H).json()
+    assert (x["compte"], x["traitePar"]) == ("0412-000318-01", "")
+    e = chef.post(f"/api/banque/cheques/{x['id']}/encaisser", {"dateEncaissement": "2026-11-05"}, **H).json()
+    assert e["traitePar"] and e["traitePar"] != e["saisiPar"]
+    assert [noter(compta, "bordereau_cheque", x["id"]).json()["exemplaire"] for _ in range(2)] == [1, 2]
+    assert noter(chef, "bordereau_encaissement", x["id"]).json()["exemplaire"] == 1      # l'encaissement a son propre original
+    v = compta.post("/api/banque/virements", {"cle": cle(), "type": "virement_client", "date": "2026-11-05", "compteBancaireId": ids["R-USD-1"], "compteDepotId": cusd,
+                                              "libelle": "Salaire", "montant": 30000,
+                                              "donneurOrdre": {"nom": "Entreprise Lukaku SARL", "compte": "RAW-0001-USD", "identification": "Gombe, avenue du Port 4", "institution": "Rawbank"},
+                                              "beneficiaire": {"nom": "Kalala Mbuyi Josée", "compte": "TMB-778-USD"}}, **H).json()
+    assert noter(compta, "bordereau_banque", v["id"]).json()["exemplaire"] == 1
+    comptes = lambda tid: compta.get(f"{OC}/comptes/{tid}", **H).json()
+    k = next(c for c in comptes(T("0412-000318")) if c["devise"] == "CDF" and c["famille"] == "EPARGNE")
+    r = next(c for c in comptes(T("0412-000319")) if c["devise"] == "CDF")
+    w = compta.post(f"{OC}/compte-a-compte", {"cle": cle(), "onglet": "dav", "emetteurId": k["id"], "recepteurId": r["id"], "montant": 2000,
+                                              "ordreClient": "Ordre de virement du 05/11/2026"}, **H).json()
+    assert noter(compta, "bordereau_virement", w["id"]).json()["exemplaire"] == 1
+    # Refus : sans le droit (l'agent de crédit n'a ni S59, ni S53, ni SE03, ni S116), puis le membre passé dans une autre agence
+    for doc, oid in (("bordereau_cheque", x["id"]), ("bordereau_banque", v["id"]), ("bordereau_virement", w["id"])):
+        assert "Droit manquant" in noter(agent, doc, oid).json()["message"]
+    assert noter(compta, "bordereau_virement", 999999).json()["message"] == "Document inconnu."
+    with connection.cursor() as cur:
+        cur.execute("""insert into agence (institution_id, zone_id, code, nom, fuseau) select institution_id, zone_id, '0413', 'Témoin', fuseau from agence
+                       where id = (select agence_id from tiers where id = %s) returning id""", (T("0412-000318"),))
+        cur.execute("update tiers set agence_id = %s where id = %s", (cur.fetchone()[0], T("0412-000318")))
+    for doc, oid in (("bordereau_cheque", x["id"]), ("bordereau_encaissement", x["id"]), ("bordereau_banque", v["id"]), ("bordereau_virement", w["id"])):
+        rep = noter(compta, doc, oid)
+        assert rep.status_code == 403 and rep.json()["message"] == "Ce membre relève d'une autre agence.", doc
+
+
 def test_contrat_deux_originaux_puis_copies(clients, journee):
     """Code civil, livre III, art. 207 : le contrat de prêt se fait en deux originaux ; au-delà, chaque impression est une copie, notée au journal.
     Instr. BCC 40, art. 14 : le contrat donne les coordonnées de l'Unité de traitement des plaintes (Information société ; registres T215, T216)"""
