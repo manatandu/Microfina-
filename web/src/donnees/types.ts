@@ -274,6 +274,13 @@ export interface OperationBanque extends SuspensionGel {
   tiersId?: number | null; parts?: number | null; premierDepot?: number | null;   // S56 : adhésion par banque
 }
 
+/** V019-6 : barème des taux créditeurs et TEG du mois (Instr. BCC 38, art. 16 ; registre T357) */
+export interface TegDuMois {
+  mois: string;
+  bareme: { code: string; libelle: string; devise: string; aTerme: boolean; durees: number[]; taux: number | null; negociable: boolean }[];
+  tegCategories: { categorie: string; nombre: number; tegMoyen: number | null }[];
+  tegIndividuels: { produit: string; categorie: string; devise: string; montant: number; duree: number; date: string; teg: number }[];
+}
 export interface DepotTerme {   // S65, S66
   id: number; cle: string; certificat: number; produitId: number; tiersId: number; compteEmetteurId: number; compteDatId: number; montant: number; devise: Devise;
   duree: number; tauxInteret: string; tauxPenalite: string; montantInteret: number; aEcheance: boolean; dateDepot: string; dateEcheance: string; observation: string;

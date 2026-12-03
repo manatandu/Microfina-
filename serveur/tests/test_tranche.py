@@ -2045,6 +2045,45 @@ def test_teg_fonds_solidarite(clients, journee):
     assert sans["tegR"] < membre["tegR"] < commun["tegR"] and sans["tegA"] < membre["tegA"] < commun["tegA"]
 
 
+def test_teg_du_mois(clients, journee):
+    """V019-6 : barème des taux créditeurs par maturité et TEG moyen par catégorie, chaque mois ; TEG individuels sans nom ni compte du client
+    (Instr. BCC 38, art. 16, al. 1 et 2 ; loi 002/2002, art. 79 ; registre T357)"""
+    from noyau.bd import executer, lignes, valeur
+    chef, agent = clients["chef"], clients["agent"]
+    cid = credit_mis_en_place(clients)
+    def colonnes(table, sauf):
+        return ", ".join(r["column_name"] for r in lignes("""select column_name from information_schema.columns where table_name = %s and column_name <> all(%s)
+                                                              and is_identity = 'NO' and is_generated = 'NEVER'""", (table, sauf)))
+    cd, cc = colonnes("demande_credit", ["id", "numero"]), colonnes("credit", ["id", "numero", "demande_id"])
+    def copie(numero, teg, le, statut="mis_en_place"):
+        did = valeur(f"insert into demande_credit (numero, {cd}) select %s, {cd} from demande_credit where id = (select demande_id from credit where id = %s) returning id", (numero, cid))
+        executer(f"insert into credit (numero, demande_id, {cc}) select %s, %s, {cc} from credit where id = %s", (numero, did, cid))
+        executer("update credit set teg_r = %s, mis_en_place_le = %s, statut = %s where numero = %s", (teg, le, statut, numero))
+    executer("update credit set teg_r = 30 where id = %s", (cid,))
+    copie("0412/L001/90002", 40, "2026-11-20"); copie("0412/L001/90003", 90, "2026-10-31"); copie("0412/L001/90004", 99, "2026-11-10", "refuse")
+    P = {"numero": 6, "code": "DAT", "famille": "EPARGNE", "libelle": "Dépôt à terme", "devise": "CDF", "soldeMinimum": 0, "nbMaxComptes": 2, "tauxInteret": "6",
+         "operer": True, "depotCheque": False, "caution": False, "nantissement": False, "calculerInteret": True, "soldeNegatif": False, "repartitionGroupe": False, "actif": True, "tauxNegociable": True}
+    assert chef.post("/api/produits-epargne", P, **H).status_code == 200
+    pid = next(x["id"] for x in chef.get("/api/produits-epargne").json()["produits"] if x["code"] == "DAT")
+    assert chef.post("/api/parametrage-epargne", {"onglet": "DAT", "produitId": pid, "compteLie": "340"}, **H).status_code == 200
+    x = agent.post("/api/epargne/dat", {"cle": cle(), "produitId": pid, "tiersId": T("0412-000318"), "compteEmetteurId": C("0412-000318-02"), "montant": 1000000,
+                                        "duree": 12, "tauxPenalite": "2", "aEcheance": True, "dateDepot": "2026-11-05", "observation": "", "reconduction": False}, **H).json()
+    assert chef.post(f"/api/epargne/dat/{x['id']}/validation", **H).status_code == 200
+    e = chef.get("/api/parametrage/conditions-banque/teg?mois=2026-11", **H).json()
+    k = next(c for c in e["tegCategories"] if c["categorie"] == "Prêt commercial")
+    assert (k["nombre"], k["tegMoyen"]) == (2, 35.0)                       # 30 et 40 ; ni le crédit d'octobre ni le crédit refusé
+    assert [c["categorie"] for c in e["tegCategories"]] == ["Prêt à la consommation", "Prêt commercial", "Crédit de trésorerie", "Prêt d'investissement"]
+    assert [(x["teg"], x["date"]) for x in e["tegIndividuels"]] == [(30.0, "2026-11-05"), (40.0, "2026-11-20")]
+    assert "Kalala" not in str(e["tegIndividuels"]) and "0412-000318" not in str(e["tegIndividuels"])   # loi 002/2002, art. 79
+    dat = next(b for b in e["bareme"] if b["code"] == "DAT")
+    assert (dat["aTerme"], dat["durees"], dat["taux"], dat["negociable"]) == (True, [12], 6.0, True)
+    assert all(not b["aTerme"] and not b["negociable"] for b in e["bareme"] if b["code"] != "DAT")
+    assert chef.get("/api/parametrage/conditions-banque/teg?mois=2026-10", **H).json()["tegCategories"][1]["nombre"] == 1
+    for mois, message in (("", "À remplir : mois et année."), ("2026-13", "Mois ou année invalide.")):
+        r = chef.get(f"/api/parametrage/conditions-banque/teg?mois={mois}", **H)
+        assert r.status_code == 422 and r.json()["message"] == message
+
+
 def test_analyse_financiere(clients, journee):
     """S85 (p. 112) : revenu net, capacité de remboursement (échéance mensuelle de la simulation S84), bilan, ratios, garanties ; avis obligatoire (registre CR-11, S85)"""
     chef, agent = clients["chef"], clients["agent"]

@@ -585,6 +585,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
     },
     conditionsBanque: {
       etat: () => get("/parametrage/conditions-banque"),
+      tegDuMois: (mois: string) => get(`/parametrage/conditions-banque/teg?mois=${encodeURIComponent(mois)}`),
     },
     registreMembres: {
       membres: () => get("/clients/registre-membres"),

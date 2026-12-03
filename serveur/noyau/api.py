@@ -3298,6 +3298,11 @@ def conditions_banque(request):
     return cdb.etat(u(request))
 
 
+@api.get("/parametrage/conditions-banque/teg")
+def conditions_banque_teg(request, mois: str = ""):
+    return cdb.teg_du_mois(u(request), mois)
+
+
 @api.get("/comptabilite/retenues")
 def retenues_etat(request, annee: str = "", mois: str = ""):
     return ret.etat(u(request), annee, mois)

@@ -2,10 +2,14 @@
 Instr. BCC 40, art. 2 (taux, prélèvements au profit de l'État, commissions, frais), art. 3 (publication trimestrielle et à chaque changement,
 transmission à la BCC), art. 4 (support papier, libellés précis, tarifs, dates de valeur), art. 5 (police d'au moins 12), art. 6 (informations à jour).
 L'état reprend ce qui est paramétré, avec les libellés des écrans de paramétrage. Mêmes règles que web/src/donnees/api.ts (conditionsBanque)."""
-from .bd import lignes
+import re
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+
+from .bd import ErreurMetier, lignes
 from .depots_terme import TAUX_IRC_PHYSIQUE
 from .frais import FONDEMENTS
-from .produits_credit import PERIODICITES
+from .produits_credit import CATEGORIES, PERIODICITES
 from .releves import entete
 from .services import exiger, journee_courante
 
@@ -41,3 +45,35 @@ def etat(u: dict) -> dict:
                           "part": f["fondement"] == "part_sociale"})   # publiée à part : une part du capital, pas une commission (registre SP01-4)
     return {"entete": entete(i), "date": j["date"] if j else "", "epargne": epargne, "credit": credit, "frais": frais,
             "retenueInterets": float(TAUX_IRC_PHYSIQUE)}
+
+
+def teg_du_mois(u: dict, mois) -> dict:
+    """V019-6 : Instr. BCC 38, art. 16, al. 1 (barème des taux créditeurs par maturité et par devise, TEG moyen par catégorie de crédit, chaque mois)
+    et al. 2 (TEG individuels affichés). TEG moyen : moyenne simple des TEG (taux proportionnel, art. 2) des crédits mis en place dans le mois,
+    sauf ceux refusés au visa. TEG individuels sans nom ni compte du client (loi 002/2002, art. 79). Registre T357."""
+    exiger(u)
+    m = str(mois or "")
+    if not m:
+        raise ErreurMetier("À remplir : mois et année.")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", m) or not 2000 <= int(m[:4]) <= 2100:
+        raise ErreurMetier("Mois ou année invalide.")
+    a, n = int(m[:4]), int(m[5:])
+    du, au = date(a, n, 1), date(a + (n == 12), n % 12 + 1, 1)
+    i = u["institution_id"]
+    bareme = [{"code": r["code"], "libelle": r["libelle"], "devise": r["devise"].strip(), "aTerme": r["categorie_compte"] == "DAT", "durees": list(r["durees"]),
+               "taux": _n(r["taux_interet"]) if r["categorie_compte"] == "DAT" or r["calcul_interet"] else None,
+               "negociable": r["categorie_compte"] == "DAT" and bool(r["taux_negociable"])}
+              for r in lignes("""select p.*, coalesce((select array_agg(distinct d.duree_mois order by d.duree_mois) from depot_terme d where d.produit_id = p.id
+                                   and d.date_depot >= %s and d.date_depot < %s and d.statut not in ('saisie', 'annule')), '{}') as durees
+                                 from produit_epargne p where p.institution_id = %s and p.actif and not p.supprime order by p.code""", (du, au, i))]
+    credits = lignes("""select p.nom as produit, p.categorie, trim(c.devise) as devise, c.montant, c.duree_mois as duree, c.mis_en_place_le as date, c.teg_r
+                        from credit c join produit_credit p on p.id = c.produit_id
+                        where c.institution_id = %s and c.mis_en_place_le >= %s and c.mis_en_place_le < %s and c.statut <> 'refuse' and c.teg_r is not null
+                        order by c.mis_en_place_le, c.id""", (i, du, au))
+    categories = []
+    for k in CATEGORIES:
+        t = [c["teg_r"] for c in credits if c["categorie"] == k]
+        categories.append({"categorie": k, "nombre": len(t), "tegMoyen": float((sum(t) / len(t)).quantize(Decimal("0.01"), ROUND_HALF_UP)) if t else None})
+    individuels = [{"produit": c["produit"], "categorie": c["categorie"], "devise": c["devise"], "montant": c["montant"], "duree": c["duree"],
+                    "date": c["date"].isoformat(), "teg": float(c["teg_r"])} for c in credits]
+    return {"entete": entete(i), "mois": m, "bareme": bareme, "tegCategories": categories, "tegIndividuels": individuels}

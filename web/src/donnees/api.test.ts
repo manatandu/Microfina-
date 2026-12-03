@@ -19,7 +19,7 @@ import { aujourdhui } from "../lib/dates";
 import { liasseClasseur } from "../lib/liasse";
 import { graine } from "./graine";
 import { fraisDuCout } from "../ecrans/ContratPret";
-import type { Representant, Tiers } from "./types";
+import type { DepotTerme, Representant, Tiers } from "./types";
 import { totalComptage, type Comptage, type Devise } from "@design/montant.js";
 
 const connecter = (login: string) => api.session.ouvrir(login);
@@ -640,6 +640,30 @@ describe("journée de guichet", () => {
     expect([f.operation, f.nature, f.fondement]).toEqual(["ADHESION", "Montant", "Part sociale (loi 002/2002, art. 22, 2°)"]);
     expect([f.part, e.frais.filter((x) => x.part).length]).toEqual([true, e.frais.filter((x) => x.libelle === "Part sociale standard").length]);   // publiée à part (SP01-4)
     expect(e.epargne.every((p) => "tauxInteret" in p)).toBe(true);   // le taux, pas « Oui » ou « Non » (Instr. BCC 40, art. 2)
+  });
+
+  it("V019-6 : barème des taux créditeurs et TEG du mois ; TEG moyen par catégorie, TEG individuels sans le client (Instr. BCC 38, art. 16 ; registre T357), comme le serveur", async () => {
+    const cid = await creditMisEnPlace();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!;
+    c.tegR = 30;
+    const copie = (id: number, tegR: number, misEnPlaceLe: string, statut: typeof c.statut = "mis_en_place") => E.credits.push({ ...c, id, numero: `X/${id}`, tegR, misEnPlaceLe, statut });
+    copie(901, 40, "2026-11-20"); copie(902, 90, "2026-10-31"); copie(903, 99, "2026-11-10", "refuse");
+    await api.produitsEpargne.enregistrer({ numero: 6, code: "DAT", famille: "EPARGNE", libelle: "Dépôt à terme", devise: "CDF", soldeMinimum: 0, nbMaxComptes: 1, tauxInteret: "6",
+      operer: true, depotCheque: false, caution: false, nantissement: false, calculerInteret: true, soldeNegatif: false, repartitionGroupe: false, actif: true, tauxNegociable: true });
+    const pdat = (await api.produitsEpargne.lire()).produits.find((x) => x.code === "DAT")!;
+    await api.parametrageEpargne.enregistrer({ onglet: "DAT", produitId: pdat.id, compteLie: "340" });
+    E.depotsTerme.push({ ...({} as DepotTerme), id: 990, produitId: pdat.id, duree: 12, dateDepot: "2026-11-05", statut: "valide" });
+    const e = await api.conditionsBanque.tegDuMois("2026-11");
+    const k = e.tegCategories.find((x) => x.categorie === "Prêt commercial")!;
+    expect([k.nombre, k.tegMoyen]).toEqual([2, 35]);
+    expect(e.tegIndividuels.map((x) => [x.teg, x.date])).toEqual([[30, "2026-11-05"], [40, "2026-11-20"]]);
+    expect(JSON.stringify(e.tegIndividuels)).not.toMatch(/Kalala|0412-000318/);   // loi 002/2002, art. 79
+    const dat = e.bareme.find((b) => b.code === "DAT")!;
+    expect([dat.aTerme, dat.durees, dat.taux, dat.negociable]).toEqual([true, [12], 6, true]);
+    expect(e.bareme.filter((b) => b.code !== "DAT").every((b) => !b.aTerme && !b.negociable)).toBe(true);
+    expect((await api.conditionsBanque.tegDuMois("2026-10")).tegCategories[1]!.nombre).toBe(1);
+    await expect(api.conditionsBanque.tegDuMois("")).rejects.toThrow("À remplir : mois et année.");
+    await expect(api.conditionsBanque.tegDuMois("2026-13")).rejects.toThrow("Mois ou année invalide.");
   });
 
   it("retenues à reverser (écart E16) : état du mois, échéance du 15 du mois suivant, reversement noté", async () => {

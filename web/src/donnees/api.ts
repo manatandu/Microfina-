@@ -7,7 +7,7 @@ import { feriesLegaux, graine } from "./graine";
 import { creerApiHttp } from "./http";
 import {
   ErreurMetier, SessionFermee, type Billetage, type Blocage, type CompteDepot, type Ecriture, type Etat, type OperationDifferee, type Journee, type Ligne,
-  type ChequeClient, type ChequeInstitution, type Chequier, type DepotTerme, type ImmoBien, type PaieEmploye, type BulletinPaie, type PlanEpargne, type ClotureCompte, type RuptureDat, type Examen, type Plainte, type Emprunt, type Operation, type OperationBanque, type OperationCompta, type LigneOc, type ChargeFacture, type CommandeFournisseur, type FactureFournisseur, type ReglementFournisseur, type TypeOperationBanque, type Role, type SessionCaisse, type Tiers, type Utilisateur,
+  type ChequeClient, type ChequeInstitution, type Chequier, type DepotTerme, type TegDuMois, type ImmoBien, type PaieEmploye, type BulletinPaie, type PlanEpargne, type ClotureCompte, type RuptureDat, type Examen, type Plainte, type Emprunt, type Operation, type OperationBanque, type OperationCompta, type LigneOc, type ChargeFacture, type CommandeFournisseur, type FactureFournisseur, type ReglementFournisseur, type TypeOperationBanque, type Role, type SessionCaisse, type Tiers, type Utilisateur,
   type Representant, type Frais, type ParamFrais, type ParamAdhesion, type CompteInstitution, type OptionsCompte,
   type RegleNumerotation, type RegleNumeroCompte, type Produit, type AgentAgence, type ProduitEpargne, type LigneLieu, type NiveauLieu, type LigneBudget, type CriteresAtypiques, type GelAvoirs, type AutorisationGel,
   type AnalyseFinanciere, type DemandeCredit, type CreditPret, type GarantieCredit, type NantissementMateriel, type RemboursementCredit, type VisaCredit, type BalanceAgee, type Adresse, type Procuration, type DonneurOrdre, type BeneficiaireVirement, type InterdictionJudiciaire,
@@ -6162,6 +6162,26 @@ const conditionsBanque = {
     const frais = E.frais.flatMap((f) => [...E.paramOperations.filter((x) => x.fraisId === f.id).map((x) => ({ x, pour: x.sousType })), ...E.paramAdhesion.filter((x) => x.fraisId === f.id).map((x) => ({ x, pour: x.typeMembre }))]
       .map(({ x, pour }) => ({ libelle: f.libelle, operation: f.typeOperation, pour, nature: x.nature, valeur: x.valeur, part: f.fondement === "part_sociale", fondement: FONDEMENTS_FRAIS[f.fondement ?? ""] ?? "À renseigner", autorisationBcc: f.autorisationBcc ?? "" })));
     return { entete: enteteDocument(), date: journees.courante()?.date ?? "", epargne, credit, frais, retenueInterets: 20 };   // loi 23/053, art. 120 (registre S67-3)
+  },
+  /** V019-6 : Instr. BCC 38, art. 16, al. 1 et 2 ; TEG individuels sans nom ni compte du client (loi 002/2002, art. 79). Registre T357. */
+  tegDuMois(mois: string): TegDuMois & { entete: ReturnType<typeof enteteDocument> } {
+    exiger();
+    const m = String(mois ?? "");
+    if (!m) throw new ErreurMetier("À remplir : mois et année.");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m) || Number(m.slice(0, 4)) < 2000 || Number(m.slice(0, 4)) > 2100) throw new ErreurMetier("Mois ou année invalide.");
+    const taux = (v: unknown) => (v === undefined || v === null || String(v) === "" ? null : Number(String(v).replace(",", ".")));
+    const bareme = E.produits.filter((p) => p.actif && !p.supprime).sort((a, b) => a.code.localeCompare(b.code)).map((p) => {
+      const dat = p.categorie === "DAT";
+      const durees = [...new Set(E.depotsTerme.filter((d) => d.produitId === p.id && d.dateDepot.startsWith(m) && d.statut !== "saisie" && d.statut !== "annule").map((d) => d.duree))].sort((a, b) => a - b);
+      return { code: p.code, libelle: p.libelle, devise: p.devise, aTerme: dat, durees, taux: dat || p.calculerInteret ? taux(p.tauxInteret) : null, negociable: dat && !!p.tauxNegociable };
+    });
+    const credits = E.credits.filter((c) => (c.misEnPlaceLe ?? "").startsWith(m) && c.statut !== "refuse" && c.tegR !== null && c.tegR !== undefined)
+      .sort((a, b) => a.misEnPlaceLe.localeCompare(b.misEnPlaceLe) || a.id - b.id)
+      .map((c) => { const p = E.produitsCredit.find((x) => x.id === c.produitId);
+        return { produit: String(p?.nom ?? ""), categorie: String(p?.categorie ?? ""), devise: c.devise, montant: c.montant, duree: c.duree, date: c.misEnPlaceLe, teg: Number(c.tegR) }; });
+    const tegCategories = OPTIONS_PRODUIT_CREDIT.categories.map((k) => { const t = credits.filter((c) => c.categorie === k).map((c) => Math.round(c.teg * 100));
+      return { categorie: k, nombre: t.length, tegMoyen: t.length ? Math.round(t.reduce((x, y) => x + y, 0) / t.length) / 100 : null }; });
+    return { entete: enteteDocument(), mois: m, bareme, tegCategories, tegIndividuels: credits };
   },
 };
 // Écart E12 : registre des membres (loi 002/2002, art. 67 et 68 ; contenu fixé par le règlement intérieur). Mêmes règles que noyau/registre_membres.py.

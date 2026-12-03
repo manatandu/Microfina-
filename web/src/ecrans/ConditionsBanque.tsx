@@ -1,28 +1,43 @@
 // Écart E15 (docs/reglementaire/ECARTS-2026-11-15.md) : Paramétrage > Produit > Conditions de banque. État imposé par l'Instr. BCC 40, absent de Microfina++.
 // Art. 2 (contenu), art. 3 (affichage trimestriel et à chaque changement, transmission à la BCC), art. 4 (libellés, tarifs, dates de valeur), art. 5 (police 12).
 // Registre E15-1 à E15-3.
+import { useState } from "react";
 import { api } from "../donnees/api";
 import { useDonnees } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";
+import { exporterClasseur } from "../lib/excel";
 import { montant, type Devise } from "@design/montant.js";
-import { Chargement, Textes } from "../composants";
+import { Champ, Chargement, Textes } from "../composants";
 import { PiedDocument, TeteA4 } from "../composants/Documents";
 
 type Etat = Awaited<ReturnType<typeof api.conditionsBanque.etat>>;
+type Teg = Awaited<ReturnType<typeof api.conditionsBanque.tegDuMois>>;
 const pct = (v: number | null) => (v === null ? "" : `${v.toLocaleString("fr-FR", { maximumFractionDigits: 4 })} %`);
 const valeur = (nature: string, v: number | null, devise: Devise = "CDF") => (v === null ? "" : nature === "Taux" ? pct(v / 100) : montant(v, devise));
 const valeurCredit = (nature: string, v: number | null, devise: string) => (v === null || !nature ? "" : nature === "Taux" ? pct(v) : montant(Math.round(v * 100), devise as Devise));
 const trimestre = (d: string) => (d ? `${Math.floor((Number(d.slice(5, 7)) - 1) / 3) + 1}e trimestre ${d.slice(0, 4)}` : "");
 
+const ONGLETS = ["Conditions de banque", "Taux et TEG du mois"];   // V019-6 : Instr. BCC 38, art. 16 (registre T357)
 export default function ConditionsBanque() {
+  const [onglet, setOnglet] = useState(0);
+  return (
+    <>
+      <div className="onglets" role="tablist" aria-label="Conditions de banque">
+        {ONGLETS.map((o, i) => <button key={o} type="button" role="tab" id={`cb-${i}`} aria-controls="cb-volet" aria-selected={i === onglet} onClick={() => setOnglet(i)}>{o}</button>)}
+      </div>
+      {onglet === 0 ? <Conditions /> : <TegMois />}
+    </>
+  );
+}
+
+function Conditions() {
   const { donnees, erreur } = useDonnees(() => api.conditionsBanque.etat());
   if (erreur) return <><p role="alert" className="erreur-champ">{erreur}</p></>;
   if (!donnees) return <Chargement />;
   return (
     <>
-      
-      <section className="bloc pile" aria-label="Conditions de banque">
+      <section className="bloc pile" id="cb-volet" role="tabpanel" aria-labelledby="cb-0">
         <Document e={donnees} />
         <div className="actions-onglets"><button className="bouton" type="button" onClick={() => imprimer(".bloc .a-imprimer")}>Imprimer</button></div>
         <Textes sources={["Instr. BCC 40, art. 2 : taux applicables, prélèvements obligatoires au profit de l'État, commissions, frais d'assurance et autres frais",
@@ -84,6 +99,72 @@ function Document({ e }: { e: Etat }) {
       <h3>5. Dates de valeur</h3>
       <p>Toute opération prend la date de valeur du jour où elle est passée.</p>
       <PiedDocument e={en}><span>Instruction BCC n° 40, art. 2 à 6</span></PiedDocument>
+    </article>
+  );
+}
+
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const teg = (v: number | null) => (v === null ? "" : `${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`);
+const maturite = (b: Teg["bareme"][number]) => (!b.aTerme ? "À vue" : b.durees.length ? `${b.durees.join(", ")} mois` : "À terme");
+const tauxCrediteur = (b: Teg["bareme"][number]) => (b.taux === null ? "Aucun intérêt" : `${pct(b.taux)} l'an${b.negociable ? ", négociable" : ""}`);
+
+/** V019-6 : barème des taux créditeurs par maturité et devise, TEG moyen par catégorie, TEG individuels du mois (Instr. BCC 38, art. 16, al. 1 et 2) */
+function TegMois() {
+  const { donnees: j } = useDonnees(() => api.journees.courante());
+  const [choix, setChoix] = useState<string | null>(null);
+  const mois = choix ?? (j?.date ?? "").slice(0, 7);
+  const { donnees, erreur } = useDonnees(() => (mois ? api.conditionsBanque.tegDuMois(mois) : Promise.resolve(null)), [mois]);
+  if (j === undefined) return <Chargement />;
+  const exporter = (e: Teg) => exporterClasseur(`Taux et TEG du mois ${e.mois}`, [
+    { nom: "Barème des taux créditeurs", entetes: ["Produit", "Devise", "Maturité", "Taux annuel"], lignes: e.bareme.map((b) => [b.libelle, b.devise, maturite(b), tauxCrediteur(b)]) },
+    { nom: "TEG moyen par catégorie", entetes: ["Catégorie", "Nombre de crédits", "TEG moyen"], lignes: e.tegCategories.map((c) => [c.categorie, c.nombre, c.tegMoyen ?? ""]) },
+    { nom: "TEG individuels", entetes: ["Produit", "Catégorie", "Devise", "Montant", "Durée (mois)", "Mise en place le", "TEG"],
+      lignes: e.tegIndividuels.map((x) => [x.produit, x.categorie, x.devise, x.montant / 100, x.duree, fr(x.date), x.teg]) }], [e.entete.nom, e.mois]);
+  return (
+    <section className="bloc pile" id="cb-volet" role="tabpanel" aria-labelledby="cb-1">
+      <div className="ligne-champ">
+        <Champ libelle="Mois">{(p) => <input {...p} className="saisie code" type="month" value={mois} onChange={(x) => setChoix(x.target.value)} />}</Champ>
+      </div>
+      {erreur && <p role="alert" className="erreur-champ">{erreur}</p>}
+      {donnees && <DocumentTeg e={donnees} />}
+      <div className="actions-onglets">
+        <button className="bouton" type="button" disabled={!donnees} onClick={() => imprimer(".bloc .a-imprimer")}>Imprimer</button>
+        <button className="bouton secondaire" type="button" disabled={!donnees} onClick={() => donnees && exporter(donnees)}>Exporter</button>
+      </div>
+      <Textes sources={["Instr. BCC 38, art. 16, al. 1 : barème des taux d'intérêt créditeurs par maturité, en monnaie nationale et en monnaies étrangères, et TEG moyen par catégorie de crédit, transmis chaque mois à la BCC par voie électronique",
+        "Instr. BCC 38, art. 16, al. 2 : TEG individuels de chaque crédit, affichés en permanence ; loi 002/2002, art. 79 : sans nom ni compte du client"]} />
+    </section>
+  );
+}
+
+function DocumentTeg({ e }: { e: Teg }) {
+  const [a, m] = e.mois.split("-");
+  return (
+    <article className="releve-std contrat-dat a-imprimer" aria-label="Taux et TEG du mois imprimés">
+      <TeteA4 e={e.entete} num={<>{MOIS[Number(m) - 1]} {a}</>} titre="TAUX ET TEG DU MOIS" />
+      <h3>1. Barème des taux d'intérêt créditeurs</h3>
+      <table className="releve-detail">
+        <thead><tr><th scope="col">Produit</th><th scope="col">Devise</th><th scope="col">Maturité</th><th scope="col">Taux annuel</th></tr></thead>
+        <tbody>
+          {e.bareme.length === 0 && <tr><td colSpan={4}>Aucun produit actif.</td></tr>}
+          {e.bareme.map((b) => <tr key={b.code}><td>{b.libelle}</td><td>{b.devise}</td><td>{maturite(b)}</td><td className="chiffres">{tauxCrediteur(b)}</td></tr>)}
+        </tbody>
+      </table>
+      <h3>2. TEG moyen par catégorie de crédit</h3>
+      <table className="releve-detail">
+        <thead><tr><th scope="col">Catégorie</th><th scope="col">Nombre de crédits</th><th scope="col">TEG moyen</th></tr></thead>
+        <tbody>{e.tegCategories.map((c) => <tr key={c.categorie}><td>{c.categorie}</td><td className="chiffres">{c.nombre}</td><td className="chiffres">{teg(c.tegMoyen)}</td></tr>)}</tbody>
+      </table>
+      <h3>3. TEG individuels des crédits mis en place</h3>
+      <table className="releve-detail">
+        <thead><tr><th scope="col">Produit</th><th scope="col">Catégorie</th><th scope="col">Devise</th><th scope="col">Montant</th><th scope="col">Durée</th><th scope="col">Mise en place le</th><th scope="col">TEG</th></tr></thead>
+        <tbody>
+          {e.tegIndividuels.length === 0 && <tr><td colSpan={7}>Aucun crédit mis en place ce mois-là.</td></tr>}
+          {e.tegIndividuels.map((x, i) => <tr key={i}><td>{x.produit}</td><td>{x.categorie}</td><td>{x.devise}</td><td className="chiffres">{montant(x.montant, x.devise as Devise)}</td>
+            <td className="chiffres">{`${x.duree} mois`}</td><td className="chiffres">{fr(x.date)}</td><td className="chiffres">{teg(x.teg)}</td></tr>)}
+        </tbody>
+      </table>
+      <PiedDocument e={e.entete}><span>Instruction BCC n° 38, art. 16</span></PiedDocument>
     </article>
   );
 }
