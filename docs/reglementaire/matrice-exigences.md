@@ -333,6 +333,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 38, art. 16, al. 1 et 2 (avec art. 2 et 6) ; loi 002/2002, art. 79 | Barème mensuel des taux créditeurs par maturité et devise, TEG moyen par catégorie ; TEG individuels affichés | Paramétrage (SP01 Conditions de banque) | Onglet « Taux et TEG du mois » : barème, TEG moyen des crédits mis en place dans le mois, TEG individuels sans identité du client ; Imprimer et Exporter (registre T357) | Conforme |
 | Instr. BCC 40, art. 2, 4 (al. 2) et 6 | Conditions de banque exactes : taux applicables à la clientèle | Paramétrage (SP01 Conditions de banque) | Taux annuel du produit pour le DAT, « négociable » s'il l'est ; taux différé et fonds de solidarité des produits de crédit (registre T358, E15-3 retiré) | Conforme |
 | Instr. BCC 40, art. 4, al. 2 | Libellés précis et clairs des prestations | Paramétrage (SP01 Conditions de banque) | Opération des frais écrite en clair, plus de code en capitales (registre T359 ; langues nationales : T273) | Conforme |
+| Instr. BCC 40, art. 5 | Police d'au moins 12 sur les documents remis au client | Crédit et épargne (contrat de prêt, plan d'épargne, échéanciers S84 et S89) | Échéanciers imprimés en 12 points, en-têtes compris ; le relevé reste l'écart accepté S64-7 (registre T360) | Conforme |
 
 ## Sources retenues (21/11/2026)
 

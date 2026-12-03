@@ -596,6 +596,8 @@ select.saisie { max-width: 100%; }
   .contrat-dat { font-size: 12pt; } .contrat-dat .releve-pied, .contrat-dat .releve-pied strong, .contrat-dat .releve-num, .contrat-dat .releve-logo span { font-size: 12pt; } .contrat-dat .releve-titre { font-size: 14pt; }
   /* Instr. BCC 40, art. 5 : police de 12 au moins, tableaux compris (registre T273) */
   .contrat-dat .releve-detail th, .contrat-dat .releve-detail td { font-size: 12pt; }
+  /* V021-3 : échéanciers des contrats, du plan d'épargne et des feuilles A4 (S84, S89) en 12 points aussi (Instr. BCC 40, art. 5 ; registre T360) */
+  .contrat-dat .grille, .contrat-dat .grille th, .contrat-dat .grille td { font-size: 12pt; }
   .releve-detail thead { display: table-header-group; }
   .releve-detail tr { break-inside: avoid; }
   @page { margin: 12mm 10mm 14mm; @bottom-center { content: counter(page); font-family: system-ui, Arial, sans-serif; font-size: 8pt; } }

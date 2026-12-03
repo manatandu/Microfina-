@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, compteParts, enrolementVide, calculRuptureDat, exemplesDemo, rib } from "./api";
 
 /** Mentions de l'identité et de la pièce exigées à l'enrôlement (Instr. BCC 15, art. 12 et 13 ; registre S37-1) */
@@ -656,6 +657,14 @@ describe("journée de guichet", () => {
     expect(e2.frais.length).toBeGreaterThan(0);
     expect(e2.frais.every((f) => !/^[A-Z_]+$/.test(String(enClair(f.operation))))).toBe(true);
     expect((["ADHESION", "PART_SOCIALE", "TENUE_COMPTE"] as const).map((c) => enClair(c))).toEqual(["Adhésion", "Part sociale", "Tenue de compte"]);
+  });
+
+  it("V021-3 : à l'impression, les échéanciers des contrats et des feuilles A4 sont en 12 points ; le relevé reste compact (Instr. BCC 40, art. 5 ; registre T360)", () => {
+    const css = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+    const impression = css.slice(css.indexOf("@media print {\n  .releve-std"));
+    expect(impression).toContain(".contrat-dat .grille, .contrat-dat .grille th, .contrat-dat .grille td { font-size: 12pt; }");
+    expect(impression).toContain(".releve-std { padding: 0; font-size: 8.5pt;");   // le relevé, hors contrat, n'est pas touché (registre S64-7)
+    expect(impression).not.toMatch(/(^|[\s,])\.grille \{ font-size: 12pt/);       // pas les grilles des autres écrans
   });
 
   it("V019-6 : barème des taux créditeurs et TEG du mois ; TEG moyen par catégorie, TEG individuels sans le client (Instr. BCC 38, art. 16 ; registre T357), comme le serveur", async () => {
