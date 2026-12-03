@@ -2039,7 +2039,7 @@ def test_teg_fonds_solidarite(clients, journee):
     sim = lambda pid: agent.post("/api/credit/simulation", {"produitId": pid, "montant": 100000000, "duree": 12}, **H).json()
     fonds = {"solidariteNature": "Taux", "solidariteValeur": 1}
     sans, membre = sim(produit("L001")), sim(produit("L002", **fonds, solidariteDestination="membre"))
-    commun = sim(produit("L003", **fonds, solidariteDestination="commun", solidariteCompte="17290000"))
+    commun = sim(produit("L003", **fonds, solidariteDestination="commun", solidariteCompte="17290000", solidariteAutorisationBcc="BCC/DSIF/2026/77"))
     assert (sans["tegR"], sans["tegA"], sans["fondsSolidarite"]) == (38.49, 46.07, 0)              # sans fonds : le TEG ne change pas
     assert membre["fondsSolidarite"] == commun["fondsSolidarite"] == 1000000
     assert sans["tegR"] < membre["tegR"] < commun["tegR"] and sans["tegA"] < membre["tegA"] < commun["tegA"]
@@ -7961,7 +7961,17 @@ def test_fonds_solidarite_commun(clients, journee):
     r = chef.post("/api/produits-credit", {**P, "numero": "L091"}, **H)
     assert r.status_code == 422 and "172" in r.json()["message"], r.content
     assert compta.post("/api/plan-comptes", {"parent": "172", "suite": "90000", "libelle": "Fonds de solidarité commun", "ouvert": True, "saisissable": True}, **H).status_code == 200
-    cid = credit_debloque(clients, journee, {**P, "solidariteCompte": "17290000"})
+    # V021-8 : ni frais ni commission de l'Instr. BCC 40, art. 8, le fonds mis en commun exige l'autorisation préalable de la BCC (art. 12 ; registre T356)
+    r = chef.post("/api/produits-credit", {**P, "numero": "L091", "solidariteCompte": "17290000"}, **H)
+    assert r.status_code == 422 and r.json()["message"] == "Fonds mis en commun : référence de l'autorisation préalable de la BCC obligatoire (Instr. BCC 40, art. 12)."
+    m = chef.post("/api/produits-credit", {**P, "numero": "L092", "solidariteDestination": "membre", "solidariteAutorisationBcc": "BCC/X"}, **H).json()["produit"]
+    assert m["solidariteAutorisationBcc"] is None                          # rendu au membre : aucune autorisation demandée
+    from django.db import transaction
+    from noyau.bd import executer
+    with pytest.raises(Exception, match="produit_credit_solidarite_autorisation"), transaction.atomic():
+        executer("update produit_credit set solidarite_destination = 'commun', solidarite_compte = '17290000' where id = %s", (m["id"],))
+    cid = credit_debloque(clients, journee, {**P, "solidariteCompte": "17290000", "solidariteAutorisationBcc": "BCC/DSIF/2026/77"})
+    assert ident("select solidarite_autorisation_bcc from produit_credit p join credit c on c.produit_id = p.id where c.id = %s", (cid,)) == "BCC/DSIF/2026/77"
     fonds, cs = lignes_bd("select fonds_solidarite, compte_solidarite_id from credit where id = %s", (cid,))[0]
     assert fonds > 0 and cs is None
     assert ident("""select sum(l.montant_devise) from ligne_ecriture l join compte c on c.id = l.compte_id join credit k on k.ecriture_deblocage_id = l.ecriture_id

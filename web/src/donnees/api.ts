@@ -11749,6 +11749,7 @@ const CHAMPS_PRODUIT: Record<string, [string, SorteChamp]> = {
   epargneNature: ["Nature de l'épargne obligatoire", "texte"], epargneValeur: ["Épargne obligatoire", "nombre"],
   solidariteNature: ["Nature du fonds de solidarité", "texte"], solidariteValeur: ["Fonds de solidarité", "nombre"],
   solidariteDestination: ["Fonds de solidarité", "texte"], solidariteCompte: ["Compte du fonds commun", "texte"],
+  solidariteAutorisationBcc: ["Référence de l'autorisation BCC", "texte"],
   typeAssuranceId: ["Type assurance", "id"], assuranceNature: ["Nature de l'assurance", "texte"], assuranceValeur: ["Assurance", "nombre"],
   categorie: ["Catégorie de prêt", "texte"], tauxRegle: ["Taux réglementé ou bonifié", "oui"], penaliteRetard: ["Pénalité de retard (%)", "nombre"],
   penaliteAnticipation: ["Pénalité de remboursement anticipé (% des intérêts restant dus)", "nombre"], ordreId: ["Ordre de remboursement", "id"],
@@ -11843,7 +11844,9 @@ const produitsCredit = {
     if (v.solidariteDestination === "commun" && (v.solidariteValeur as number) > 0) {
       if (!String(v.solidariteCompte ?? "").startsWith("172")) throw new ErreurMetier("Compte du fonds commun : un compte 172 « Fonds de garantie mutuels » de l'institution (PCCI, compte 17).");
       compteInstitution(String(v.solidariteCompte), "Compte du fonds commun");
-    } else v.solidariteCompte = null;
+      // ni frais ni commission de l'art. 8 : autorisation préalable de la BCC (Instr. BCC 40, art. 12 ; registre T356), comme le serveur
+      if (!v.solidariteAutorisationBcc) throw new ErreurMetier("Fonds mis en commun : référence de l'autorisation préalable de la BCC obligatoire (Instr. BCC 40, art. 12).");
+    } else { v.solidariteCompte = null; v.solidariteAutorisationBcc = null; }
     for (const k of ["tauxInteret", "tauxDiffere", "penaliteRetard"]) if ((v[k] as number) > 100) throw new ErreurMetier(`${CHAMPS_PRODUIT[k]![0]} : un taux ne dépasse pas 100 %.`);
     if ((v.penaliteAnticipation as number) > 50) throw new ErreurMetier("Pénalité de remboursement anticipé : au plus 50 % des intérêts restant dus (Instr. BCC 38, art. 14).");
     if (v.typeAssuranceId !== null && !o.typesAssurance.some((x) => x.id === v.typeAssuranceId)) throw new ErreurMetier("Type assurance inconnu.");

@@ -40,6 +40,7 @@ CHAMPS = {   # clé -> (colonne, libellé, sorte) ; sorte : texte, nombre, entie
     "epargneNature": ("epargne_nature", "Nature de l'épargne obligatoire", "texte"), "epargneValeur": ("epargne_valeur", "Épargne obligatoire", "nombre"),
     "solidariteNature": ("solidarite_nature", "Nature du fonds de solidarité", "texte"), "solidariteValeur": ("solidarite_valeur", "Fonds de solidarité", "nombre"),
     "solidariteDestination": ("solidarite_destination", "Fonds de solidarité", "texte"), "solidariteCompte": ("solidarite_compte", "Compte du fonds commun", "texte"),
+    "solidariteAutorisationBcc": ("solidarite_autorisation_bcc", "Référence de l'autorisation BCC", "texte"),
     "typeAssuranceId": ("type_assurance_id", "Type assurance", "id"), "assuranceNature": ("assurance_nature", "Nature de l'assurance", "texte"),
     "assuranceValeur": ("assurance_valeur", "Assurance", "nombre"),
     "categorie": ("categorie", "Catégorie de prêt", "texte"), "tauxRegle": ("taux_regle", "Taux réglementé ou bonifié", "oui"),
@@ -49,7 +50,8 @@ CHAMPS = {   # clé -> (colonne, libellé, sorte) ; sorte : texte, nombre, entie
 }
 OBLIGATOIRES = ["typeProduit", "numero", "nom", "devise", "modeCalcul", "typeInteret", "tauxInteret", "tauxDiffere", "montantMin", "dureeMin", "differeMin",
                 "montantMax", "dureeMax", "differeMax", "periodicite", "modeDiffere", "paiementInteret", "interetAnticipation", "ageMax", "categorie"]
-NULS_PERMIS = {"interetMin", "interetMax", "epargneNature", "solidariteNature", "solidariteDestination", "solidariteCompte", "typeAssuranceId", "assuranceNature", "ordreId"}
+NULS_PERMIS = {"interetMin", "interetMax", "epargneNature", "solidariteNature", "solidariteDestination", "solidariteCompte", "solidariteAutorisationBcc", "typeAssuranceId",
+               "assuranceNature", "ordreId"}
 
 
 def nombre(x):
@@ -189,8 +191,10 @@ def valider(u, d) -> tuple[dict, list]:
         if not (v["solidariteCompte"] or "").startswith("172"):
             raise ErreurMetier("Compte du fonds commun : un compte 172 « Fonds de garantie mutuels » de l'institution (PCCI, compte 17).")
         compte_institution(u, v["solidariteCompte"], "Compte du fonds commun")
+        if not v["solidariteAutorisationBcc"]:        # ni frais ni commission de l'art. 8 : autorisation préalable (Instr. BCC 40, art. 12 ; registre T356)
+            raise ErreurMetier("Fonds mis en commun : référence de l'autorisation préalable de la BCC obligatoire (Instr. BCC 40, art. 12).")
     else:
-        v["solidariteCompte"] = None
+        v["solidariteCompte"] = v["solidariteAutorisationBcc"] = None
     for k in ("tauxInteret", "tauxDiffere", "penaliteRetard"):
         if v[k] > 100:
             raise ErreurMetier(f"{CHAMPS[k][1]} : un taux ne dépasse pas 100 %.")

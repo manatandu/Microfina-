@@ -10,7 +10,7 @@ const VIDE: Saisie = {
   montantMin: "", dureeMin: "", differeMin: "", interetMin: "", montantMax: "", dureeMax: "", differeMax: "", interetMax: "",
   clientPhysique: false, clientGroupe: false, clientEntreprise: false, maxParMembre: false,
   periodicite: "", modeDiffere: "Réparti", paiementInteret: "Normal", interetAnticipation: "OUI", ageMax: "",
-  epargneNature: "", epargneValeur: "", solidariteNature: "", solidariteValeur: "", solidariteDestination: "membre", solidariteCompte: "", typeAssuranceId: "", assuranceNature: "", assuranceValeur: "",
+  epargneNature: "", epargneValeur: "", solidariteNature: "", solidariteValeur: "", solidariteDestination: "membre", solidariteCompte: "", solidariteAutorisationBcc: "", typeAssuranceId: "", assuranceNature: "", assuranceValeur: "",
   categorie: "", tauxRegle: false, penaliteRetard: "", penaliteAnticipation: "", ordreId: "", modeleId: "",
 };
 const IDS = ["typeAssuranceId", "ordreId", "modeleId"];
@@ -95,7 +95,8 @@ export default function ProduitCredit() {
       {cadre("Fonds de solidarité", <>{choix("solidariteNature", "Nature", natures)}{texte("solidariteValeur", "Valeur", "saisie code")}
         {/* registre T143 : rendu au membre (dépôt) ou mis en commun (compte 172) */}
         {choix("solidariteDestination", "Fonds", Object.entries(o.destinations as Record<string, string>).map(([v, l]) => ({ v, l })), false)}
-        {f.solidariteDestination === "commun" && texte("solidariteCompte", "Compte du fonds commun *", "saisie code")}</>)}
+        {f.solidariteDestination === "commun" && texte("solidariteCompte", "Compte du fonds commun *", "saisie code")}
+        {f.solidariteDestination === "commun" && texte("solidariteAutorisationBcc", "Référence de l'autorisation BCC *")}</>)}
       {cadre("Assurance", <>{choix("typeAssuranceId", "Type assurance", o.typesAssurance.map((t: { id: number; libelle: string }) => ({ v: String(t.id), l: t.libelle })))}
         {choix("assuranceNature", "Nature", natures)}{texte("assuranceValeur", "Valeur", "saisie code")}</>)}
     </div>

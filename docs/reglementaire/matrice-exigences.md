@@ -329,6 +329,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 40, art. 10 et 19 ; Instr. BCC 38, art. 9 | Épargne forcée ou obligatoire jamais déduite du crédit ; client informé de l'accès au compte | Crédit (S75, S54, S105, contrat) | Fonds de solidarité rendu au membre déposé d'abord, contrôlé au déblocage (somme avec l'épargne sur un même compte), bloqué, non retenu ; compte et restitution dits au contrat (registre T353) | Conforme |
 | Instr. BCC 38, art. 4 | TEG : égalité entre les sommes prêtées et tous les versements dus au titre du prêt | Crédit (S84, S23, S89, contrat) | Fonds de solidarité compté dans le flux du TEG ; rendu au membre, il revient à la dernière échéance ; mis en commun, non (registre T354) | Conforme |
 | Instr. BCC 40, art. 14 | Contrat de crédit : coût total agrégé et échéancier | Crédit (contrat de prêt) | Coût total : intérêts, frais, assurance et fonds de solidarité mis en commun (registre T355) | Conforme |
+| Instr. BCC 40, art. 12, al. 1 (avec art. 8 et 10) | Tout frais ou commission hors liste : autorisation préalable de la BCC | Crédit (S23 Produit crédit) | Fonds de solidarité mis en commun : référence de l'autorisation BCC exigée par le produit, contrôlée par la base (migration 0258 ; registre T356) | Conforme |
 
 ## Sources retenues (21/11/2026)
 

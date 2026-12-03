@@ -3067,7 +3067,7 @@ describe("journée de guichet", () => {
     await connecter("jpmukendi");
     const produit = async (numero: string, k: Record<string, unknown> = {}) => (await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, numero, nom: numero, ...k })).produits.find((x) => x.nom === numero)!.id;
     const fonds = { solidariteNature: "Taux", solidariteValeur: 1 };
-    const p1 = await produit("L001"), p2 = await produit("L002", { ...fonds, solidariteDestination: "membre" }), p3 = await produit("L003", { ...fonds, solidariteDestination: "commun", solidariteCompte: "17290000" });
+    const p1 = await produit("L001"), p2 = await produit("L002", { ...fonds, solidariteDestination: "membre" }), p3 = await produit("L003", { ...fonds, solidariteDestination: "commun", solidariteCompte: "17290000", solidariteAutorisationBcc: "BCC/DSIF/2026/77" });
     await connecter("bkasongo");
     const sim = (pid: number) => api.simulationCredit.simuler({ produitId: pid, montant: 100000000, duree: 12 });
     const sans = await sim(p1), membre = await sim(p2), commun = await sim(p3);
@@ -3081,7 +3081,12 @@ describe("journée de guichet", () => {
     await expect(api.produitsCredit.enregistrer({ ...P, numero: "L091" })).rejects.toThrow("172");
     await connecter("plumbala");
     await api.comptes.enregistrer({ parent: "172", suite: "90000", libelle: "Fonds de solidarité commun", ouvert: true, saisissable: true });
-    const cid = await creditVise({ ...P, solidariteCompte: "17290000" });
+    // V021-8 : ni frais ni commission de l'Instr. BCC 40, art. 8, le fonds mis en commun exige l'autorisation préalable de la BCC (art. 12 ; registre T356), comme le serveur
+    await connecter("jpmukendi");
+    await expect(api.produitsCredit.enregistrer({ ...P, numero: "L091", solidariteCompte: "17290000" })).rejects.toThrow("Fonds mis en commun : référence de l'autorisation préalable de la BCC obligatoire (Instr. BCC 40, art. 12).");
+    const m = (await api.produitsCredit.enregistrer({ ...P, numero: "L092", solidariteDestination: "membre", solidariteAutorisationBcc: "BCC/X" })).produit;
+    expect(m.solidariteAutorisationBcc).toBeNull();   // rendu au membre : aucune autorisation demandée
+    const cid = await creditVise({ ...P, solidariteCompte: "17290000", solidariteAutorisationBcc: "BCC/DSIF/2026/77" });
     await connecter("engalula");
     const d = await api.deblocage.detail(cid), net = d.retenues.net;
     expect(d.retenues.fondsSolidarite).toBeGreaterThan(0);
