@@ -2092,6 +2092,44 @@ describe("journée de guichet", () => {
     expect(await soldeCdfGrandLivre()).toBe(0);
   });
 
+  it("gel et autorisations (loi 22/068, art. 169 et 170 ; registre T308) : somme mensuelle par mois civil, paiement autorisé au bénéficiaire, le gel reste en vigueur, comme le serveur", async () => {
+    await journeeOuverte();
+    const E = _etat(), usd = E.comptes.find((c) => c.tiersId === 1 && c.devise === "USD")!, autre = E.comptes.find((c) => c.tiersId !== 1 && c.devise === "USD")!;
+    await connecter("engalula");
+    await api.guichet.depot({ cle: cle(), compteId: usd.id, montant: 200000, coupures: { 100: 20 } });
+    await connecter("rngoy");
+    const g = await api.conformite.geler({ membre: "0412-000318", source: "conasafic", decisionReference: "CONASAFIC/2026/033", decisionLe: "2026-11-05", motif: "Inscription sur la liste nationale" });
+    const retrait = (montant: number, coupures: Record<number, number>) => api.guichet.retrait({ cle: cle(), compteId: usd.id, montant, coupures });
+    await connecter("engalula");
+    await expect(retrait(10000, { 100: 1 })).rejects.toThrow("aucune somme ne sort");
+    const a170 = { fondement: "art170", reference: "CONASAFIC/2026/040", decideLe: "2026-11-05", montant: 20000, devise: "USD" };
+    await connecter("bkasongo");
+    await expect(api.conformite.autoriserGel(g.id, a170)).rejects.toThrow("Droit manquant");
+    await connecter("rngoy");
+    await expect(api.conformite.autoriserGel(g.id, { ...a170, montant: 0 })).rejects.toThrow("Montant");
+    await expect(api.conformite.autoriserGel(g.id, { ...a170, fondement: "art169_al1" })).rejects.toThrow("Bénéficiaire");
+    const v = await api.conformite.autoriserGel(g.id, a170);
+    expect([v.leveLe, v.autorisations.map((a) => [a.fondementLibelle, a.reste])]).toEqual(["", [["Art. 170 : somme mensuelle", 20000]]]);
+    // 200 USD par mois : 150 passent, puis 100 sont refusés (reste 50)
+    await connecter("engalula");
+    expect((await retrait(15000, { 100: 1, 50: 1 })).statut).toBe("validee");
+    await expect(retrait(10000, { 100: 1 })).rejects.toThrow("dépasse le reste autorisé (50 USD)");
+    // le mois civil suivant, la somme est de nouveau entière : l'usage déjà fait est rangé au mois précédent
+    E.gels.find((x) => x.id === g.id)!.autorisations![0]!.usages[0]!.jour = "2026-10-31";
+    expect((await retrait(15000, { 100: 1, 50: 1 })).statut).toBe("validee");
+    // art. 169, al. 2 : 500 USD au bénéficiaire nommé, puis rien au-delà des restes
+    await connecter("rngoy");
+    await api.conformite.autoriserGel(g.id, { fondement: "art169_al2", reference: "MINFIN/2026/007", decideLe: "2026-11-05", montant: 50000, devise: "USD", beneficiaire: "Mwamba Kabila" });
+    const j = E.journees.at(-1)!, virer = (m: number) => _poster({ journal: "OD", journeeId: j.id, libelle: "Paiement autorisé", piece: `ESSAI-169-${m}`, saisiPar: 1, validePar: 2,
+      lignes: [{ compte: "330", sens: "D", devise: "USD", montant: m, montantCdf: m * 28, contrat: `depot:${usd.id}` }, { compte: "330", sens: "C", devise: "USD", montant: m, montantCdf: m * 28, contrat: `depot:${autre.id}` }] });
+    const e = virer(50000);
+    expect(E.gels.find((x) => x.id === g.id)!.autorisations![1]!.usages.map((u) => u.ecritureId)).toEqual([e.id]);
+    expect(() => virer(6000)).toThrow("dépasse le reste autorisé");
+    const fin = (await api.conformite.gels()).find((x) => x.id === g.id)!;
+    expect([fin.leveLe, fin.autorisations.map((a) => [a.fondement, a.reste])]).toEqual(["", [["art170", 5000], ["art169_al2", 0]]]);
+    expect(await soldeCdfGrandLivre()).toBe(0);
+  });
+
   it("dépôt à terme (S65, S66) : mise en place, calculs, validation par une autre personne, écriture du compte émetteur au compte DAT (registre S65-1 à S65-8)", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");

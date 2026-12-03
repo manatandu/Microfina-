@@ -1,20 +1,27 @@
 // Écart E10 (docs/reglementaire/ECARTS-2026-11-15.md) : onglet « Gel des avoirs » de Client > Conformité > Examen renforcé.
-// Loi 22/068 modifiée par la loi 25/048, art. 121, 158, 158 bis, 162 et 169 ; loi 22/069, art. 71 à 77 ; Instr. BCC 15, art. 42.
+// Loi 22/068 modifiée par la loi 25/048, art. 121, 158, 158 bis, 162, 169 et 170 ; loi 22/069, art. 71 à 77 ; Instr. BCC 15, art. 42.
 import { useState } from "react";
 import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
-import { Champ, ChampDate, Chargement, Dialogue, Fiche, Textes, type Boite, Paginee, LigneFiltres, Formulaire } from "../composants";
+import { lireMontant, montant } from "@design/montant.js";
+import { Champ, ChampDate, ChampMontant, Chargement, Dialogue, Fiche, Textes, type Boite, Paginee, LigneFiltres, Formulaire } from "../composants";
 
 type Gel = Awaited<ReturnType<typeof api.conformite.gels>>[number];
 const FILTRES = [["actifs", "En vigueur"], ["leves", "Levés"], ["", "Tous"]] as const;
 const SOURCES = [["", ""], ["conasafic", "Liste nationale (CONASAFIC)"], ["onu", "Conseil de sécurité des Nations Unies"], ["bcc", "Banque Centrale du Congo"], ["judiciaire", "Ministère public ou CENAREF"]] as const;
 const VIDE = { membre: "", source: "", decisionReference: "", decisionLe: "", motif: "" };
+// Loi 22/068, art. 169 (réécrit par la loi 25/048) et art. 170 : paiements autorisés pendant le gel (registre T308)
+const FONDEMENTS = [["", ""], ["art169_al1", "Art. 169, al. 1 : paiement ou restitution à un tiers"], ["art169_al2", "Art. 169, al. 2 : paiement dû par un contrat antérieur"],
+  ["art170", "Art. 170 : somme mensuelle"]] as const;
+const VIDE_AUT = { fondement: "", reference: "", decideLe: "", montant: "", devise: "", beneficiaire: "", finLe: "" };
 
 export default function GelAvoirs({ jour }: { jour: string }) {
   const [filtre, setFiltre] = useState<(typeof FILTRES)[number][0]>("actifs");
   const [relu, setRelu] = useState(0);
   const { donnees, erreur } = useDonnees(() => api.conformite.gels(filtre), [filtre, relu]);
+  const { donnees: ctx } = useDonnees(() => api.referentiel.contexte());
+  const [aut, setAut] = useState<typeof VIDE_AUT | null>(null);
   const [nouveau, setNouveau] = useState<typeof VIDE | null>(null);
   const [choisi, setChoisi] = useState<Gel | null>(null);
   const [info, setInfo] = useState({ date: "", reference: "" });
@@ -22,7 +29,7 @@ export default function GelAvoirs({ jour }: { jour: string }) {
   const [boite, setBoite] = useState<Boite | null>(null);
   if (erreur) return <p role="alert" className="erreur-champ">{erreur}</p>;
   if (!donnees) return <Chargement />;
-  const ouvrir = (x: Gel) => { setChoisi(x); setInfo({ date: "", reference: "" }); setLevee({ date: "", reference: "" }); };
+  const ouvrir = (x: Gel) => { setChoisi(x); setInfo({ date: "", reference: "" }); setLevee({ date: "", reference: "" }); setAut(null); };
   const agir = (msg: string, appel: () => Promise<Gel>, apres: (g: Gel) => void) => setBoite({ type: "confirmation", message: msg, oui: async () => {
     try { apres(await appel()); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
     catch (x) { setBoite({ type: "erreur", message: message(x) }); }
@@ -47,7 +54,7 @@ export default function GelAvoirs({ jour }: { jour: string }) {
       <div className="actions-onglets"><button className="bouton" type="button" onClick={() => setNouveau({ ...VIDE, decisionLe: jour })}>Nouveau gel</button></div>
       <Textes sources={["Loi 22/068 modifiée, art. 158 et 158 bis : gel sans délai et sans notification préalable des avoirs d'une personne désignée (Conseil de sécurité, liste nationale) ; art. 121 : gel par le Ministère public ou la CENAREF",
         "Loi 22/069, art. 71 à 77 : gel décidé par la BCC, intérêts compris ; les sommes reçues sont gelées aussi ; information de la BCC", "Loi 22/068 modifiée, art. 162 : information sans délai du CONASAFIC et de la CENAREF",
-        "Effet dans le logiciel : aucune somme ne sort des comptes ni des parts du client tant que le gel n'est pas levé"]} />
+        "Effet dans le logiciel : aucune somme ne sort des comptes ni des parts du client tant que le gel n'est pas levé, sauf dans le reste d'une autorisation (art. 169 et 170)"]} />
       <Fiche titre="Nouveau gel des avoirs" ouverte={!!nouveau} fermer={() => setNouveau(null)}>
         {nouveau && <Formulaire className="pile" envoyer={() => agir("Voulez-vous vraiment geler les avoirs de ce client ?", () => api.conformite.geler(nouveau), (g) => { setNouveau(null); ouvrir(g); })}>
           <fieldset className="pile cadre-champs">
@@ -81,6 +88,27 @@ export default function GelAvoirs({ jour }: { jour: string }) {
                 </div>}
           </fieldset>
           <fieldset className="pile cadre-champs">
+            <legend>Autorisations</legend>
+            <div className="defile-x"><table className="grille" aria-label="Autorisations">
+              <thead><tr><th scope="col">Fondement</th><th scope="col">Décision</th><th scope="col">Montant</th><th scope="col">Bénéficiaire</th><th scope="col">Fin</th><th scope="col">Reste</th></tr></thead>
+              <tbody>
+                {choisi.autorisations.length === 0 && <tr><td colSpan={6}>Aucune autorisation</td></tr>}
+                {choisi.autorisations.map((a) => <tr key={a.id}><td>{a.fondementLibelle}</td><td className="chiffres">{a.reference} du {fr(a.decideLe)}</td>
+                  <td className="chiffres">{montant(a.montant, a.devise)}</td><td>{a.beneficiaire}</td><td className="chiffres">{fr(a.finLe)}</td><td className="chiffres">{montant(a.reste, a.devise)}</td></tr>)}
+              </tbody>
+            </table></div>
+            {aut && <div className="grille-deux">
+              <Champ libelle="Fondement : *">{(p) => <select {...p} className="saisie" value={aut.fondement} onChange={(e) => setAut({ ...aut, fondement: e.target.value })}>{FONDEMENTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}</Champ>
+              <Champ libelle="Référence de la décision : *">{(p) => <input {...p} className="saisie code" value={aut.reference} onChange={(e) => setAut({ ...aut, reference: e.target.value })} />}</Champ>
+              <ChampDate libelle="Date de la décision : *" valeur={aut.decideLe} onChange={(v) => setAut({ ...aut, decideLe: v })} />
+              <Champ libelle="Devise : *">{(p) => <select {...p} className="saisie" value={aut.devise} onChange={(e) => setAut({ ...aut, devise: e.target.value })}>
+                <option value=""></option>{(ctx?.devises ?? []).map((d) => <option key={d.code} value={d.code}>{d.code}</option>)}</select>}</Champ>
+              <ChampMontant libelle="Montant : *" valeur={aut.montant} onChange={(v) => setAut({ ...aut, montant: v })} devise={aut.devise} />
+              <Champ libelle={aut.fondement === "art170" ? "Bénéficiaire :" : "Bénéficiaire : *"}>{(p) => <input {...p} className="saisie" value={aut.beneficiaire} onChange={(e) => setAut({ ...aut, beneficiaire: e.target.value })} />}</Champ>
+              <ChampDate libelle="Date de fin :" valeur={aut.finLe} onChange={(v) => setAut({ ...aut, finLe: v })} />
+            </div>}
+          </fieldset>
+          <fieldset className="pile cadre-champs">
             <legend>Levée</legend>
             {choisi.leveLe ? <p>Levé le <strong className="chiffres">{fr(choisi.leveLe)}</strong> par {choisi.levePar}, décision <strong className="chiffres">{choisi.referenceLevee}</strong>.</p>
               : <div className="grille-deux">
@@ -90,6 +118,9 @@ export default function GelAvoirs({ jour }: { jour: string }) {
           </fieldset>
           <div className="actions-onglets">
             {!choisi.informeLe && <button className="bouton" type="button" onClick={() => agir("Voulez-vous vraiment noter cette information ?", () => api.conformite.informerGel(choisi.id, { date: info.date || jour, reference: info.reference }), setChoisi)}>Noter l'information</button>}
+            {!choisi.leveLe && !aut && <button className="bouton secondaire" type="button" onClick={() => setAut({ ...VIDE_AUT, decideLe: jour })}>Autorisation</button>}
+            {!choisi.leveLe && aut && <button className="bouton" type="button" onClick={() => agir("Voulez-vous vraiment noter cette autorisation ?", () => api.conformite.autoriserGel(choisi.id,
+              { ...aut, montant: lireMontant(aut.montant) }), (g) => { setChoisi(g); setAut(null); })}>Enregistrer l'autorisation</button>}
             {!choisi.leveLe && <button className="bouton secondaire" type="button" onClick={() => agir("Voulez-vous vraiment lever ce gel ?", () => api.conformite.leverGel(choisi.id, { date: levee.date || jour, reference: levee.reference }), setChoisi)}>Lever le gel</button>}
             <button className="bouton secondaire" type="button" onClick={() => { setChoisi(null); setRelu((v) => v + 1); }}>Fermer</button>
           </div>

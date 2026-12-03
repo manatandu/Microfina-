@@ -2011,7 +2011,8 @@ def poster(u: dict, *, journal: str, journee_id: int, libelle: str, piece: str, 
     if not j or j["statut"] != "ouverte":
         raise ErreurMetier("Journée fermée : aucune écriture possible.")
     from .gel import controler_lignes
-    controler_lignes(lignes_ecr, u, evenement)    # écart E10 : rien ne sort des comptes d'un client gelé ; art. 164 : échéance DAT, fin de plan
+    # écart E10 : rien ne sort des comptes d'un client gelé ; art. 164 : échéance DAT, fin de plan ; art. 169 et 170 : dans le reste d'une autorisation
+    usages_gel = controler_lignes(lignes_ecr, u, evenement, j["date_comptable"])
     controler_soldes_depot(lignes_ecr)
     jid = valeur("select id from journal where institution_id = %s and code = %s and actif and not supprime", (u["institution_id"], journal))
     if jid is None:
@@ -2023,6 +2024,8 @@ def poster(u: dict, *, journal: str, journee_id: int, libelle: str, piece: str, 
                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], numero, jid, journee_id, j["date_comptable"], libelle, pid, cle, schema_valide(u, evenement), u["id"], valide_par, contre_passe,
                   "contre_passation" if contre_passe else "normale"))     # PCCI § 3.3 : correction par inscription en négatif, liée à l'écriture d'origine
+    for aid, m in usages_gel:     # loi 22/068, art. 169 et 170 : l'usage de l'autorisation est gardé avec son écriture (registre T308)
+        executer("insert into autorisation_gel_usage (autorisation_id, ecriture_id, montant, jour) values (%s, %s, %s, %s)", (aid, eid, m, j["date_comptable"]))
     # Contre-valeur au cours du jour de la devise de la ligne (PCCI § 7.1), arrondie au centime, ligne par ligne.
     # Arrondir chaque ligne peut laisser un centime entre les débits et les crédits en CDF : cet écart d'arrondi est porté au compte 474
     # « Compte d'ajustement », par une ligne sans montant en devise (PCCI § 7.1 : « en cours de période, les différences sont logées dans
@@ -2291,7 +2294,8 @@ def retrait(u: dict, p: dict) -> dict:
         return vue_operation(prec)
     c = compte_actif(p["compteId"], verrou=True)   # deux retraits sur le même compte ne passent pas en même temps
     from .gel import controler_gel
-    controler_gel(c["tiers_id"], u)                 # écart E10
+    m_ = str(p.get("montant") or "")
+    controler_gel(c["tiers_id"], u, int(m_) if m_.isdigit() else None, c["devise"])   # écart E10 ; art. 169 et 170 : dans le reste d'une autorisation
     from .procurations import mandataire_du_retrait
     mandataire, procuration = mandataire_du_retrait(u, c["tiers_id"], p)   # E2 : le mandataire choisi parmi les procurations en cours
     remis = mandataire or titulaire(c["tiers_id"])

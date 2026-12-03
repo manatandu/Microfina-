@@ -524,6 +524,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       geler: (d: object) => post("/conformite/gels", d),
       informerGel: (id: number, d: object) => post(`/conformite/gels/${id}/information`, d),
       leverGel: (id: number, d: object) => post(`/conformite/gels/${id}/levee`, d),
+      autoriserGel: (id: number, d: object) => post(`/conformite/gels/${id}/autorisations`, d),
       listesGel: () => get("/conformite/listes-gel"),
       reportingMensuel: (annee: number, mois: number) => get(`/conformite/reporting-mensuel?annee=${annee}&mois=${mois}`),
       enregistrerReportingMensuel: (d: object) => post("/conformite/reporting-mensuel", d),

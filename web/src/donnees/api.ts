@@ -9,7 +9,7 @@ import {
   ErreurMetier, SessionFermee, type Billetage, type Blocage, type CompteDepot, type Ecriture, type Etat, type OperationDifferee, type Journee, type Ligne,
   type ChequeClient, type ChequeInstitution, type Chequier, type DepotTerme, type ImmoBien, type PaieEmploye, type BulletinPaie, type PlanEpargne, type ClotureCompte, type RuptureDat, type Examen, type Plainte, type Emprunt, type Operation, type OperationBanque, type OperationCompta, type LigneOc, type ChargeFacture, type CommandeFournisseur, type FactureFournisseur, type ReglementFournisseur, type TypeOperationBanque, type Role, type SessionCaisse, type Tiers, type Utilisateur,
   type Representant, type Frais, type ParamFrais, type ParamAdhesion, type CompteInstitution, type OptionsCompte,
-  type RegleNumerotation, type RegleNumeroCompte, type Produit, type AgentAgence, type ProduitEpargne, type LigneLieu, type NiveauLieu, type LigneBudget, type CriteresAtypiques, type GelAvoirs,
+  type RegleNumerotation, type RegleNumeroCompte, type Produit, type AgentAgence, type ProduitEpargne, type LigneLieu, type NiveauLieu, type LigneBudget, type CriteresAtypiques, type GelAvoirs, type AutorisationGel,
   type AnalyseFinanciere, type DemandeCredit, type CreditPret, type GarantieCredit, type NantissementMateriel, type RemboursementCredit, type VisaCredit, type BalanceAgee, type Adresse, type Procuration, type DonneurOrdre, type BeneficiaireVirement, type InterdictionJudiciaire,
 } from "./types";
 import { DROITS_LECTURES, DROITS_METHODES } from "./droits.gen";
@@ -200,17 +200,21 @@ function poster(e: Omit<Ecriture, "id" | "numero"> & { evenement: string }): Ecr
   if ((E.periodesCloturees ?? []).some((p) => p.annee === Number(j.date.slice(0, 4)) && p.mois === Number(j.date.slice(5, 7))))
     throw new ErreurMetier("Période clôturée : passer l'opération au premier jour de la période ouverte (PCCI § 3.4).");
   // Écart E10 : rien ne sort des comptes d'un client gelé. Loi 22/068, art. 164 (registre T307) : à l'échéance d'un DAT et à la fin d'un plan, le débit
-  // passe quand la même écriture crédite au moins autant les comptes de dépôt du même client, dans la même devise. Comme le serveur (gel.controler_lignes).
+  // passe quand la même écriture crédite au moins autant les comptes de dépôt du même client, dans la même devise. Art. 169 et 170 (registre T308) : la somme
+  // qui sort des comptes et des parts du client, dans une devise, passe si elle tient dans le reste d'une autorisation en cours. Comme le serveur (gel.controler_lignes).
   const tiersDepot = (contrat?: string | null) => { const dep = /^depot:(\d+)$/.exec(contrat ?? "")?.[1]; return dep ? E.comptes.find((c) => c.id === Number(dep))?.tiersId : undefined; };
-  const net = new Map<string, number>();
-  if (e.evenement === "dat_echeance" || e.evenement === "plan_fin")
-    for (const x of l) { const t = tiersDepot(x.contrat); if (t !== undefined) net.set(`${t}|${x.devise}`, (net.get(`${t}|${x.devise}`) ?? 0) + (x.sens === "C" ? x.montant : -x.montant)); }
+  const sortie = new Map<string, number>(), debites: [number, Devise][] = [];
   for (const x of l) {
-    if (x.sens !== "D") continue;
-    const parts = /^parts:(\d+)$/.exec(x.contrat ?? "")?.[1], dep = tiersDepot(x.contrat);
-    const tid = dep ?? (parts ? Number(parts) : undefined);
+    const parts = /^parts:(\d+)$/.exec(x.contrat ?? "")?.[1], tid = tiersDepot(x.contrat) ?? (parts ? Number(parts) : undefined);
     if (tid === undefined) continue;
-    if (dep === undefined || (net.get(`${dep}|${x.devise}`) ?? -1) < 0) controlerGel(tid);
+    const k = `${tid}|${x.devise}`;
+    sortie.set(k, (sortie.get(k) ?? 0) + (x.sens === "D" ? x.montant : -x.montant));
+    if (x.sens === "D" && !debites.some(([t, d]) => t === tid && d === x.devise)) debites.push([tid, x.devise]);
+  }
+  const usagesGel: [AutorisationGel, number][] = [];
+  for (const [tid, devise] of debites) {
+    const so = sortie.get(`${tid}|${devise}`) ?? 0;
+    if (!((e.evenement === "dat_echeance" || e.evenement === "plan_fin") && so <= 0)) { const a = controlerGel(tid, so > 0 ? so : undefined, devise, j.date); if (a) usagesGel.push([a, so]); }
     controlerAttente(tid);   // P9 : opération soupçonnée en attente de la déclaration
   }
   // Audit du 21/11/2026, F11 (registre T210) : un compte de dépôt ne passe pas en solde négatif, sauf compte courant à « Solde négatif = Oui » (S27-4)
@@ -225,6 +229,7 @@ function poster(e: Omit<Ecriture, "id" | "numero"> & { evenement: string }): Ecr
   const id = prochain(E.ecritures);
   const ecr: Ecriture = Object.freeze({ ...e, id, numero: numeroEcriture(e.journal, j.date), lignes: Object.freeze(l.map((x) => Object.freeze({ ...x }))) });
   E.ecritures.push(ecr);
+  for (const [a, m] of usagesGel) a.usages.push({ ecritureId: id, montant: m, jour: j.date });   // art. 169 et 170 : l'usage est gardé avec son écriture
   return ecr;
 }
 /** CDF pour une unité de la devise : dernier cours saisi à la date de la journée (PCCI § 7.1 : cours du jour de la transaction) */
@@ -3312,7 +3317,7 @@ const guichet = {
     const c = E.comptes.find((x) => x.id === p.compteId);
     if (!c) throw new ErreurMetier("Compte introuvable.");
     if (c.closLe) throw new ErreurMetier("Ce compte est clôturé : plus aucune opération (Épargne > Clôturer un Compte).");   // registre S70-6
-    controlerGel(c.tiersId);   // écart E10
+    controlerGel(c.tiersId, p.montant, c.devise);   // écart E10 ; art. 169 et 170 : dans le reste d'une autorisation
     const mand = mandataireDuRetrait(c.tiersId, p);   // E2 : le mandataire choisi parmi les procurations en cours
     const { u, s } = sessionOuverte(c.devise);
     const t = E.tiers.find((x) => x.id === c.tiersId)!;
@@ -6099,15 +6104,34 @@ function controlerAttente(tid: number) {
     // Message neutre : le caissier le lit face au client (loi 22/068, art. 37 et 93 ; Instr. BCC 15, art. 40 ; registre T249). Comme le serveur.
     throw new ErreurMetier("Opération à faire autoriser par le responsable de l'agence avant de la passer.");
 }
-function controlerGel(tid: number) {
+// Loi 22/068, art. 169 (réécrit par la loi 25/048) et art. 170 : paiements autorisés pendant le gel, qui reste en vigueur (art. 160 ; registre T308)
+const FONDEMENTS_GEL: Record<AutorisationGel["fondement"], string> = { art169_al1: "Art. 169, al. 1 : paiement ou restitution à un tiers",
+  art169_al2: "Art. 169, al. 2 : paiement dû par un contrat antérieur", art170: "Art. 170 : somme mensuelle" };
+/** Art. 169 : le montant autorisé moins ce qui en a été payé ; art. 170 : la somme du mois civil de la journée moins ce qui en a été pris */
+const resteAutorisation = (a: AutorisationGel, jour: string) =>
+  a.montant - a.usages.filter((x) => a.fondement !== "art170" || x.jour.slice(0, 7) === jour.slice(0, 7)).reduce((t, x) => t + x.montant, 0);
+/** Aucune somme ne sort des comptes d'un client gelé, sauf dans le reste d'une autorisation en cours dans la devise (art. 169 et 170) : elle est rendue */
+function controlerGel(tid: number, montant?: number, devise?: string, jour?: string): AutorisationGel | null {
   const g = E.gels.find((x) => x.tiersId === tid && !x.leveLe);
+  if (!g) return null;
+  let depasse: [number, AutorisationGel] | null = null;
+  if (montant && montant > 0 && devise) {
+    const j = jour ?? jourConformite();
+    const restes = (g.autorisations ?? []).filter((a) => a.devise === devise && a.decideLe <= j && (!a.finLe || a.finLe >= j)).map((a) => [resteAutorisation(a, j), a] as [number, AutorisationGel]);
+    const a = restes.find(([r]) => r >= montant)?.[1];
+    if (a) return a;
+    depasse = restes.reduce<[number, AutorisationGel] | null>((m, x) => (!m || x[0] > m[0] ? x : m), null);
+  }
   // A14 : la tentative reste au journal de sécurité (loi 22/068, art. 162, al. 2). Comme le serveur (gel.controler_gel).
-  if (g) { const u = E.utilisateurs.find((x) => x.id === E.session); noterSecurite("fonds_geles", u?.login ?? "", u?.id ?? null,
-    `Client ${E.tiers.find((x) => x.id === tid)?.numero ?? ""} ; décision ${g.decisionReference} du ${fr(g.decisionLe)}`); }
-  if (g) throw new ErreurMetier(`Avoirs gelés : aucune somme ne sort des comptes de ce client (décision ${g.decisionReference} du ${fr(g.decisionLe)}). Loi 22/068, art. 158 bis ; loi 22/069, art. 73.`);
+  const u = E.utilisateurs.find((x) => x.id === E.session);
+  noterSecurite("fonds_geles", u?.login ?? "", u?.id ?? null, `Client ${E.tiers.find((x) => x.id === tid)?.numero ?? ""} ; décision ${g.decisionReference} du ${fr(g.decisionLe)}`);
+  if (depasse) throw new ErreurMetier(`Avoirs gelés : le montant dépasse le reste autorisé (${montantLisible(Math.max(depasse[0], 0), devise!)}), décision ${depasse[1].reference} du ${fr(depasse[1].decideLe)} (loi 22/068, art. ${depasse[1].fondement === "art170" ? "170" : "169"}).`);
+  throw new ErreurMetier(`Avoirs gelés : aucune somme ne sort des comptes de ce client (décision ${g.decisionReference} du ${fr(g.decisionLe)}). Loi 22/068, art. 158 bis ; loi 22/069, art. 73.`);
 }
-const vueGel = (g: GelAvoirs) => { const t = E.tiers.find((x) => x.id === g.tiersId)!; return { ...g, membre: t.numero, client: titulaire(t), sourceLibelle: SOURCES_GEL[g.source],
-  gelePar: nomUtilisateur(g.gelePar), levePar: nomUtilisateur(g.levePar ?? undefined) }; };
+const vueGel = (g: GelAvoirs) => { const t = E.tiers.find((x) => x.id === g.tiersId)!, jour = jourConformite();
+  return { ...g, membre: t.numero, client: titulaire(t), sourceLibelle: SOURCES_GEL[g.source], gelePar: nomUtilisateur(g.gelePar), levePar: nomUtilisateur(g.levePar ?? undefined),
+    autorisations: (g.autorisations ?? []).map(({ usages: _u, ...a }) => ({ ...a, fondementLibelle: FONDEMENTS_GEL[a.fondement], reste: Math.max(resteAutorisation({ ...a, usages: _u }, jour), 0),
+      saisiPar: nomUtilisateur(a.saisiPar) })) }; };
 const gels = {
   lister(statut = "actifs") { lectureAdmin(["SC01"]); return E.gels.filter((g) => statut === "actifs" ? !g.leveLe : statut === "leves" ? !!g.leveLe : true).sort((a, b) => b.geleLe.localeCompare(a.geleLe) || b.id - a.id).map(vueGel); },
   /** Sans délai ni notification préalable au client (art. 158 bis) */
@@ -6130,13 +6154,30 @@ const gels = {
     if (!DATE_ISO.test(d.date ?? "") || !(d.reference ?? "").trim()) throw new ErreurMetier("À remplir : date et référence de l'information.");
     g.informeLe = d.date; g.referenceInformation = d.reference.trim(); enregistrer(); return vueGel(g);
   },
-  /** La levée suit une décision de l'autorité (art. 121, 169) */
+  /** La levée suit une décision de l'autorité (art. 121, 158 bis). L'art. 169 fonde un paiement pendant le gel, pas une levée : autoriser() */
   lever(id: number, d: { date: string; reference: string }) {
     const u = exiger();
     const g = E.gels.find((x) => x.id === id); if (!g) throw new ErreurMetier("Gel introuvable.");
     if (g.leveLe) throw new ErreurMetier("Gel déjà levé.");
     if (!DATE_ISO.test(d.date ?? "") || !(d.reference ?? "").trim()) throw new ErreurMetier("À remplir : date et référence de la décision de levée.");
     g.leveLe = d.date; g.referenceLevee = d.reference.trim(); g.levePar = u.id; enregistrer(); return vueGel(g);
+  },
+  /** Art. 169 (Ministre ayant les finances) et art. 170 (Comité national de mise en œuvre des sanctions financières ciblées) : le gel reste en vigueur
+   *  (art. 160) ; un débit passe dans le reste de l'autorisation. Le bénéficiaire est exigé pour l'art. 169. Comme le serveur (gel.autoriser). */
+  autoriser(id: number, d: { fondement?: string; reference?: string; decideLe?: string; montant?: number | null; devise?: string; beneficiaire?: string; finLe?: string }) {
+    const u = exiger();
+    const g = E.gels.find((x) => x.id === id); if (!g) throw new ErreurMetier("Gel introuvable.");
+    if (g.leveLe) throw new ErreurMetier("Gel levé : aucune autorisation à noter.");
+    const fondement = d.fondement ?? "", ref = (d.reference ?? "").trim(), date = (d.decideLe ?? "").trim(), devise = (d.devise ?? "").trim(), benef = (d.beneficiaire ?? "").trim(),
+      fin = (d.finLe ?? "").trim(), m = d.montant;
+    const manque = ([[fondement in FONDEMENTS_GEL, "Fondement"], [ref, "Référence de la décision"], [DATE_ISO.test(date), "Date de la décision"],
+      [Number.isInteger(m) && (m ?? 0) > 0, "Montant"], [E.devises.some((x) => x.code === devise), "Devise"], [benef || fondement === "art170", "Bénéficiaire"]] as const).filter(([v]) => !v).map(([, n]) => n);
+    if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
+    if (fin && (!DATE_ISO.test(fin) || fin < date)) throw new ErreurMetier("Date de fin : le jour de la décision ou après.");
+    const toutes = E.gels.flatMap((x) => x.autorisations ?? []);
+    (g.autorisations ??= []).push({ id: Math.max(0, ...toutes.map((x) => x.id)) + 1, fondement: fondement as AutorisationGel["fondement"], reference: ref, decideLe: date,
+      montant: m!, devise, beneficiaire: benef, finLe: fin, saisiPar: u.id, usages: [] });
+    enregistrer(); return vueGel(g);
   },
 };
 // ---------- A11 : reporting LCB-FT mensuel à la BCC (Instr. BCC 15, art. 95, b ; annexe DSIF, codes LAB). Mêmes règles que noyau/reporting_lcb.py. ----------
@@ -7080,6 +7121,7 @@ const conformite = {
   geler: (d: Parameters<typeof gels.geler>[0]) => gels.geler(d),
   informerGel: (id: number, d: { date: string; reference: string }) => gels.informer(id, d),
   leverGel: (id: number, d: { date: string; reference: string }) => gels.lever(id, d),
+  autoriserGel: (id: number, d: Parameters<typeof gels.autoriser>[1]) => gels.autoriser(id, d),
   listesGel: () => listesGel.lire(),
   importerListeGel: (d: Parameters<typeof listesGel.importer>[0]) => listesGel.importer(d),
   rapprocherListesGel: () => { exiger(); return { correspondances: rapprocherGel() }; },

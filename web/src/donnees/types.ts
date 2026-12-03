@@ -309,7 +309,11 @@ export interface ReversementRetenue { id: number; annee: number; mois: number; r
 export interface LettreInactivite { id: number; compteId: number; derniereOperation: string; envoyeeLe: string; reference: string; noteePar: number }
 /** Écart E10 : gel des avoirs (loi 22/068, art. 158 bis ; loi 22/069, art. 71 à 77) */
 export interface GelAvoirs { id: number; tiersId: number; source: "onu" | "conasafic" | "bcc" | "judiciaire"; decisionReference: string; decisionLe: string; motif: string;
-  gelePar: number; geleLe: string; informeLe: string; referenceInformation: string; leveLe: string; referenceLevee: string; levePar: number | null }
+  gelePar: number; geleLe: string; informeLe: string; referenceInformation: string; leveLe: string; referenceLevee: string; levePar: number | null;
+  autorisations?: AutorisationGel[] }
+/** Loi 22/068, art. 169 (Ministre ayant les finances) et art. 170 (somme mensuelle du CONASAFIC) : paiement autorisé pendant le gel (registre T308) */
+export interface AutorisationGel { id: number; fondement: "art169_al1" | "art169_al2" | "art170"; reference: string; decideLe: string; montant: number; devise: string;
+  beneficiaire: string; finLe: string; saisiPar: number; usages: { ecritureId: number; montant: number; jour: string }[] }
 /** Écart E09 : analyse d'une alerte (Instr. BCC 15, art. 36) ; cle = « écriture:rang » */
 export interface AnalyseAtypique { cle: string; criteres: string[]; conclusion: "justifiee" | "atypique"; analyse: string; analysePar: number; analyseLe: string; declareLe: string; reference: string;
   origineFonds?: string; destinationFonds?: string; objet?: string; acteurs?: string }   // Instr. BCC 15, art. 61, al. 3, art. 62 et 63 : examen renforcé de l'opération conclue atypique

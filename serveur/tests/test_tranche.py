@@ -7813,3 +7813,58 @@ def test_gel_echeances_art164(clients, journee):
     with pytest.raises(ErreurMetier, match="Avoirs gelés"):
         controler_lignes([{**entre[0]}, {"compte": "433", "sens": "C", "devise": "CDF", "montant": 1000}], u, "dat_echeance")
     assert balance_equilibree(clients["compta"]) and g["id"]
+
+
+def test_gel_autorisations_art169_170(clients, journee):
+    """Loi 22/068, art. 169 (réécrit par la loi 25/048) et art. 170 : paiements autorisés pendant le gel, qui reste en vigueur (art. 160).
+    Art. 170 : somme mensuelle, par mois civil ; art. 169 : montant unique, au bénéficiaire nommé. Registre T308."""
+    import uuid
+    from datetime import date
+    from noyau.bd import ErreurMetier, valeur
+    from noyau.gel import controler_gel
+    from noyau.services import charger_utilisateur, nouvelle_piece, poster
+    j, _ = journee
+    caisse, conf, agent = clients["caisse"], clients["conf"], clients["agent"]
+    usd, mwamba, kalala = C("0412-000318-01"), C("0412-000319-01"), T("0412-000318")
+    assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": usd, "montant": 200000, "coupures": {"100": 20}, "mandataire": ""}, **H).status_code == 200
+    g = conf.post("/api/conformite/gels", {"membre": "0412-000318", "source": "conasafic", "decisionReference": "CONASAFIC/2026/033", "decisionLe": "2026-11-05",
+                                           "motif": "Inscription sur la liste nationale"}, **H).json()
+    retrait = lambda m, coupures: caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": usd, "montant": m, "coupures": coupures}, **H)
+    # sans autorisation : rien ne sort
+    r = retrait(10000, {"100": 1})
+    assert r.status_code == 422 and "aucune somme ne sort" in r.json()["message"], r.content
+    url = f"/api/conformite/gels/{g['id']}/autorisations"
+    a170 = {"fondement": "art170", "reference": "CONASAFIC/2026/040", "decideLe": "2026-11-05", "montant": 20000, "devise": "USD"}
+    assert agent.post(url, a170, **H).status_code == 403
+    assert "Montant" in conf.post(url, {**a170, "montant": 0}, **H).json()["message"]
+    assert "Bénéficiaire" in conf.post(url, {**a170, "fondement": "art169_al1"}, **H).json()["message"]
+    v = conf.post(url, a170, **H).json()
+    assert v["leveLe"] == "" and [(a["fondementLibelle"], a["reste"]) for a in v["autorisations"]] == [("Art. 170 : somme mensuelle", 20000)]
+    # art. 170 : 200 USD par mois ; 150 passent, puis 100 sont refusés (reste 50)
+    assert retrait(15000, {"100": 1, "50": 1}).status_code == 200
+    r = retrait(10000, {"100": 1})
+    assert r.status_code == 422 and "dépasse le reste autorisé (50 USD)" in r.json()["message"], r.content
+    # le mois civil suivant, la somme mensuelle est de nouveau entière
+    u = charger_utilisateur(valeur("select id from utilisateur where login = 'engalula'"))
+    assert controler_gel(kalala, u, 15000, "USD", "2026-12-01")["fondement"] == "art170"
+    with pytest.raises(ErreurMetier, match="dépasse le reste autorisé"):
+        controler_gel(kalala, u, 25000, "USD", "2026-12-01")
+    # art. 169, al. 2 : un paiement de 500 USD dû par un contrat antérieur, au bénéficiaire nommé ; puis plus rien au-delà des restes
+    v = conf.post(url, {"fondement": "art169_al2", "reference": "MINFIN/2026/007", "decideLe": "2026-11-05", "montant": 50000, "devise": "USD",
+                        "beneficiaire": "Mwamba Kabila"}, **H).json()
+    compta = charger_utilisateur(valeur("select id from utilisateur where login = 'plumbala'"))
+
+    def virer(m):
+        return poster(compta, journal="OD", journee_id=j["id"], libelle="Paiement autorisé", piece=nouvelle_piece(compta, "OD", date.fromisoformat(j["date"])),
+                      evenement="operation_comptable", cle=str(uuid.uuid4()), valide_par=compta["id"],
+                      lignes_ecr=[{"compte": "330", "contrat": f"depot:{usd}", "sens": "D", "devise": "USD", "montant": m},
+                                  {"compte": "330", "contrat": f"depot:{mwamba}", "sens": "C", "devise": "USD", "montant": m}])
+    eid = virer(50000)
+    assert ident("select count(*) from autorisation_gel_usage u join autorisation_gel a on a.id = u.autorisation_id where u.ecriture_id = %s and a.fondement = 'art169_al2'",
+                 (eid,)) == 1
+    with pytest.raises(ErreurMetier, match="dépasse le reste autorisé"):
+        virer(6000)
+    # le gel reste en vigueur ; chaque autorisation montre son reste
+    v = conf.get("/api/conformite/gels", **H).json()[0]
+    assert v["leveLe"] == "" and [(a["fondement"], a["reste"]) for a in v["autorisations"]] == [("art170", 5000), ("art169_al2", 0)]
+    assert balance_equilibree(clients["compta"])

@@ -3209,6 +3209,11 @@ def gels_lever(request, gid: int, corps: dict = Body(...)):
     return gel.lever(u(request), gid, corps)
 
 
+@api.post("/conformite/gels/{gid}/autorisations")
+def gels_autoriser(request, gid: int, corps: dict = Body(...)):
+    return gel.autoriser(u(request), gid, corps)
+
+
 @api.get("/epargne/inactifs")
 def inactifs_lister(request, statut: str = ""):
     return ina.comptes(u(request), statut)

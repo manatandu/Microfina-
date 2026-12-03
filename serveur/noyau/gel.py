@@ -13,17 +13,59 @@ def gel_actif(tid: int) -> dict | None:
     return une("select * from gel_avoirs where tiers_id = %s and leve_le is null", (tid,))
 
 
-def controler_gel(tid: int, u: dict | None = None) -> None:
-    """Aucune somme ne sort des comptes d'un client gelé (loi 22/068, art. 158 bis ; loi 22/069, art. 73).
-    A14 : la tentative est gardée au journal de sécurité, hors de la transaction refusée (art. 162, al. 2)."""
+def _jour_de(u: dict | None) -> str:
+    if u:
+        from .conformite import _jour
+        return str(_jour(u))
+    return valeur("select jour_agence()::text")
+
+
+# Loi 22/068, art. 169 (réécrit par la loi 25/048) et art. 170 : paiements autorisés pendant le gel, qui reste en vigueur (art. 160 ; registre T308)
+FONDEMENTS = {"art169_al1": "Art. 169, al. 1 : paiement ou restitution à un tiers", "art169_al2": "Art. 169, al. 2 : paiement dû par un contrat antérieur",
+              "art170": "Art. 170 : somme mensuelle"}
+
+
+def reste_autorisation(a: dict, jour) -> int:
+    """Art. 169 : le montant autorisé moins ce qui en a été payé ; art. 170 : la somme du mois civil de la journée moins ce qui en a été pris"""
+    if a["fondement"] == "art170":
+        pris = valeur("""select coalesce(sum(montant), 0) from autorisation_gel_usage where autorisation_id = %s
+                         and date_trunc('month', jour) = date_trunc('month', %s::date)""", (a["id"], jour))
+    else:
+        pris = valeur("select coalesce(sum(montant), 0) from autorisation_gel_usage where autorisation_id = %s", (a["id"],))
+    return a["montant"] - int(pris)
+
+
+def autorisations_en_cours(gid: int, devise: str, jour) -> list[dict]:
+    return lignes("""select * from autorisation_gel where gel_id = %s and devise = %s and decide_le <= %s and (fin_le is null or fin_le >= %s)
+                     order by id for update""", (gid, devise, jour, jour))
+
+
+def controler_gel(tid: int, u: dict | None = None, montant: int | None = None, devise: str | None = None, jour=None) -> dict | None:
+    """Aucune somme ne sort des comptes d'un client gelé (loi 22/068, art. 158 bis ; loi 22/069, art. 73), sauf dans le reste d'une autorisation
+    en cours dans la devise (art. 169 et 170) : elle est rendue, pour noter l'usage avec l'écriture. A14 : la tentative refusée est gardée au journal
+    de sécurité, hors de la transaction refusée (art. 162, al. 2)."""
     g = gel_actif(tid)
-    if g:
-        from .securite import noter
-        numero = une("select numero from tiers where id = %s", (tid,))["numero"]
-        noter("fonds_geles", login=(u or {}).get("login", ""), utilisateur_id=(u or {}).get("id"),
-              detail=f"Client {numero} ; décision {g['decision_reference']} du {g['decision_le'].strftime('%d/%m/%Y')}")
-        raise ErreurMetier(f"Avoirs gelés : aucune somme ne sort des comptes de ce client (décision {g['decision_reference']} du "
-                           f"{g['decision_le'].strftime('%d/%m/%Y')}). Loi 22/068, art. 158 bis ; loi 22/069, art. 73.")
+    if not g:
+        return None
+    depasse = None
+    if montant and montant > 0 and devise:
+        jour = jour or _jour_de(u)
+        restes = [(reste_autorisation(a, jour), a) for a in autorisations_en_cours(g["id"], devise, jour)]
+        a = next((a for r, a in restes if r >= montant), None)
+        if a:
+            return a
+        depasse = max(restes, key=lambda x: x[0]) if restes else None
+    from .securite import noter
+    numero = une("select numero from tiers where id = %s", (tid,))["numero"]
+    noter("fonds_geles", login=(u or {}).get("login", ""), utilisateur_id=(u or {}).get("id"),
+          detail=f"Client {numero} ; décision {g['decision_reference']} du {g['decision_le'].strftime('%d/%m/%Y')}")
+    if depasse:
+        from .services import montant_lisible
+        r, a = depasse
+        raise ErreurMetier(f"Avoirs gelés : le montant dépasse le reste autorisé ({montant_lisible(max(r, 0), devise.strip())}), décision {a['reference']} du "
+                           f"{a['decide_le'].strftime('%d/%m/%Y')} (loi 22/068, art. {'170' if a['fondement'] == 'art170' else '169'}).")
+    raise ErreurMetier(f"Avoirs gelés : aucune somme ne sort des comptes de ce client (décision {g['decision_reference']} du "
+                       f"{g['decision_le'].strftime('%d/%m/%Y')}). Loi 22/068, art. 158 bis ; loi 22/069, art. 73.")
 
 
 # Loi 22/068, art. 164 : à l'échéance d'un DAT et à la fin d'un plan d'épargne (contrats nés avant le gel), les sommes dues sont versées sur les comptes
@@ -31,50 +73,60 @@ def controler_gel(tid: int, u: dict | None = None) -> None:
 VERSEMENTS_ART164 = ("dat_echeance", "plan_fin")
 
 
-def controler_lignes(lignes_ecr: list[dict], u: dict | None = None, evenement: str | None = None) -> None:
+def controler_lignes(lignes_ecr: list[dict], u: dict | None = None, evenement: str | None = None, jour=None) -> list[tuple[int, int]]:
     """Appelé par poster : un débit sur un compte de dépôt ou sur les parts d'un client gelé est refusé, d'où qu'il vienne.
-    Seule exception (loi 22/068, art. 164) : l'échéance d'un DAT et la fin d'un plan d'épargne, quand la même écriture crédite au moins autant
-    les comptes de dépôt du même client, dans la même devise : les sommes restent sur ses comptes gelés. Tout autre débit reste refusé,
-    virement entre ses propres comptes compris."""
+    Exceptions : (1) loi 22/068, art. 164 : l'échéance d'un DAT et la fin d'un plan d'épargne, quand la même écriture crédite au moins autant
+    les comptes de dépôt du même client, dans la même devise : les sommes restent sur ses comptes gelés ; (2) art. 169 et 170 : la somme qui sort
+    des comptes et des parts du client, dans une devise, tient dans le reste d'une autorisation en cours. Tout autre débit reste refusé, virement
+    entre ses propres comptes compris. Rend les usages d'autorisation à noter avec l'écriture : [(autorisation, montant)]."""
     tiers_du = lambda c: (une("select tiers_id from compte_depot where id = %s", (int(c[6:]),)) or {}).get("tiers_id")
-    net: dict[tuple[int, str], int] = {}
-    if evenement in VERSEMENTS_ART164:
-        for l in lignes_ecr:
-            c = str(l.get("contrat") or "")
-            t = tiers_du(c) if c.startswith("depot:") else None
-            if t:
-                net[(t, l["devise"])] = net.get((t, l["devise"]), 0) + (l["montant"] if l["sens"] == "C" else -l["montant"])
+    sortie: dict[tuple[int, str], int] = {}
+    debites: list[tuple[int, str]] = []
     for l in lignes_ecr:
         c = str(l.get("contrat") or "")
-        if l["sens"] != "D":
+        t = tiers_du(c) if c.startswith("depot:") else int(c[6:]) if c.startswith("parts:") else None
+        if not t:
             continue
-        from .soupcons import controler_attente     # P9 : opération soupçonnée, en attente de la déclaration (Instr. BCC 15, art. 36, 4e tiret)
-        if c.startswith("depot:"):
-            t = tiers_du(c)
-            if t:
-                if net.get((t, l["devise"]), -1) < 0:
-                    controler_gel(t, u)
-                controler_attente(t)
-        elif c.startswith("parts:"):
-            controler_gel(int(c[6:]), u)
-            controler_attente(int(c[6:]))
+        k = (t, l["devise"])
+        sortie[k] = sortie.get(k, 0) + (l["montant"] if l["sens"] == "D" else -l["montant"])
+        if l["sens"] == "D" and k not in debites:
+            debites.append(k)
+    from .soupcons import controler_attente     # P9 : opération soupçonnée, en attente de la déclaration (Instr. BCC 15, art. 36, 4e tiret)
+    usages = []
+    for t, devise in debites:
+        s = sortie[(t, devise)]
+        if not (evenement in VERSEMENTS_ART164 and s <= 0):
+            a = controler_gel(t, u, s if s > 0 else None, devise, jour)
+            if a:
+                usages.append((a["id"], s))
+        controler_attente(t)
+    return usages
 
 
-def vue(g: dict) -> dict:
+def vue_autorisation(a: dict, jour) -> dict:
+    from .services import nom_utilisateur
+    return {"id": a["id"], "fondement": a["fondement"], "fondementLibelle": FONDEMENTS[a["fondement"]], "reference": a["reference"], "decideLe": a["decide_le"].isoformat(),
+            "montant": a["montant"], "devise": a["devise"].strip(), "beneficiaire": a["beneficiaire"] or "", "finLe": a["fin_le"].isoformat() if a["fin_le"] else "",
+            "reste": max(reste_autorisation(a, jour), 0), "saisiPar": nom_utilisateur(a["saisi_par"])}
+
+
+def vue(g: dict, u: dict | None = None) -> dict:
     from .services import nom_utilisateur, titulaire
     t = une("select numero from tiers where id = %s", (g["tiers_id"],))
+    jour = _jour_de(u)
     return {"id": g["id"], "tiersId": g["tiers_id"], "membre": t["numero"], "client": titulaire(g["tiers_id"]), "source": g["source"], "sourceLibelle": SOURCES[g["source"]],
             "decisionReference": g["decision_reference"], "decisionLe": g["decision_le"].isoformat(), "motif": g["motif"], "gelePar": nom_utilisateur(g["gele_par"]),
             "geleLe": g["gele_le"].isoformat(), "informeLe": g["informe_le"].isoformat() if g["informe_le"] else "", "referenceInformation": g["reference_information"] or "",
             "leveLe": g["leve_le"].isoformat() if g["leve_le"] else "", "referenceLevee": g["reference_levee"] or "",
-            "levePar": nom_utilisateur(g["leve_par"]) if g["leve_par"] else ""}
+            "levePar": nom_utilisateur(g["leve_par"]) if g["leve_par"] else "",
+            "autorisations": [vue_autorisation(a, jour) for a in lignes("select * from autorisation_gel where gel_id = %s order by id", (g["id"],))]}
 
 
 def lister(u: dict, statut: str = "actifs") -> list[dict]:
     from .services import exiger
     exiger(u)
     cond = {"actifs": "and leve_le is null", "leves": "and leve_le is not null"}.get(statut, "")
-    return [vue(g) for g in lignes(f"select * from gel_avoirs where institution_id = %s {cond} order by gele_le desc, id desc", (u["institution_id"],))]
+    return [vue(g, u) for g in lignes(f"select * from gel_avoirs where institution_id = %s {cond} order by gele_le desc, id desc", (u["institution_id"],))]
 
 
 def geler(u: dict, d: dict) -> dict:
@@ -95,7 +147,7 @@ def geler(u: dict, d: dict) -> dict:
     from .conformite import _jour
     gid = une("""insert into gel_avoirs (institution_id, tiers_id, source, decision_reference, decision_le, motif, gele_par, gele_le)
                  values (%s, %s, %s, %s, %s, %s, %s, %s) returning id""", (u["institution_id"], t["id"], source, ref, date_, motif, u["id"], _jour(u)))["id"]
-    return vue(une("select * from gel_avoirs where id = %s", (gid,)))
+    return vue(une("select * from gel_avoirs where id = %s", (gid,)), u)
 
 
 def _gel(u: dict, gid: int) -> dict:
@@ -117,11 +169,11 @@ def informer(u: dict, gid: int, d: dict) -> dict:
     if not DATE.match(date_) or not ref:
         raise ErreurMetier("À remplir : date et référence de l'information.")
     executer("update gel_avoirs set informe_le = %s, reference_information = %s where id = %s", (date_, ref, gid))
-    return vue(_gel(u, gid))
+    return vue(_gel(u, gid), u)
 
 
 def lever(u: dict, gid: int, d: dict) -> dict:
-    """La levée suit une décision de l'autorité (radiation, mainlevée, autorisation du Ministre : art. 121, 169)"""
+    """La levée suit une décision de l'autorité (radiation, mainlevée : art. 121, 158 bis). L'art. 169 fonde un paiement pendant le gel, pas une levée : autoriser()"""
     from .services import exiger
     exiger(u)
     d = d if isinstance(d, dict) else {}
@@ -132,7 +184,30 @@ def lever(u: dict, gid: int, d: dict) -> dict:
     if not DATE.match(date_) or not ref:
         raise ErreurMetier("À remplir : date et référence de la décision de levée.")
     executer("update gel_avoirs set leve_le = %s, reference_levee = %s, leve_par = %s where id = %s", (date_, ref, u["id"], gid))
-    return vue(_gel(u, gid))
+    return vue(_gel(u, gid), u)
+
+
+def autoriser(u: dict, gid: int, d: dict) -> dict:
+    """Art. 169 (Ministre ayant les finances dans ses attributions) et art. 170 (Comité national de mise en œuvre des sanctions financières ciblées) :
+    le gel reste en vigueur (art. 160) ; un débit passe dans le reste de l'autorisation. Le bénéficiaire est exigé pour l'art. 169 (tiers payé)."""
+    from .services import exiger
+    exiger(u)
+    d = d if isinstance(d, dict) else {}
+    g = _gel(u, gid)
+    if g["leve_le"]:
+        raise ErreurMetier("Gel levé : aucune autorisation à noter.")
+    fondement, ref, date_ = str(d.get("fondement") or ""), str(d.get("reference") or "").strip(), str(d.get("decideLe") or "").strip()
+    devise, benef, fin, m = str(d.get("devise") or "").strip(), str(d.get("beneficiaire") or "").strip(), str(d.get("finLe") or "").strip(), d.get("montant")
+    montant_ok = isinstance(m, int) and not isinstance(m, bool) and m > 0
+    manque = [n for v, n in ((fondement in FONDEMENTS, "Fondement"), (ref, "Référence de la décision"), (DATE.match(date_), "Date de la décision"), (montant_ok, "Montant"),
+                             (devise and valeur("select 1 from devise where code = %s", (devise,)), "Devise"), (benef or fondement == "art170", "Bénéficiaire")) if not v]
+    if manque:
+        raise ErreurMetier("À remplir : " + ", ".join(manque) + ".")
+    if fin and (not DATE.match(fin) or fin < date_):
+        raise ErreurMetier("Date de fin : le jour de la décision ou après.")
+    executer("""insert into autorisation_gel (gel_id, fondement, reference, decide_le, montant, devise, beneficiaire, saisi_par, fin_le)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", (gid, fondement, ref, date_, m, devise, benef or None, u["id"], fin or None))
+    return vue(_gel(u, gid), u)
 
 
 # ---------- A13 : listes de désignation et rapprochement (confrontation du 21/11/2026) ----------

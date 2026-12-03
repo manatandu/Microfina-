@@ -90,7 +90,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/conformite/ppe/\d+(/information)?", ["SC01"]),
     (r"/conformite/profils/\d+(/approbation)?", ["SC01"]),
     (r"/conformite/atypiques/(criteres|analyses|declarations)", ["SC01"]),
-    (r"/conformite/gels(/\d+/(information|levee))?", ["SC01"]),
+    (r"/conformite/gels(/\d+/(information|levee|autorisations))?", ["SC01"]),
     (r"/conformite/(listes-gel(/rapprochement)?|correspondances-gel/\d+)", ["SC01"]),
     (r"/conformite/reporting-mensuel", ["SC01"]),
     (r"/conformite/systematiques/declarations", ["SC01"]),
