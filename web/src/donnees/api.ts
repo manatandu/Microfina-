@@ -4768,7 +4768,7 @@ const provisions = {
       const g = degreCible(l);
       return { id: c.id, numero: c.numero, client: titulaire(E.tiers.find((t) => t.id === c.tiersId)!), montant: c.montant, devise: c.devise, dateDeblocage: c.debloqueLe,
         capitalRestant: l.capitalRestant, joursRetard: l.joursRetard, degre: String(fixeCredit("degres")[g - 1]!.libelle) + (l.assimile ? " (assimilé)" : ""), tranche: g - 1, taux: tauxProvision(g),
-        provisionRequise: Math.floor(l.capitalRestant * tauxProvision(g) / 100), provision: c.provision ?? 0, statut: c.statut, irrecuperable: l.classe === "irrecuperable" };
+        provisionRequise: Math.floor(l.capitalRestant * tauxProvision(g) / 100), provision: c.provision ?? 0, statut: c.statut, irrecuperable: l.degre === fixeCredit("degres").length };
     });
   },
   provisionner(p: { date?: string; credits?: unknown[] }, tout = false) {
@@ -4798,7 +4798,7 @@ const provisions = {
     for (const i of ids) {
       const l = par.get(i);
       if (!l) throw new ErreurMetier("Crédit absent de la balance âgée de cette date.");
-      if (l.classe !== "irrecuperable") throw new ErreurMetier(`Crédit ${E.credits.find((x) => x.id === i)!.numero} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).`);
+      if (l.degre !== fixeCredit("degres").length) throw new ErreurMetier(`Crédit ${E.credits.find((x) => x.id === i)!.numero} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).`);
     }
     for (const i of ids) {
       const c = E.credits.find((x) => x.id === i)!, l = par.get(i)!;
@@ -9415,7 +9415,7 @@ function controlesFin(a: number, m: number | null) {
       const retard = [...new Set(bl.filter((l) => l.joursRetard > 0).map((l) => E.tiers.find((t) => t.id === l.tiersId)).filter((t) => t && (t.apparente === "administrateur" || t.apparente === "dirigeant")).map((t) => t!.numero))].sort();
       ajouter("Membres des organes sans créance en retard", retard.length === 0, `En retard de remboursement (Instr. BCC 41, art. 21) : ${retard.join(", ")}`);
     }
-    if (!m) { const irr = bl.filter((l) => l.classe === "irrecuperable").map((l) => E.credits.find((c) => c.id === l.creditId)!.numero);
+    if (!m) { const irr = bl.filter((l) => l.degre === fixeCredit("degres").length).map((l) => E.credits.find((c) => c.id === l.creditId)!.numero);   // prorogé et contentieux compris
       ajouter("Crédits irrécupérables passés en perte", irr.length === 0, `À passer en perte au 31 décembre (Instr. BCC 003, art. 9 et 10) : ${irr.join(", ")}`); }
   }
   const reste = E.depotsTerme.filter((x) => x.statut === "valide" && x.dateDepot <= fin).reduce((s, x) => s + Math.max(couruDat(x, fin) - (x.interetsCourus ?? 0), 0), 0);

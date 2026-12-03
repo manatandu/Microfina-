@@ -9,7 +9,7 @@ Montant prêt, Date déblocage, Capital Restant…). Le manuel n'a pas de texte 
 - Provision : capital restant × taux de la tranche (S21-1 ; Instr. BCC 003, art. 12), au compte 380 de la tranche ; hausse : dotation 6902 ; baisse :
   reprise 7902 (PCCI, comptes 38, 690, 790).
 - Radier par anticipation : seulement un crédit irrécupérable, et seulement au 31 décembre, clôture du bilan (Instr. BCC 003, art. 9 et 10 ; CR-18) ;
-  perte 6910 (couverte par la provision) et 6911 (le reste), reprise de la provision ; suivi en hors bilan : 0612 contre 096 (PCCI, hors bilan, 06 et 096)."""
+  irrécupérable : plus de 12 mois de retard, quelle que soit sa classe (prorogé, contentieux compris : leur degré porte le retard) ; perte 6910 (couverte par la provision) et 6911 (le reste), reprise de la provision ; suivi en hors bilan : 0612 contre 096 (PCCI, hors bilan, 06 et 096)."""
 import uuid
 from datetime import date
 
@@ -75,7 +75,7 @@ def charger(u, p) -> list[dict]:
                     "dateDeblocage": l["debloque_le"].isoformat(), "capitalRestant": l["capital_restant"], "joursRetard": l["jours_retard"],
                     "degre": DEGRES[g - 1]["libelle"] + (" (assimilé)" if l["assimile"] else ""), "tranche": g - 1, "taux": taux(g),
                     "provisionRequise": l["capital_restant"] * taux(g) // 100, "provision": l["provision"], "statut": l["statut"],
-                    "irrecuperable": l["classe"] == "irrecuperable"})
+                    "irrecuperable": l["degre"] == len(DEGRES)})
     return out
 
 
@@ -225,7 +225,7 @@ def radier(u, p) -> dict:
         l = par_credit.get(i)
         if not l:
             raise ErreurMetier("Crédit absent de la balance âgée de cette date.")
-        if l["classe"] != "irrecuperable":
+        if l["degre"] != len(DEGRES):                                 # plus de 12 mois de retard, prorogé et contentieux compris (art. 9)
             n = valeur("select numero from credit where id = %s", (i,))
             raise ErreurMetier(f"Crédit {n} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).")
     for i in ids:

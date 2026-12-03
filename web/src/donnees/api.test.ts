@@ -3536,6 +3536,28 @@ describe("journée de guichet", () => {
     await expect(api.provisions.radier({ date: j, credits: [cid] })).rejects.toThrow("31 décembre");
   });
 
+  it("prorogé ou contentieux de plus de 12 mois de retard : irrécupérable, signalé à la clôture annuelle et passé en perte au 31 décembre (Conformité C2, V033-4 ; Instr. BCC 003, art. 9 et 10), comme le serveur", async () => {
+    const cid = await creditDebloque({ ...PRODUIT_CREDIT, epargneValeur: 0 });
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, jo = (await api.journees.courante())!;
+    E.journees.find((x) => x.id === jo.id)!.date = "2026-12-31";
+    for (const e of c.echeancier) e.date = new Date(Date.parse(`${e.date}T00:00:00Z`) + 60 * 86400000).toISOString().slice(0, 10);   // échéancier en cours à jour
+    E.contentieux.push({ id: 1, creditId: cid, type: "judiciaire", ouvertLe: "2026-12-01", reference: "RC 1", observation: "", closLe: "", issue: "", ouvertPar: 4 });
+    await connecter("bkasongo");
+    const charger = async () => { await api.balanceAgee.lancer({ date: "2026-12-31" }); return (await api.provisions.charger("2026-12-31")).find((x) => x.id === cid)!; };
+    expect((await charger()).irrecuperable).toBe(false);
+    await expect(api.provisions.radier({ date: "2026-12-31", credits: [cid] })).rejects.toThrow("seul un crédit irrécupérable");
+    // prorogé : le retard se compte sur l'échéancier initial, impayé depuis le 01/12/2025
+    E.prorogations.push({ id: 1, creditId: cid, date: "2026-11-05", demandeLe: "2026-11-04", mois: 2, motif: "Essai", par: 4,
+      echeancierInitial: [{ rang: 1, date: "2025-12-01", capital: 1000000, interet: 25000 }, { rang: 2, date: "2026-01-01", capital: 1000000, interet: 25000 }] });
+    expect((await charger()).irrecuperable).toBe(true);
+    expect(E.balancesAgees.find((b) => b.date === "2026-12-31")!.lignes.find((x) => x.creditId === cid)!.classe).toBe("contentieux");
+    await connecter("plumbala");
+    expect((await api.finPeriode.apercuCloture({ exercice: 2026 })).controles.find((x) => x.libelle === "Crédits irrécupérables passés en perte")!.ok).toBe(false);
+    await connecter("bkasongo");
+    await api.provisions.radier({ date: "2026-12-31", credits: [cid] });
+    expect([c.statut, c.radieLe]).toEqual(["passe_en_perte", "2026-12-31"]);
+  });
+
   it("engagement par signature (S100, p. 121) : hors bilan 0012/090, frais au compte 727, garantie bloquée, plafond par client (Instr. BCC 002, art. 23 et 28 ; CR-22)", async () => {
     await journeeOuverte();
     await connecter("bkasongo");

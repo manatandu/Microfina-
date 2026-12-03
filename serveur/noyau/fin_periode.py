@@ -617,7 +617,7 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
             retard = sorted({organes[l["tiers_id"]] for l in bl if l["jours_retard"] > 0 and l["tiers_id"] in organes})
             ajouter("Membres des organes sans créance en retard", not retard, "En retard de remboursement (Instr. BCC 41, art. 21) : " + ", ".join(retard))
         if not mois:
-            irr = [valeur("select numero from credit where id = %s", (l["credit_id"],)) for l in bl if l["classe"] == "irrecuperable"]
+            irr = [valeur("select numero from credit where id = %s", (l["credit_id"],)) for l in bl if l["degre"] == len(DEGRES)]   # prorogé et contentieux compris
             ajouter("Crédits irrécupérables passés en perte", not irr, "À passer en perte au 31 décembre (Instr. BCC 003, art. 9 et 10) : " + ", ".join(irr))
     # Registre T273 : les membres des organes n'ont pas le statut de personne politiquement exposée ; s'ils l'acquièrent, ils démissionnent (Instr. BCC 41, art. 18)
     ppe = [r["numero"] for r in lignes("""select numero from tiers where institution_id = %s and apparente in ('administrateur', 'dirigeant') and personne_exposee

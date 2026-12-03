@@ -4939,6 +4939,48 @@ def test_provisions(clients, journee):
     assert balance_equilibree(agent)
 
 
+def test_perte_proroge_contentieux(clients, journee):
+    """Conformité C2 (V033-4) : un crédit prorogé ou contentieux de plus de 12 mois de retard est irrécupérable : la clôture annuelle le signale et il
+    passe en perte au 31 décembre (Instr. BCC 003, art. 4, 9 et 10) ; un contentieux de moins de 12 mois, non"""
+    from noyau.bd import executer, valeur
+    from noyau.fin_periode import controles
+    agent = clients["agent"]
+    solde = lambda n: ident("select coalesce(sum(case when l.sens = 'D' then l.montant_devise else -l.montant_devise end), 0) from ligne_ecriture l join compte c on c.id = l.compte_id where c.numero like %s", (n + '%',))
+    pr = credit_debloque(clients, journee, {**PRODUIT, "epargneValeur": 0})
+    ct = credit_debloque(clients, journee, {**PRODUIT, "numero": "L009", "epargneValeur": 0})
+    inst, uid = ident("select institution_id from credit where id = %s", (pr,)), valeur("select id from utilisateur limit 1")
+    executer("update journee_comptable set date_comptable = '2026-12-31' where id = %s", (journee[0]["id"],))
+    # Prorogé : nouvel échéancier à jour, échéancier initial impayé depuis le 01/12/2025
+    executer("update echeance set date_due = (date_due + interval '60 days')::date where credit_id = %s", (pr,))
+    ini = [{"rang": r, "date": f"2025-{m:02d}-01", "capital": c, "interet": i}
+           for r, m, c, i in ((1, 12, 1000000, 25000), (2, 12, 1000000, 25000))]
+    executer("""insert into credit_prorogation (credit_id, date_prorogation, demande_le, mois, motif, echeancier_initial, par)
+                values (%s, '2026-11-05', '2026-11-04', 2, 'Essai', %s, %s)""", (pr, json.dumps(ini), uid))
+    # Contentieux : dossier ouvert, échéances en retard de 40 jours
+    executer("update echeance set date_due = (date_due - interval '14 days')::date where credit_id = %s", (ct,))
+    executer("insert into credit_contentieux (credit_id, type, ouvert_le, reference, ouvert_par) values (%s, 'judiciaire', '2026-12-01', 'RC 1', %s)", (ct, uid))
+    lancer = lambda: agent.post("/api/credit/balance-agee", {"date": "2026-12-31"}, **H)
+    lancer()
+    ch = {x["id"]: x for x in agent.get("/api/credit/provisions", {"date": "2026-12-31"}, **H).json()}
+    assert (ch[pr]["irrecuperable"], ch[ct]["irrecuperable"]) == (True, False)
+    assert lignes_bd("select credit_id, classe, degre from balance_agee_ligne order by credit_id") == [(pr, "proroge", 7), (ct, "contentieux", 3)]
+    r = agent.post("/api/credit/provisions/radiation", {"date": "2026-12-31", "credits": [ct]}, **H)
+    assert r.status_code == 422 and "seul un crédit irrécupérable" in r.json()["message"]
+    executer("update echeance set date_due = (date_due - interval '400 days')::date where credit_id = %s", (ct,))   # plus de 12 mois de retard
+    lancer()
+    assert ident("select degre from balance_agee_ligne where credit_id = %s", (ct,)) == 7
+    k = next(x for x in controles({"institution_id": inst}, 2026, None) if x["libelle"] == "Crédits irrécupérables passés en perte")
+    num = lambda i: ident("select numero from credit where id = %s", (i,))
+    assert not k["ok"] and num(pr) in k["detail"] and num(ct) in k["detail"]
+    cap = ident("select sum(capital_restant) from balance_agee_ligne")
+    r = agent.post("/api/credit/provisions/radiation", {"date": "2026-12-31", "credits": [pr, ct]}, **H)
+    assert r.status_code == 200, r.content
+    assert lignes_bd("select statut from credit where id in (%s, %s)", (pr, ct)) == [("passe_en_perte",), ("passe_en_perte",)]
+    assert (solde("6910") + solde("6911"), solde("0612"), solde("39")) == (cap, cap, 0)
+    assert next(x for x in controles({"institution_id": inst}, 2026, None) if x["libelle"] == "Crédits irrécupérables passés en perte")["ok"]
+    assert balance_equilibree(agent)
+
+
 def test_engagement_signature(clients, journee):
     """S100 (p. 121) : engagement par signature en hors bilan (0012 contre 090), frais = montant × pourcentage + forfait prélevés sur le compte épargne
     (727), garantie saisie bloquée sur le compte garanti ; plafond par client avec les crédits (Instr. BCC 002, art. 23 et 28 ; CR-14, CR-22)"""
