@@ -2756,10 +2756,14 @@ describe("journée de guichet", () => {
     const E = _etat(), mw = E.tiers.find((t) => t.numero === "0412-000319")!.id, k2 = E.comptes.find((k) => k.numero === "0412-000319-02")!.id;
     await api.garanties.ajouter(cid, { type: "caution", cautionId: mw, compteId: k2, montant: 1000000, dateOperation: "2026-11-03" });
     const cr = async (t: string) => { await connecter("jpmukendi"); return (await api.centraleRisques.evenements("2026-01-01", "2026-11-05")).filter((x) => x.type === t).map((x) => [x.typeLibelle, x.date, x.montant]); };
-    expect(await cr("garantie")).toEqual([]);   // crédit pas encore autorisé
+    expect([await cr("garantie"), await cr("autorisation")]).toEqual([[], []]);   // crédit pas encore autorisé
     await connecter("lkabeya");
     await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" });
     expect(await cr("garantie")).toEqual([["Garantie constituée", "2026-11-05", 1000000]]);   // datée de l'autorisation, après son ajout
+    // Crédit autorisé dès le visa du service financier (Instr. BCC 05, annexe I, art. 3, 6° et art. 4, 2° ; registre T276)
+    expect(await cr("autorisation")).toEqual([["Crédit autorisé", "2026-11-05", E.credits.find((x) => x.id === cid)!.montant]]);
+    await api.centraleRisques.declarer({ evenements: [{ type: "autorisation", objetId: cid }], date: "2026-11-05", reference: "CR-AUT-1" });
+    expect((await api.centraleRisques.evenements("2026-11-05", "2026-11-05", "declare")).map((x) => x.referenceDeclaration)).toEqual(["CR-AUT-1"]);
     await connecter("engalula");
     await api.deblocage.encaisserFrais(cid);
     const net = (await api.deblocage.detail(cid)).retenues.net, s = (await api.caisses.duCaissier())!;
@@ -2781,6 +2785,16 @@ describe("journée de guichet", () => {
     expect((await cr("impaye"))[0]![1]).toBe("2026-10-28");   // date de l'échéancier initial
     await api.centraleRisques.declarer({ evenements: [{ type: "impaye", objetId: cid * 10000 + 2 }], date: "2026-11-05", reference: "CR-IMP-1" });
     await expect(api.centraleRisques.declarer({ evenements: [{ type: "impaye", objetId: cid * 10000 + 1 }], date: "2026-11-05", reference: "CR-IMP-2" })).rejects.toThrow("Événement inconnu");
+  });
+
+  it("Centrale des risques : un refus du service financier n'autorise rien, rien ne se déclare (registre T276), comme le serveur", async () => {
+    const cid = await creditMisEnPlace();
+    await connecter("lkabeya");
+    await api.visasCredit.viser(cid, "service_financier", { avis: "refuse", motif: "Garanties insuffisantes" });
+    expect(_etat().credits.find((x) => x.id === cid)!.statut).toBe("refuse");
+    await connecter("jpmukendi");
+    expect((await api.centraleRisques.evenements("2026-01-01", "2030-12-31")).filter((x) => x.type === "autorisation")).toEqual([]);
+    await expect(api.centraleRisques.declarer({ evenements: [{ type: "autorisation", objetId: cid }], date: "2026-11-05", reference: "CR-AUT-2" })).rejects.toThrow("Événement inconnu");
   });
 
   it("consulter un prêt (S95, p. 118 et 119) : situation et champs de la capture (S95-1 à S95-3)", async () => {

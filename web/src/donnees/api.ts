@@ -6292,7 +6292,7 @@ const litigieux = {
 const TYPES_CR: Record<string, string> = { octroi: "Octroi de crédit", remboursement: "Remboursement", engagement: "Engagement par signature", modification: "Client modifié",
   passage_en_perte: "Passage en perte", radiation: "Radiation (encours nul depuis trois ans)", prorogation: "Crédit prorogé", contentieux: "Crédit contentieux",
   fin_engagement: "Fin d'engagement par signature", impaye: "Échéance impayée", garantie: "Garantie constituée", liberation_garantie: "Garantie libérée",
-  nantissement: "Nantissement de matériel", liberation_nantissement: "Nantissement libéré", blocage_garantie: "Épargne bloquée en garantie" };
+  nantissement: "Nantissement de matériel", liberation_nantissement: "Nantissement libéré", blocage_garantie: "Épargne bloquée en garantie", autorisation: "Crédit autorisé" };
 const plusTroisAns = (d: string) => { const a = Number(d.slice(0, 4)) + 3, r = `${a}${d.slice(4)}`; return Number.isNaN(Date.parse(r)) || r.slice(5) === "02-29" && new Date(`${r}T00:00:00Z`).getUTCMonth() !== 1 ? `${a}-02-28` : r; };
 function radiationsCr(au: string) {
   const parTiers = new Map<number, CreditPret[]>();
@@ -6341,6 +6341,8 @@ function evenementsCr(au: string, jour = au) {
   // Sûretés (Instr. BCC 05, art. 1er, 3e tiret ; registre T274) : celles d'un crédit dès son autorisation (visa du service financier), libérations, épargne bloquée en garantie
   const vise = (cid: number) => E.visasCredit.find((v) => v.creditId === cid && v.niveau === "service_financier" && v.avis === "accepte");
   const credit = (cid: number) => E.credits.find((y) => y.id === cid)!;
+  // Crédit autorisé (art. 4, 2° ; art. 3, 6° ; registre T276) : l'accord ferme et définitif est le visa du service financier
+  for (const c of E.credits) { const v = vise(c.id); if (v) ev.push({ type: "autorisation", objetId: c.id, date: jourDe(v.le), tiersId: c.tiersId, reference: c.numero, montant: c.montant, devise: c.devise }); }
   for (const g of E.garanties) { const c = credit(g.creditId), v = vise(c.id);
     if (v) { const d = [g.ajouteLe, jourDe(v.le)].sort().at(-1)!; ev.push({ type: "garantie", objetId: g.id, date: d, tiersId: c.tiersId, reference: c.numero, montant: g.montant, devise: c.devise }); } }
   for (const l of E.liberationsGarantie) { const c = credit(E.garanties.find((g) => g.id === l.garantieId)!.creditId);

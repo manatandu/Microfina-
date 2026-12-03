@@ -4504,6 +4504,17 @@ def test_centrale_risques(clients, journee):
     assert caisse.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).status_code == 403
 
 
+def test_centrale_autorisation_refusee(clients, journee):
+    """Registre T276 : un refus du service financier arrête le crédit ; rien n'est autorisé, rien ne se déclare (Instr. BCC 05, annexe I, art. 3, 6°)"""
+    chef = clients["chef"]
+    cid = credit_mis_en_place(clients)
+    r = clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "refuse", "motif": "Garanties insuffisantes"}, **H)
+    assert r.status_code == 200 and r.json()["statut"] == "refuse", r.content
+    assert [x for x in chef.get("/api/conformite/centrale-risques?du=2026-01-01&au=2030-12-31", **H).json() if x["type"] == "autorisation"] == []
+    assert "Événement inconnu" in chef.post("/api/conformite/centrale-risques/declarations", {"evenements": [{"type": "autorisation", "objetId": cid}],
+                                                                                            "date": "2026-11-05", "reference": "CR-AUT-2"}, **H).json()["message"]
+
+
 def test_centrale_impayes_suretes(clients, journee):
     """Registre T274 : sûretés et échéances impayées à déclarer (Instr. BCC 05, art. 1er, 3e et 4e tirets ; annexe I, art. 3, 8° ; Instr. BCC 003, art. 6).
     La sûreté d'un crédit se déclare dès qu'il est autorisé (visa du service financier) ; l'échéance que les paiements faits à sa date ne couvrent pas,
@@ -4516,11 +4527,16 @@ def test_centrale_impayes_suretes(clients, journee):
     r = agent.post(f"/api/credit/garanties/{cid}/ajout", {"type": "caution", "cautionId": T("0412-000319"), "compteId": C("0412-000319-02"), "montant": 1000000,
                                                           "dateOperation": "2026-11-03"}, **H)
     assert r.status_code == 200, r.content
-    assert cr("garantie") == []                                          # crédit pas encore autorisé
+    assert cr("garantie") == [] and cr("autorisation") == []            # crédit pas encore autorisé
     assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
     with connection.cursor() as cur:
         cur.execute("update visa_credit set le = '2026-11-04 10:00+01' where credit_id = %s and niveau = 'service_financier'", (cid,))
     assert cr("garantie") == [("Garantie constituée", "2026-11-04", 1000000, "0412/L001/00001")]     # datée du visa, après son ajout
+    # Crédit autorisé dès le visa du service financier (Instr. BCC 05, annexe I, art. 3, 6° et art. 4, 2° ; registre T276)
+    assert cr("autorisation") == [("Crédit autorisé", "2026-11-04", ident("select montant from credit where id = %s", (cid,)), "0412/L001/00001")]
+    assert chef.post("/api/conformite/centrale-risques/declarations", {"evenements": [{"type": "autorisation", "objetId": cid}], "date": "2026-11-05",
+                                                                       "reference": "CR-AUT-1"}, **H).status_code == 200
+    assert [x["referenceDeclaration"] for x in chef.get("/api/conformite/centrale-risques?du=2026-11-04&au=2026-11-04&statut=declare", **H).json()] == ["CR-AUT-1"]
     caisse.post(f"/api/credit/deblocage/{cid}/frais", **H)
     net = caisse.get(f"/api/credit/deblocage/{cid}", **H).json()["retenues"]["net"]
     cp, _ = billets(caisse.get(f"/api/caisses/{journee[1]['id']}/theorique?devise=CDF", **H).json(), net)

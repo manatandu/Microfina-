@@ -2,7 +2,8 @@
 Instr. BCC 05, annexe I (règlement de la Centrale des risques) : art. 1 et 5, tout concours par décaissement ou par signature ; art. 4, 2°, l'octroi et tout
 remboursement enregistrés sans délai ; art. 6, un client à encours nul reste déclaré trois ans, puis peut être radié ; art. 7, toute modification et tout
 événement significatif (dirigeants, adresse…) pendant le remboursement ; art. 10, déclaration en temps réel. Art. 1er, 3e et 4e tirets : les sûretés et
-les informations négatives, dont les échéances impayées (art. 3, 8° ; Instr. BCC 003, art. 6). Registre CR-10, E26-1 à E26-3, T274.
+les informations négatives, dont les échéances impayées (art. 3, 8° ; Instr. BCC 003, art. 6). Art. 4, 2° et art. 3, 6° : le crédit autorisé, dès
+l'accord ferme et définitif (visa du service financier). Registre CR-10, E26-1 à E26-3, T274, T276.
 Mêmes règles que web/src/donnees/api.ts (centraleRisques)."""
 import re
 from datetime import date, timedelta
@@ -16,7 +17,7 @@ TYPES = {"octroi": "Octroi de crédit", "remboursement": "Remboursement", "engag
          "passage_en_perte": "Passage en perte", "radiation": "Radiation (encours nul depuis trois ans)", "prorogation": "Crédit prorogé",
          "contentieux": "Crédit contentieux", "fin_engagement": "Fin d'engagement par signature", "impaye": "Échéance impayée",
          "garantie": "Garantie constituée", "liberation_garantie": "Garantie libérée", "nantissement": "Nantissement de matériel",
-         "liberation_nantissement": "Nantissement libéré", "blocage_garantie": "Épargne bloquée en garantie"}
+         "liberation_nantissement": "Nantissement libéré", "blocage_garantie": "Épargne bloquée en garantie", "autorisation": "Crédit autorisé"}
 
 
 def plus_trois_ans(d: date) -> date:
@@ -92,6 +93,9 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       select 'octroi' as type, c.id as objet, c.debloque_le as d, c.tiers_id as tiers, c.numero as ref, c.montant, trim(c.devise) as devise
         from credit c where c.institution_id = %(i)s and c.debloque_le between %(du)s and %(au)s
       union all
+      select 'autorisation', c.id, jour_agence(v.le), c.tiers_id, c.numero, c.montant, trim(c.devise)
+        from credit c {VISE} where c.institution_id = %(i)s and jour_agence(v.le) between %(du)s and %(au)s
+      union all
       select 'remboursement', r.id, r.date_reglement, c.tiers_id, c.numero, r.montant, trim(c.devise)
         from remboursement r join credit c on c.id = r.credit_id where c.institution_id = %(i)s and r.date_reglement between %(du)s and %(au)s
       union all
@@ -155,6 +159,7 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
 
 
 DATES = {"octroi": "select c.debloque_le from credit c where c.id = %(o)s and c.institution_id = %(i)s",
+         "autorisation": f"select jour_agence(v.le) from credit c {VISE} where c.id = %(o)s and c.institution_id = %(i)s",
          "remboursement": "select r.date_reglement from remboursement r join credit c on c.id = r.credit_id where r.id = %(o)s and c.institution_id = %(i)s",
          "engagement": "select date_debut from engagement_signature where id = %(o)s and institution_id = %(i)s",
          "modification": "select jour_agence(m.valide_le) from tiers_modification m join tiers t on t.id = m.tiers_id where m.id = %(o)s and t.institution_id = %(i)s",
