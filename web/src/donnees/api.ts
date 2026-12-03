@@ -4674,6 +4674,16 @@ function ligneBalance(c: CreditPret, d: string): BalanceAgee["lignes"][number] |
     capitalImpaye: s.du.capital!, interetImpaye: s.du.interet!, joursRetard: jours, degre, classe, assimile: false };
 }
 const CLASSES_BALANCE: Record<string, BalanceAgee["lignes"][number]["classe"]> = { Sains: "sain", Impayés: "impaye", Douteux: "douteux", Irrécupérables: "irrecuperable" };
+/** Crédits en cours au jour d, classés ; sain d'un client qui a un crédit litigieux ou un compte courant douteux : impayé (comme balance_agee.classer) */
+function classerBalance(d: string) {
+  const lignes = E.credits.filter((c) => ["debloque", "solde", "passe_en_perte"].includes(c.statut) && c.debloqueLe && c.debloqueLe <= d).sort((a, b) => a.id - b.id)
+    .map((c) => ligneBalance(c, d)).filter((x): x is LigneBalanceAgee => x !== null);
+  const litigieux = new Set([...lignes.filter((x) => x.classe !== "sain").map((x) => x.tiersId), ...tiersDouteux(d).keys()]);   // compte courant douteux (art. 7, al. 2)
+  for (const x of lignes) if (x.classe === "sain" && litigieux.has(x.tiersId)) { x.classe = "impaye"; x.assimile = true; }
+  return lignes;
+}
+/** Crédits litigieux à la date : classe de la balance âgée autre que « sain » (comme fin_periode.litigieux_a) */
+const litigieuxA = (d: string) => new Set(classerBalance(d).filter((x) => x.classe !== "sain").map((x) => x.creditId));
 const balanceAgee = {
   lancer(p: { date?: string }) {
     const u = exiger(), t0 = Date.now();
@@ -4681,11 +4691,7 @@ const balanceAgee = {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date) || Number.isNaN(Date.parse(p.date))) throw new ErreurMetier("Date lancement : une date.");
     const j = journees.courante()?.date ?? aujourdhui();
     if (p.date > j) throw new ErreurMetier("Date lancement : pas après la journée ouverte.");
-    const d = p.date;
-    const lignes = E.credits.filter((c) => ["debloque", "solde", "passe_en_perte"].includes(c.statut) && c.debloqueLe && c.debloqueLe <= d).sort((a, b) => a.id - b.id)
-      .map((c) => ligneBalance(c, d)).filter((x): x is LigneBalanceAgee => x !== null);
-    const litigieux = new Set([...lignes.filter((x) => x.classe !== "sain").map((x) => x.tiersId), ...tiersDouteux(d).keys()]);   // compte courant douteux (art. 7, al. 2)
-    for (const x of lignes) if (x.classe === "sain" && litigieux.has(x.tiersId)) { x.classe = "impaye"; x.assimile = true; }
+    const d = p.date, lignes = classerBalance(d);
     E.balancesAgees = E.balancesAgees.filter((b) => b.date !== d);
     const id = prochain(E.balancesAgees);
     E.balancesAgees.push({ id, date: d, lanceLe: new Date().toISOString(), lancePar: u.id, lignes });
@@ -9264,9 +9270,10 @@ function soldesDuMois(c: CompteDepot, du: string, au: string) {
 }
 const couruDat = (x: DepotTerme, d: string) => Math.min(Math.round(x.montant * Number(x.tauxInteret.replace(",", ".")) / 100 * Math.max(joursEntre(x.dateDepot, d < x.dateEcheance ? d : x.dateEcheance), 0) / 365), x.montantInteret);
 const RATTACHEES_CREDIT: Record<number, string> = { 1: "328", 2: "318", 3: "308" };   // PCCI, classe 3 : créances rattachées
-/** B8 : intérêt couru non échu d'un crédit sain à la date (comme fin_periode.couru_credit) */
-function couruCredit(c: CreditPret, d: string) {
-  if (c.statut !== "debloque") return 0;
+/** B8 : intérêt couru non échu d'un crédit sain à la date ; rien pour un crédit litigieux, prorogé, contentieux ou sain assimilé, dont les intérêts ne vont
+ * en produits que perçus (Instr. BCC 003, art. 11, al. 2). Comme fin_periode.couru_credit */
+function couruCredit(c: CreditPret, d: string, litigieux: Set<number>) {
+  if (c.statut !== "debloque" || litigieux.has(c.id)) return 0;
   const s = etatCredit(c, d);
   if (s.joursRetard || !s.nonEchu.length) return 0;
   const e = s.nonEchu[0]!, echus = s.echeances.filter((x) => x.date <= d), debut = echus.length ? echus[echus.length - 1]!.date : c.debloqueLe;
@@ -9452,8 +9459,8 @@ function controlesFin(a: number, m: number | null) {
   ajouter("Incidents et dépassements régularisés", incidentsOuverts === 0, `${incidentsOuverts} incident(s) ou dépassement(s) à traiter (Administration > Sécurité > Incidents et dépassements)`);
   ajouter("Intérêts courus des dépôts à terme", reste === 0, "À passer : Épargne > Dépôts à terme");
   // B8 : intérêts courus non échus des crédits sains aux créances rattachées (PCCI § 4.1.3 et § 6.4)
-  const ecartCredits = E.credits.filter((c) => c.debloqueLe && c.debloqueLe <= fin && (c.statut === "debloque" || (c.interetsCourus ?? 0) > 0))
-    .reduce((s, c) => s + Math.abs(couruCredit(c, fin) - (c.interetsCourus ?? 0)), 0);
+  const lit = litigieuxA(fin), ecartCredits = E.credits.filter((c) => c.debloqueLe && c.debloqueLe <= fin && (c.statut === "debloque" || (c.interetsCourus ?? 0) > 0))
+    .reduce((s, c) => s + Math.abs(couruCredit(c, fin, lit) - (c.interetsCourus ?? 0)), 0);
   ajouter("Intérêts courus des crédits sains", ecartCredits === 0, "À passer : Crédit > Intérêts courus");
   if (!m) {   // plan d'allègement, point 9.2 : les dotations de l'exercice des immobilisations amortissables sont passées avant la clôture (comme le serveur)
     const biens = (E.immoBiens ?? []).filter((b) => b.actif !== false && b.amortissable && b.statut !== "SORTI")
@@ -9551,9 +9558,9 @@ const finPeriode = {
   /** B8 : intérêts courus non échus des crédits sains aux créances rattachées (PCCI § 4.1.3, § 6.4, classe 3). Comme fin_periode.apercu_interets_credits. */
   apercuInteretsCredits(p: { date?: string } = {}) {
     lectureAdmin(["S127", "S128"]);
-    const d = dateArrete(p);
+    const d = dateArrete(p), lit = litigieuxA(d);
     const lignes = E.credits.filter((c) => c.debloqueLe && c.debloqueLe <= d && (c.statut === "debloque" || (c.interetsCourus ?? 0) > 0)).sort((a, b) => a.numero.localeCompare(b.numero)).flatMap((c) => {
-      const couru = couruCredit(c, d), deja = c.interetsCourus ?? 0, t = E.tiers.find((y) => y.id === c.tiersId);
+      const couru = couruCredit(c, d, lit), deja = c.interetsCourus ?? 0, t = E.tiers.find((y) => y.id === c.tiersId);
       if (!couru && !deja) return [];
       return [{ id: c.id, numero: c.numero, client: t ? titulaire(t) : "", devise: c.devise as string, montant: c.montant, couru, dejaPasse: deja, aPasser: couru - deja,
         compteRattache: RATTACHEES_CREDIT[termeCredit(c.duree)]!, compteProduit: comptesCredit(c, 1).interet }];

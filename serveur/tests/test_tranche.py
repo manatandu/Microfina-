@@ -7112,6 +7112,39 @@ def test_interets_courus_credits(clients, journee):
     assert ident("select interets_courus from credit where id = %s", (cid,)) == 0
 
 
+def test_interets_courus_litigieux(clients, journee):
+    """V033-5 : pas d'intérêt couru en produits sur un crédit prorogé, contentieux ou sain assimilé, même à jour de ses échéances ; la part déjà passée
+    est reprise et le contrôle de clôture ne la réclame plus (Instr. BCC 003, art. 4, art. 6, al. 2, et art. 11, al. 2)"""
+    from noyau.bd import executer, valeur
+    from noyau.fin_periode import controles
+    compta = clients["compta"]
+    cid = credit_debloque(clients, journee)
+    inst, uid = ident("select institution_id from credit where id = %s", (cid,)), valeur("select id from utilisateur limit 1")
+    executer("update credit set debloque_le = '2026-10-16' where id = %s", (cid,))                 # crédit débloqué 20 jours avant la journée
+    executer("update echeance set date_due = (date_due - interval '20 days')::date where credit_id = %s", (cid,))
+    apercu = lambda: next((l for l in compta.get("/api/autres/calculs/interets-credits?date=2026-11-05", **H).json()["lignes"] if l["id"] == cid), None)
+    passer = lambda: compta.post("/api/autres/calculs/interets-credits", {"date": "2026-11-05"}, **H)
+    controle = lambda: next(x for x in controles({"institution_id": inst}, 2026, 11) if x["libelle"] == "Intérêts courus des crédits sains")["ok"]
+    couru = apercu()["couru"]
+    assert couru > 0 and passer().status_code == 200
+    ini = [{"rang": 1, "date": "2026-09-01", "capital": 1000000, "interet": 25000}]
+    executer("""insert into credit_prorogation (credit_id, date_prorogation, demande_le, mois, motif, echeancier_initial, par)
+                values (%s, '2026-11-01', '2026-10-31', 2, 'Essai', %s, %s)""", (cid, json.dumps(ini), uid))
+    assert (apercu()["couru"], apercu()["aPasser"]) == (0, -couru) and not controle()   # prorogé, à jour de son nouvel échéancier : reprise
+    assert passer().status_code == 200
+    assert lignes_bd("""select l.sens, left(c.numero, 1) from ligne_ecriture l join compte c on c.id = l.compte_id join ecriture e on e.id = l.ecriture_id
+                        where e.libelle like 'Intérêts courus au%%' and l.montant_devise = %s order by e.id desc, l.sens limit 2""", (couru,)) == [("C", "3"), ("D", "7")]
+    assert ident("select interets_courus from credit where id = %s", (cid,)) == 0 and controle()
+    executer("delete from credit_prorogation where credit_id = %s", (cid,))
+    assert apercu()["couru"] == couru                                                      # sain : l'intérêt couru revient
+    executer("insert into credit_contentieux (credit_id, type, ouvert_le, reference, ouvert_par) values (%s, 'judiciaire', '2026-11-01', 'RC 1', %s)", (cid, uid))
+    assert apercu() is None                                                                # contentieux à jour : rien
+    executer("delete from credit_contentieux where credit_id = %s", (cid,))
+    c2 = credit_debloque(clients, journee, {**PRODUIT, "numero": "L009"})
+    executer("update echeance set date_due = (date_due - interval '2 months')::date where credit_id = %s", (c2,))   # autre crédit du client en retard
+    assert apercu() is None                                                                # sain assimilé impayé : rien
+
+
 def test_position_de_change(clients, journee):
     """B9 (confrontation du 21/11/2026) : PCCI § 7.1, position de change (472), contre-valeur (473) et résultat de change net de la devise"""
     from datetime import date as D

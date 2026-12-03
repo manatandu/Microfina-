@@ -287,11 +287,18 @@ def passer_interets_dat(u, p: dict) -> dict:
 RATTACHEES = {1: "328", 2: "318", 3: "308"}      # PCCI, classe 3 : créances rattachées des crédits à court, moyen et long terme
 
 
-def couru_credit(c: dict, d: date) -> int:
+def litigieux_a(u, d: date) -> set[int]:
+    """Crédits litigieux à la date : classe de la balance âgée autre que « sain » (retard, prorogé, contentieux, sain assimilé)"""
+    from .balance_agee import classer
+    return {x["credit_id"] for x in classer(u, d) if x["classe"] != "sain"}
+
+
+def couru_credit(c: dict, d: date, litigieux: set[int]) -> int:
     """B8 : intérêt couru non échu d'un crédit sain à la date : la part, au prorata des jours, de l'intérêt de la prochaine échéance, moins ce que le
-    client en a déjà payé d'avance. Un crédit en retard n'en porte pas (PCCI § 6.4 : produits des créances en retard à l'encaissement seulement)."""
+    client en a déjà payé d'avance. Un crédit en retard n'en porte pas (PCCI § 6.4 : produits des créances en retard à l'encaissement seulement), ni un
+    crédit litigieux, prorogé, contentieux ou sain assimilé (litigieux) : ses intérêts ne vont en produits que perçus (Instr. BCC 003, art. 11, al. 2)."""
     from .remboursements import etat
-    if c["statut"] != "debloque":
+    if c["statut"] != "debloque" or c["id"] in litigieux:
         return 0
     s = etat(c, d)
     if s["joursRetard"] or not s["nonEchu"]:
@@ -313,9 +320,10 @@ def apercu_interets_credits(u, p: dict) -> dict:
     d = date_arrete(u, p)
     out = []
     ag, pa = clause(u, "(select t.agence_id from tiers t where t.id = credit.tiers_id)")   # les crédits de son agence, comme les comptes et les DAT (registre T213)
+    lit = litigieux_a(u, d)
     for c in lignes(f"""select * from credit where institution_id = %s and debloque_le <= %s and (statut = 'debloque' or interets_courus > 0){ag} order by numero""",
                     (u["institution_id"], d, *pa)):
-        couru_ = couru_credit(c, d)
+        couru_ = couru_credit(c, d, lit)
         if not couru_ and not c["interets_courus"]:
             continue
         out.append({"id": c["id"], "numero": c["numero"], "client": titulaire(c["tiers_id"]), "devise": c["devise"].strip(), "montant": c["montant"],
@@ -654,7 +662,8 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
         "select * from depot_terme where institution_id = %s and statut = 'valide' and date_depot <= %s", (i, fin)))
     ajouter("Intérêts courus des dépôts à terme", reste == 0, "À passer : Épargne > Dépôts à terme")
     # B8 : intérêts courus non échus des crédits sains aux créances rattachées (PCCI § 4.1.3 et § 6.4)
-    ecart = sum(abs(couru_credit(c, fin) - c["interets_courus"]) for c in lignes(
+    lit = litigieux_a(u, fin)
+    ecart = sum(abs(couru_credit(c, fin, lit) - c["interets_courus"]) for c in lignes(
         "select * from credit where institution_id = %s and debloque_le <= %s and (statut = 'debloque' or interets_courus > 0)", (i, fin)))
     ajouter("Intérêts courus des crédits sains", ecart == 0, "À passer : Crédit > Intérêts courus")
     if not mois:

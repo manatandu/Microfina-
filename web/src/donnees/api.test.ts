@@ -4682,6 +4682,30 @@ describe("journée de guichet", () => {
     const y = (await api.finPeriode.apercuInteretsCredits({ date: j })).lignes.find((l) => l.id === cid)!;
     expect([y.couru, y.aPasser]).toEqual([0, -x.couru]);
   });
+  it("intérêts courus : rien sur un crédit prorogé, contentieux ou sain assimilé, même à jour (V033-5 ; Instr. BCC 003, art. 6, al. 2, et art. 11, al. 2), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, j = (await api.journees.courante())!.date;
+    const decale = (cr: typeof c, jours: number) => { for (const e of cr.echeancier) { const d = new Date(`${e.date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - jours); e.date = d.toISOString().slice(0, 10); } };
+    const d0 = new Date(`${j}T00:00:00Z`); d0.setUTCDate(d0.getUTCDate() - 20); c.debloqueLe = d0.toISOString().slice(0, 10); decale(c, 20);
+    await connecter("plumbala");
+    const apercu = async () => (await api.finPeriode.apercuInteretsCredits({ date: j })).lignes.find((l) => l.id === cid);
+    const couru = (await apercu())!.couru;
+    expect(couru).toBeGreaterThan(0);
+    await api.finPeriode.passerInteretsCredits({ date: j });
+    E.prorogations.push({ id: 1, creditId: cid, date: "2026-11-01", demandeLe: "2026-10-31", mois: 2, motif: "Essai", par: 4, echeancierInitial: [{ rang: 1, date: "2026-09-01", capital: 1000000, interet: 25000 }] });
+    const y = (await apercu())!;
+    expect([y.couru, y.aPasser]).toEqual([0, -couru]);   // prorogé, à jour de son nouvel échéancier : reprise
+    await api.finPeriode.passerInteretsCredits({ date: j });
+    expect(c.interetsCourus).toBe(0);
+    E.prorogations.length = 0;
+    expect((await apercu())!.couru).toBe(couru);   // sain : l'intérêt couru revient
+    E.contentieux.push({ id: 1, creditId: cid, type: "judiciaire", ouvertLe: "2026-11-01", reference: "RC 1", observation: "", closLe: "", issue: "", ouvertPar: 4 });
+    expect(await apercu()).toBeUndefined();   // contentieux à jour : rien
+    E.contentieux.length = 0;
+    E.credits.push({ ...structuredClone(c), id: 999, numero: "ESSAI-999", interetsCourus: 0 });
+    decale(E.credits.find((x) => x.id === 999)!, 60);   // autre crédit du client en retard
+    expect(await apercu()).toBeUndefined();   // sain assimilé impayé : rien
+  });
   it("rentrée sur une créance passée en perte (B18 ; PCCI, compte 791 ; hors bilan 0612 et 096)", async () => {
     const cid = await creditDebloque();
     await connecter("bkasongo");
