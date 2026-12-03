@@ -327,6 +327,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 38, art. 3, al. 2 | TEG calculé au plus tard à la signature du contrat, sur les éléments connus et certains à cette date | Crédit (S89, S75, S54, S105) | Lignes de frais figées sur le crédit à la mise en place (colonne frais_detail, migration 0257) ; déblocage, écriture et contrat les reprennent (registre T351) | Conforme |
 | Instr. BCC 38, art. 10, al. 2 ; Instr. BCC 40, art. 9 | Frais liés à la constitution des garanties exclus du TEG ; frais d'hypothèque et d'inscription des gages définis comme tels | Crédit (S23, S84, S89, contrat) | Lignes « Frais d'hypothèque » et « Frais d'inscription des gages » retenues sur le prêt mais hors du TEG ; mention au contrat (registre T352) | Conforme |
 | Instr. BCC 40, art. 10 et 19 ; Instr. BCC 38, art. 9 | Épargne forcée ou obligatoire jamais déduite du crédit ; client informé de l'accès au compte | Crédit (S75, S54, S105, contrat) | Fonds de solidarité rendu au membre déposé d'abord, contrôlé au déblocage (somme avec l'épargne sur un même compte), bloqué, non retenu ; compte et restitution dits au contrat (registre T353) | Conforme |
+| Instr. BCC 38, art. 4 | TEG : égalité entre les sommes prêtées et tous les versements dus au titre du prêt | Crédit (S84, S23, S89, contrat) | Fonds de solidarité compté dans le flux du TEG ; rendu au membre, il revient à la dernière échéance ; mis en commun, non (registre T354) | Conforme |
 
 ## Sources retenues (21/11/2026)
 

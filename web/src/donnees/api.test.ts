@@ -3059,6 +3059,20 @@ describe("journée de guichet", () => {
     const kk = await api.deblocage.contrat(cid);
     expect([kk.retenues.fondsCommun, kk.retenues.compteFonds, kk.retenues.net]).toEqual([false, cpt.numero, 99000000]);
   });
+  it("V019-2 : fonds de solidarité compté dans le TEG ; rendu au membre, il revient à la dernière échéance ; mis en commun, non (Instr. BCC 38, art. 4 ; registre T354), comme le serveur", async () => {
+    await connecter("plumbala");
+    await api.comptes.enregistrer({ parent: "172", suite: "90000", libelle: "Fonds de solidarité commun", ouvert: true, saisissable: true });
+    await connecter("jpmukendi");
+    const produit = async (numero: string, k: Record<string, unknown> = {}) => (await api.produitsCredit.enregistrer({ ...PRODUIT_CREDIT, numero, nom: numero, ...k })).produits.find((x) => x.nom === numero)!.id;
+    const fonds = { solidariteNature: "Taux", solidariteValeur: 1 };
+    const p1 = await produit("L001"), p2 = await produit("L002", { ...fonds, solidariteDestination: "membre" }), p3 = await produit("L003", { ...fonds, solidariteDestination: "commun", solidariteCompte: "17290000" });
+    await connecter("bkasongo");
+    const sim = (pid: number) => api.simulationCredit.simuler({ produitId: pid, montant: 100000000, duree: 12 });
+    const sans = await sim(p1), membre = await sim(p2), commun = await sim(p3);
+    expect([sans.tegR, sans.tegA, sans.fondsSolidarite]).toEqual([38.49, 46.07, 0]);   // sans fonds : le TEG ne change pas
+    expect([membre.fondsSolidarite, commun.fondsSolidarite]).toEqual([1000000, 1000000]);
+    expect(sans.tegR! < membre.tegR! && membre.tegR! < commun.tegR! && sans.tegA! < membre.tegA! && membre.tegA! < commun.tegA!).toBe(true);
+  });
   it("fonds de solidarité mis en commun (plan d'allègement, point 10.4 ; registre T143) : au compte 172 de l'institution, sans compte du membre ni blocage, comme le serveur", async () => {
     await connecter("jpmukendi");
     const P = { ...PRODUIT_CREDIT, solidariteNature: "Taux", solidariteValeur: 1, solidariteDestination: "commun" };

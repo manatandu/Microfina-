@@ -7,7 +7,8 @@ Mêmes règles que web/src/donnees/api.ts (simulationCredit). Registre S84-1 à 
 - TEG (Instr. BCC 38, art. 2, 4, 6, 9 et annexe) : le taux de période qui égalise ce que le client reçoit au déblocage (montant moins frais,
   assurance et épargne obligatoire) et ce qu'il verse (échéances), l'épargne obligatoire lui revenant à la dernière échéance. Les frais de
   constitution des garanties (hypothèque, inscription des gages : Instr. BCC 40, art. 9) sont retenus mais restent hors du TEG (Instr. BCC 38,
-  art. 10, al. 2 ; registre T352).
+  art. 10, al. 2 ; registre T352). Le fonds de solidarité, versement dû au titre du prêt, y entre : déposé au déblocage, il revient au client à
+  la dernière échéance quand il lui est rendu, pas quand il est mis en commun (Instr. BCC 38, art. 4 ; registre T354).
   T.E.G R : taux de période × dénominateur (art. 2) ; T.E.G A : taux annuel actuariel (annexe). Deux décimales. Pas de TEG pour un taux
   réglementé ou bonifié (art. 5)."""
 from datetime import date
@@ -114,10 +115,13 @@ def simuler(u, d) -> dict:
     frais_hors_teg = sum(f["montant"] for f in frais_lignes if f["libelle"] in FRAIS_GARANTIES)
     assurance = charge(p["assurance_nature"], p["assurance_valeur"], montant) if p["type_assurance_id"] else 0
     epargne = charge(p["epargne_nature"], p["epargne_valeur"], montant)
-    flux = [-(montant - (frais - frais_hors_teg) - assurance - epargne)] + [0] * (nd + n)
+    fonds = charge(p["solidarite_nature"], p["solidarite_valeur"], montant)   # versement dû au titre du prêt (Instr. BCC 38, art. 4 ; registre T354)
+    flux = [-(montant - (frais - frais_hors_teg) - assurance - epargne - fonds)] + [0] * (nd + n)
     for k, l in enumerate(lignes):
         flux[nd + 1 + k] += l["echeance"]
     flux[-1] -= epargne                                                     # l'épargne obligatoire revient au client (Instr. BCC 38, art. 9)
+    if p["solidarite_destination"] != "commun":                             # le fonds rendu au membre aussi ; mis en commun, il ne revient pas (T143)
+        flux[-1] -= fonds
     teg_r = teg_a = None
     if not p["taux_regle"]:
         t = taux_periode(flux)
@@ -128,6 +132,6 @@ def simuler(u, d) -> dict:
             "montant": montant, "duree": duree, "differe": differe, "nombreTraites": n, "dateDeblocage": deblocage.isoformat(),
             "dateEffet": deblocage.isoformat(), "dateDebut": premiere.isoformat(), "dateFin": lignes[-1]["date"],
             "echeanceConstante": a, "echeanceMensuelle": arrondi(Decimal(lignes[0]["echeance"]) * den / 12), "totalInteret": sum(l["interet"] for l in lignes), "interetDiffere": interet_differe,
-            "frais": frais, "fraisLignes": frais_lignes, "fraisHorsTeg": frais_hors_teg, "assurance": assurance, "epargneObligatoire": epargne, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
+            "frais": frais, "fraisLignes": frais_lignes, "fraisHorsTeg": frais_hors_teg, "assurance": assurance, "epargneObligatoire": epargne, "fondsSolidarite": fonds, "tegR": teg_r, "tegA": teg_a, "tauxRegle": bool(p["taux_regle"]),
             "echeancier": lignes}
 

@@ -3489,7 +3489,7 @@ const guichet = {
 
 // ---------- S84 : Crédit > Plan d'amortissement (manuel p. 111). Mêmes règles que serveur/noyau/simulation_credit.py. Registre S84-1 à S84-9.
 // Dégressif à échéance constante (Instr. BCC 38, art. 11) ; taux mensuels ramenés à la périodicité ; intérêts du différé répartis sur les échéances ;
-// TEG R proportionnel (art. 2) et TEG A actuariel (annexe), frais, assurance et épargne obligatoire compris (art. 6, 9). ----------
+// TEG R proportionnel (art. 2) et TEG A actuariel (annexe), frais, assurance, épargne obligatoire et fonds de solidarité compris (art. 4, 6, 9 ; registre T354). ----------
 const chargeCredit = (nature: unknown, valeur: unknown, montant: number) => {
   const v = Number(String(valeur ?? 0).replace(",", "."));
   return !v ? 0 : (nature ?? "Montant") === "Montant" ? Math.round(v * 100) : Math.round(montant * v / 100);
@@ -3558,15 +3558,17 @@ const simulationCredit = {
     const fraisHorsTeg = fraisHorsTegDe(fraisLignes);
     const assurance = p.typeAssuranceId ? chargeCredit(p.assuranceNature, p.assuranceValeur, d.montant) : 0;
     const epargne = chargeCredit(p.epargneNature, p.epargneValeur, d.montant);
-    const flux = [-(d.montant - (frais - fraisHorsTeg) - assurance - epargne), ...Array<number>(nd + n).fill(0)];
+    const fonds = chargeCredit(p.solidariteNature, p.solidariteValeur, d.montant);   // versement dû au titre du prêt (Instr. BCC 38, art. 4 ; registre T354)
+    const flux = [-(d.montant - (frais - fraisHorsTeg) - assurance - epargne - fonds), ...Array<number>(nd + n).fill(0)];
     echeancier.forEach((l, k) => { flux[nd + 1 + k]! += l.echeance; });
     flux[flux.length - 1]! -= epargne;   // l'épargne obligatoire revient au client (Instr. BCC 38, art. 9)
+    if (p.solidariteDestination !== "commun") flux[flux.length - 1]! -= fonds;   // le fonds rendu au membre aussi ; mis en commun, il ne revient pas (T143)
     const t = p.tauxRegle ? null : tauxPeriode(flux);
     const deux = (x: number) => Math.round(x * 100) / 100;
     return { produit: String(p.nom), devise: dv, periodicite: code, libellePeriodicite: per.libelle, modeCalcul: String(p.modeCalcul), modeDiffere: String(p.modeDiffere),
       tauxInteret: String(nb("tauxInteret")), tauxDiffere: String(nb("tauxDiffere")), montant: d.montant, duree: d.duree, differe, nombreTraites: n, dateDeblocage: deblocage,
       dateEffet: deblocage, dateDebut: dateRangPlan(deblocage, code, nd + 1), dateFin: echeancier[n - 1]!.date, echeanceConstante: a, echeanceMensuelle: Math.round(echeancier[0]!.echeance * den / 12),
-      totalInteret: echeancier.reduce((s, l) => s + l.interet, 0), interetDiffere, frais, fraisLignes, fraisHorsTeg, assurance, epargneObligatoire: epargne,
+      totalInteret: echeancier.reduce((s, l) => s + l.interet, 0), interetDiffere, frais, fraisLignes, fraisHorsTeg, assurance, epargneObligatoire: epargne, fondsSolidarite: fonds,
       tegR: t === null ? null : deux(t * den * 100), tegA: t === null ? null : deux(((1 + t) ** den - 1) * 100), tauxRegle: !!p.tauxRegle, echeancier };
   },
 };

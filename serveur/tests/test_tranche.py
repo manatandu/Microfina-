@@ -2028,6 +2028,23 @@ def test_simulation_credit(clients, journee):
     assert chef.post("/api/credit/simulation", {"produitId": pid, "montant": 100000000, "duree": 12}, **H).status_code == 403
 
 
+def test_teg_fonds_solidarite(clients, journee):
+    """V019-2 : le fonds de solidarité, versement dû au titre du prêt, entre dans le TEG ; rendu au membre, il revient à la dernière échéance ;
+    mis en commun, il ne revient pas (Instr. BCC 38, art. 4 ; registre T354)"""
+    chef, compta, agent = clients["chef"], clients["compta"], clients["agent"]
+    assert compta.post("/api/plan-comptes", {"parent": "172", "suite": "90000", "libelle": "Fonds de solidarité commun", "ouvert": True, "saisissable": True}, **H).status_code == 200
+    def produit(numero, **k):
+        l = chef.post("/api/produits-credit", {**PRODUIT, "numero": numero, "nom": numero, **k}, **H).json()["produits"]
+        return next(x["id"] for x in l if x["nom"] == numero)
+    sim = lambda pid: agent.post("/api/credit/simulation", {"produitId": pid, "montant": 100000000, "duree": 12}, **H).json()
+    fonds = {"solidariteNature": "Taux", "solidariteValeur": 1}
+    sans, membre = sim(produit("L001")), sim(produit("L002", **fonds, solidariteDestination="membre"))
+    commun = sim(produit("L003", **fonds, solidariteDestination="commun", solidariteCompte="17290000"))
+    assert (sans["tegR"], sans["tegA"], sans["fondsSolidarite"]) == (38.49, 46.07, 0)              # sans fonds : le TEG ne change pas
+    assert membre["fondsSolidarite"] == commun["fondsSolidarite"] == 1000000
+    assert sans["tegR"] < membre["tegR"] < commun["tegR"] and sans["tegA"] < membre["tegA"] < commun["tegA"]
+
+
 def test_analyse_financiere(clients, journee):
     """S85 (p. 112) : revenu net, capacité de remboursement (échéance mensuelle de la simulation S84), bilan, ratios, garanties ; avis obligatoire (registre CR-11, S85)"""
     chef, agent = clients["chef"], clients["agent"]
