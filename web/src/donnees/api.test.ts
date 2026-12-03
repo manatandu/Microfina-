@@ -5208,6 +5208,72 @@ describe("journée de guichet", () => {
     expect(ecart(m1, await lire())).toEqual({ LAB10: 2 * v, LAB11: 2 * v, LAB13: 4 * v, PLAB17: 2 * v, PLAB18: 2 * v });
   });
 
+  it("reporting LCB-FT mensuel, hors du guichet (registre T314) : opération déplacée comptée une fois, remboursement par la banque sans les intérêts sortis du hors bilan, remboursement par l'épargne, salaire à un seul employé, virement client par la banque, comme le serveur", async () => {
+    const cid = await creditDebloque(), E0 = _etat();
+    const j = E0.journees.at(-1)!, s = E0.sessions.find((x) => x.journeeId === j.id && x.statut !== "fermee")!;
+    const c = E0.credits.find((x) => x.id === cid)!, kusd = compteDe("0412-000318", "USD"), m0c = compteDe("0412-000319", "CDF"), lukusa = compteDe("0412-000320", "CDF");
+    for (const [tiersId, niveau] of [[c.tiersId, "eleve"], [kusd.tid, "eleve"], [m0c.tid, "moyen"]] as const)
+      E0.profilsRisque.push({ id: Math.max(0, ...E0.profilsRisque.map((x) => x.id)) + 1, tiersId, niveau, motif: "Essai", evalueLe: "2026-11-05", evaluePar: 7 });
+    const lire = async () => {
+      const avant = E0.session; await connecter("rngoy");
+      try {
+        const x = await api.conformite.reportingMensuel(2026, 11);
+        const v = (t: string, k: string) => Number((x.tableaux.find((y) => y.cle === t)!.lignes.find((l) => l.code === k)!.valeur || "0").replace(",", "."));
+        return Object.fromEntries([...["LAB10", "LAB11", "LAB12", "LAB13"].map((k) => [k, v("dispositif", k)]), ...["LAB16", "LAB17", "LAB18"].map((k) => [`P${k}`, v("produits", k)])]) as Record<string, number>;
+      } finally { E0.session = avant; }
+    };
+    const ecart = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries(Object.keys(a).map((k) => [k, Math.round((b[k]! - a[k]!) * 100) / 100]).filter(([, d]) => d !== 0));
+    const m0 = await lire();
+    // Opération déplacée (S82) : dépôt d'un client de l'agence de Limete, visé, payé ici en caisse ; le reflet passe tout de suite dans son agence
+    E0.agences.push({ ...E0.agences[0]!, id: 2, code: "0413", nom: "Limete" });
+    E0.operationsCompta.push({ id: Math.max(0, ...E0.operationsCompta.map((x) => x.id)) + 1, cle: "essai-deplacee", type: "deplacee", statut: "visee", date: j.date, journalId: null, periode: "",
+      reference: "AV-8", libelle: "Opération déplacée", montant: 3000000, devise: "CDF", sens: "DEPOT", lignes: [], compteDepotId: lukusa.c.id, compteDepotDestId: null, agenceClientId: 2,
+      numeroClient: "0412-000320", nomClient: "Lukusa Marie", typeBudgetId: null, ligneBudgetId: null, saisiPar: 3, visePar: 2, piece: "" });
+    await connecter("engalula");
+    const dep = E0.operationsCompta.at(-1)!;
+    expect((await api.operationsCompta.payer(dep.id, { cle: cle(), coupures: { 10000: 3 } })).statut).toBe("payee");
+    expect(dep.refletEcritureId).toBeTruthy();
+    const m1 = await lire();
+    expect(ecart(m0, m1)).toEqual({ LAB13: 30000 });   // une fois, au guichet ; le reflet (451 contre le compte) non
+    // Remboursement par la banque (S55) d'un crédit dont une part des intérêts est suivie en hors bilan (0630 contre 096)
+    await connecter("jpmukendi");
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    const b = { banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "" };
+    await api.banques.enregistrerCompte({ ...b, compte: "56010001", numeroBancaire: "R-USD-1", devise: "USD" });
+    await api.banques.enregistrerCompte({ ...b, compte: "56010003", numeroBancaire: "R-CDF-1", devise: "CDF" });
+    for (const e of c.echeancier) e.date = new Date(Date.parse(`${e.date}T00:00:00Z`) - 40 * 86400000).toISOString().slice(0, 10);
+    await connecter("engalula");
+    const du = (await api.remboursementsCredit.detail(cid)).du, tout = Object.values(du).reduce((t, x) => t + (x ?? 0), 0), hb = Math.floor(du.interet! / 2);
+    expect(hb).toBeGreaterThan(0);
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Intérêts en hors bilan", piece: "ESSAI-HB", saisiPar: 3, validePar: 3, lignes: [
+      { compte: "0630", sens: "D", devise: "CDF", montant: hb, montantCdf: hb, contrat: `credit:${cid}` }, { compte: "096", sens: "C", devise: "CDF", montant: hb, montantCdf: hb, contrat: `credit:${cid}` }] });
+    c.interetsHorsBilan = hb;
+    const m2 = await lire();
+    await connecter("plumbala");
+    const cbs = (await api.banqueOperations.lire()).comptes, cdf = cbs.find((x) => x.devise === "CDF")!.id, usd = cbs.find((x) => x.devise === "USD")!.id;
+    const r = await parLaFile<{ mode: string }>(await api.remboursementsCredit.rembourserBanque(cid, { mandataire: "Moi-même", compteBancaireId: cdf, montant: tout }));
+    expect([r.mode, c.interetsHorsBilan]).toEqual(["banque", 0]);
+    const m3 = await lire();
+    expect(ecart(m2, m3)).toEqual({ LAB10: tout / 100, LAB13: tout / 100, PLAB18: tout / 100 });
+    // Remboursement par l'épargne (S106) : compté pour son montant
+    await connecter("plumbala");
+    const k = (await api.remboursementsCredit.comptesClient(c.tiersId)).find((x) => x.devise === "CDF" && x.disponible >= 1000000)!;
+    const re = await parLaFile<{ mode: string }>(await api.remboursementsCredit.rembourserEpargne(cid, { mandataire: "Moi-même", compteId: k.id, montant: 1000000, ordreClient: "Ordre écrit du 05/11/2026" }));
+    expect(re.mode).toBe("epargne");
+    const m4 = await lire();
+    expect(ecart(m3, m4)).toEqual({ LAB10: 10000, LAB13: 10000, PLAB18: 10000 });
+    // Salaire du personnel (S117) versé à un seul employé, puis virement client reçu par la banque (S53), visé et validé (S57)
+    await connecter("plumbala");
+    const ps = await api.operationsCompta.enregistrerMensuel({ cle: cle(), mode: "personnel", compteInstitutionId: null, devise: "CDF", total: 40000, lignes: [{ compteDepotId: m0c.c.id, montant: 40000 }] });
+    await viserValider(ps.id);
+    const vir = await api.banqueOperations.enregistrerVirement({ cle: cle(), type: "virement_client", date: "2026-11-05", compteBancaireId: usd, compteDepotId: kusd.c.id, libelle: "Ordre", montant: 30000, ...PARTIES });
+    await connecter("jpmukendi"); expect((await api.banqueOperations.suivre(vir.id, "visa")).statut).toBe("visee");
+    await connecter("lkabeya"); expect((await api.banqueOperations.suivre(vir.id, "validation")).statut).toBe("validee");
+    await comptabiliserJournee(j.id, s.id);
+    const taux = E0.coursListe.filter((x) => x.devise === "USD" && x.jour <= j.date).sort((a, b) => b.jour.localeCompare(a.jour))[0]!.cours, v = Math.round(300 * taux * 100) / 100;
+    expect(ecart(m4, await lire())).toEqual({ LAB10: v, LAB11: 400, LAB13: Math.round((v + 400) * 100) / 100, PLAB17: 400, PLAB18: v });
+  });
+
   it("saisie d'écriture (S109, p. 128 et 129) : lignes ajoutées une à une, visa (S113), validation (S114), comptabilisation (S111), journaux comptables (S115)", async () => {
     const { j, s } = await journeeOuverte();
     await expect(api.operationsCompta.lire()).rejects.toThrow("Droit manquant");

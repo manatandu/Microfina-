@@ -10184,6 +10184,90 @@ def test_reporting_lcb_toutes_operations(clients, journee):
                                  "PLAB17": pytest.approx(v, abs=0.01), "PLAB18": pytest.approx(v, abs=0.01)}, ecart(m1, lire())
 
 
+
+def test_reporting_lcb_hors_guichet(clients, journee):
+    """Annexe DSIF de l'Instr. BCC 15, Reporting LCB-FT mensuel, Dispositif LAB13 (« Montant total des opérations de la clientèle (ce mois) ») et ses
+    répartitions par niveau de risque (registre T314) : l'opération déplacée payée en caisse (S82) compte une fois, son reflet non ; le remboursement par
+    la banque (S55) compte pour son seul montant, sans les intérêts sortis du hors bilan (PCCI § 12.2, compte 0630) ; le remboursement par l'épargne
+    (S106) compte ; le salaire du personnel (S117) versé à un seul compte compte ; le virement client par la banque (S53, S57) compte une fois"""
+    import uuid
+    from datetime import date
+    from django.db import connection
+    from noyau.bd import executer, valeur
+    from noyau.services import charger_utilisateur, cours, nouvelle_piece, poster
+    j, _ = journee
+    chef, caisse, compta, agent, conf = clients["chef"], clients["caisse"], clients["compta"], clients["agent"], clients["conf"]
+    kalala, mwamba = T("0412-000318"), T("0412-000319")
+    for tid, niveau in ((kalala, "eleve"), (mwamba, "moyen")):
+        executer("""insert into profil_risque (tiers_id, niveau, motif, donnees_revues, evalue_le, evalue_par)
+                    select %s, %s, 'Essai', true, '2026-11-05', id from utilisateur where login = 'rngoy'""", (tid, niveau))
+    def lire():
+        x = conf.get("/api/conformite/reporting-mensuel?annee=2026&mois=11", **H).json()
+        t = {y["cle"]: {l["code"]: l["valeur"] for l in y["lignes"]} for y in x["tableaux"]}
+        f = lambda v: float(v.replace(",", ".")) if v else 0.0
+        return {**{c: f(t["dispositif"][c]) for c in ("LAB10", "LAB11", "LAB12", "LAB13")}, **{f"P{c}": f(t["produits"][c]) for c in ("LAB16", "LAB17", "LAB18")}}
+    ecart = lambda a, b: {c: round(b[c] - a[c], 2) for c in a if round(b[c] - a[c], 2)}
+    m0 = lire()
+    # Opération déplacée (S82) : dépôt d'un client de l'agence de Limete payé ici en caisse ; le reflet passe tout de suite dans son agence
+    ag2 = valeur("insert into agence (institution_id, code, nom) select institution_id, '0413', 'Limete' from agence limit 1 returning id")
+    lukusa = T("0412-000320")
+    executer("update tiers set agence_id = %s where id = %s", (ag2, lukusa))
+    executer("insert into journee_comptable (agence_id, date_comptable, statut, ouverte_par) select %s, '2026-11-05', 'ouverte', id from utilisateur where login = 'jpmukendi'", (ag2,))
+    dep = compta.post(f"{OC}/deplacee", {"cle": cle(), "agenceId": ag2, "sens": "DEPOT", "reference": "AV-8", "numeroClient": "0412-000320", "nom": "Lukusa Marie",
+                                         "numeroCompte": "0412-000320-02", "montant": 3000000}, **H).json()
+    assert dep.get("statut") == "saisie", dep
+    chef.post(f"{OC}/{dep['id']}/visa", **H)
+    assert caisse.post(f"/api/caisse/operations-compta/{dep['id']}/validation", {"cle": cle(), "coupures": {"10000": 3}}, **H).json()["statut"] == "payee"
+    assert ident("select reflet_ecriture_id is not null from operation_comptable where id = %s", (dep["id"],)) is True
+    m1 = lire()
+    assert ecart(m0, m1) == {"LAB13": 30000}, ecart(m0, m1)                          # une fois, au guichet ; le reflet (451 contre le compte) non
+    # Remboursement par la banque (S55) d'un crédit dont une part des intérêts est suivie en hors bilan (0630 contre 096)
+    ids = banque_usd(chef)
+    cid = credit_debloque(clients, journee)
+    with connection.cursor() as cur:
+        cur.execute("update echeance set date_due = (date_due - 40 * interval '1 day')::date where credit_id = %s", (cid,))
+    du = caisse.get(f"/api/credit/remboursement/{cid}", **H).json()["du"]
+    tout, hb = sum(du.values()), du["interet"] // 2
+    assert hb > 0, du
+    mb = lire()                                                                      # le déblocage en caisse compte au guichet, comme avant
+    u = charger_utilisateur(valeur("select id from utilisateur where login = 'plumbala'"))
+    poster(u, journal="OD", journee_id=j["id"], libelle="Intérêts en hors bilan", piece=nouvelle_piece(u, "OD", date.fromisoformat(j["date"])), evenement="operation_comptable",
+           cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=[{"compte": "0630", "contrat": f"credit:{cid}", "sens": "D", "devise": "CDF", "montant": hb},
+                                                                {"compte": "096", "contrat": f"credit:{cid}", "sens": "C", "devise": "CDF", "montant": hb}])
+    executer("update credit set interets_hors_bilan = %s where id = %s", (hb, cid))
+    m2 = lire()
+    assert m2 == mb                                                                  # l'inscription en hors bilan n'est pas une opération de la clientèle
+    x = par_la_file(clients, compta.post(f"/api/banque/remboursement/{cid}", {"compteBancaireId": ids["R-CDF-1"], "montant": tout}, **H))
+    assert x["mode"] == "banque" and ident("select interets_hors_bilan from credit where id = %s", (cid,)) == 0
+    m3 = lire()
+    assert ecart(m2, m3) == {"LAB10": tout / 100, "LAB13": tout / 100, "PLAB18": tout / 100}, (ecart(m2, m3), tout, hb)
+    # Remboursement par l'épargne (S106) : compté pour son montant
+    k = next(c for c in compta.get(f"/api/credit/remboursement/comptes/{kalala}", **H).json() if c["devise"] == "CDF" and c["disponible"] >= 1000000)
+    x = par_la_file(clients, compta.post(f"/api/comptabilite/remboursement/{cid}", {"mandataire": "Moi-même", "compteId": k["id"], "montant": 1000000,
+                                                                                     "ordreClient": "Ordre écrit du 05/11/2026"}, **H))
+    assert x["mode"] == "epargne"
+    m4 = lire()
+    assert ecart(m3, m4) == {"LAB10": 10000, "LAB13": 10000, "PLAB18": 10000}, ecart(m3, m4)
+    # Salaire du personnel (S117) versé à un seul employé, puis virement client reçu par la banque (S53), visé et validé (S57)
+    emp = next(c for c in compta.get(f"{OC}/comptes/{mwamba}", **H).json() if c["devise"] == "CDF")
+    ps = compta.post(f"{OC}/mensuel", {"cle": cle(), "mode": "personnel", "devise": "CDF", "total": 40000, "lignes": [{"compteDepotId": emp["id"], "montant": 40000}]}, **H).json()
+    assert ps.get("type") == "salaire_personnel", ps
+    viser_valider(clients, ps["id"])
+    executer("insert into profil_droit (profil_id, droit_code) select id, 'S57' from profil where code = 'agent_credit' on conflict do nothing")
+    v = compta.post("/api/banque/virements", {"cle": cle(), "type": "virement_client", "date": "2026-11-05", "compteBancaireId": ids["R-USD-1"],
+                                              "compteDepotId": C("0412-000318-01"), "libelle": "Ordre", "montant": 30000, "ordreClient": "Ordre écrit du 05/11/2026",
+                                              "donneurOrdre": {"nom": "Entreprise Lukaku SARL", "compte": "RAW-0001-USD", "identification": "Gombe, avenue du Port 4",
+                                                               "institution": "Rawbank"},
+                                              "beneficiaire": {"nom": "Kalala Mbuyi Josée", "compte": "TMB-778-USD"}}, **H).json()
+    assert v.get("statut") == "saisie", v
+    assert chef.post(f"/api/banque/visas/{v['id']}/visa", {}, **H).json()["statut"] == "visee"
+    assert agent.post(f"/api/banque/visas/{v['id']}/validation", {}, **H).json()["statut"] == "validee"
+    comptabiliser_journee(clients, journee)
+    usd = 300 * cours("USD", date(2026, 11, 5))
+    assert ecart(m4, lire()) == {"LAB10": pytest.approx(usd, abs=0.01), "LAB11": 400, "LAB13": pytest.approx(usd + 400, abs=0.01),
+                                 "PLAB17": 400, "PLAB18": pytest.approx(usd, abs=0.01)}, ecart(m4, lire())
+
+
 def test_reporting_lcb_case_grisee(clients, journee):
     """Annexe DSIF de l'Instr. BCC 15, Reporting LCB-FT mensuel, Produit, service et opérations : « la case VALEUR de LAB1 est grisée » ; elle ne se
     remplit pas, les autres cases à saisir du tableau, oui (registre T315)"""

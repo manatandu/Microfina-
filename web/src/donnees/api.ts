@@ -6561,7 +6561,8 @@ const SORTIES_CAISSE = ["retrait", "retrait_parts", "deblocage_credit", "ed_deca
 const PROVINCES_SUIVIES = ["Nord-Kivu", "Sud-Kivu", "Ituri", "Maniema", "Haut-Uele", "Bas-Uele"];
 /** Opérations de la clientèle passées hors du guichet (registre T314), comme le serveur (reporting_lcb._hors_guichet) : écritures du mois, normales et non
  *  contre-passées, sans ligne de caisse, qui mouvementent une banque (56) et un contrat de client, ou au moins deux contrats de clients (même règle que
- *  les déclarations systématiques, registre T310). Une ligne par écriture et par client, en CDF : par la banque, les lignes du client du côté opposé à la
+ *  les déclarations systématiques, registre T310), ou le salaire du personnel (débit du 421, un seul compte comme plusieurs). Seules les lignes de bilan
+ *  comptent, pas le hors bilan (classe 0). Une ligne par écriture et par client, en CDF : par la banque, les lignes du client du côté opposé à la
  *  banque ; entre comptes, le plus fort de ses débits et de ses crédits. */
 function horsGuichetLcb(debut: string, fin: string) {
   const out: { tiersId: number; cdf: number }[] = [];
@@ -6571,12 +6572,13 @@ function horsGuichetLcb(debut: string, fin: string) {
     if (jour < debut || jour > fin || e.type || contrePassees.has(e.id) || e.lignes.some((l) => l.compte.startsWith("57"))) continue;
     const banque = e.lignes.filter((l) => l.compte.startsWith("56")), solde = banque.reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
     const contrats = new Set(e.lignes.map((l) => l.contrat ?? "").filter((c) => /^(depot|credit|parts):\d+$/.test(c)));
-    const virement = !banque.length && contrats.size >= 2;
+    const salaire = e.lignes.some((l) => l.compte.startsWith("421") && l.sens === "D");
+    const virement = !banque.length && (contrats.size >= 2 || salaire);
     if (!virement && solde === 0) continue;
     const parClient = new Map<number, [number, number]>();
     for (const l of e.lignes) {
       const c = /^(depot|credit|parts):(\d+)$/.exec(l.contrat ?? "");
-      if (!c || (virement && c[1] === "credit") || (!virement && l.sens !== (solde > 0 ? "C" : "D"))) continue;
+      if (!c || l.compte.startsWith("0") || (virement && c[1] === "credit") || (!virement && l.sens !== (solde > 0 ? "C" : "D"))) continue;
       const n = Number(c[2]), tid = c[1] === "parts" ? n : c[1] === "depot" ? E.comptes.find((x) => x.id === n)?.tiersId : E.credits.find((x) => x.id === n)?.tiersId;
       if (tid === undefined) continue;
       const x = parClient.get(tid) ?? [0, 0];

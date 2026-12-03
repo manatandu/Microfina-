@@ -28,23 +28,26 @@ def _niveaux(ins: int, fin: date) -> dict:
 def _hors_guichet(ins: int, debut: date, fin: date) -> list[dict]:
     """Opérations de la clientèle passées hors du guichet (registre T314) : écritures du mois, normales et non contre-passées, sans ligne de caisse
     (les espèces passent par le guichet, table operation), qui mouvementent une banque (56) et un contrat de client, ou au moins deux contrats de
-    clients (virements entre comptes, même règle que les déclarations systématiques, registre T310). Une écriture qui ne touche qu'un contrat de client
-    (intérêts, frais) n'en est pas. Une ligne par écriture et par client, montant en CDF : par la banque, les lignes du client du côté opposé à la
+    clients (virements entre comptes, même règle que les déclarations systématiques, registre T310), ou le salaire du personnel (débit du 421 vers
+    les comptes des employés, un seul compte comme plusieurs). Une écriture qui ne touche qu'un contrat de client (intérêts, frais) n'en est pas.
+    Seules les lignes de bilan comptent : une ligne de hors bilan (classe 0, PCCI § 12.2), comme les intérêts sortis du 0630 à l'encaissement,
+    ne gonfle pas le montant. Une ligne par écriture et par client, montant en CDF : par la banque, les lignes du client du côté opposé à la
     banque ; entre comptes, le plus fort de ses débits et de ses crédits (un virement entre deux comptes du même client compte une fois)."""
     rows = lignes("""
         with ecr as (
           select e.id, sum(case when c.numero like '56%%' then case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end else 0 end) as banque,
                  bool_or(c.numero like '56%%') as par_banque, bool_or(c.numero like '57%%') as especes,
+                 bool_or(c.numero like '421%%' and l.sens = 'D') as salaire,
                  count(distinct l.contrat_ref) filter (where l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$') as contrats
           from ecriture e join journee_comptable jc on jc.id = e.journee_id join ligne_ecriture l on l.ecriture_id = e.id join compte c on c.id = l.compte_id
           where e.institution_id = %s and jc.date_comptable between %s and %s and e.type = 'normale'
             and not exists (select 1 from ecriture x where x.contre_passe_id = e.id)
           group by e.id)
         select ecr.id, ecr.par_banque, l.contrat_ref, l.montant_cdf, l.sens
-        from ecr join ligne_ecriture l on l.ecriture_id = ecr.id
-        where not ecr.especes and l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$'
+        from ecr join ligne_ecriture l on l.ecriture_id = ecr.id join compte c on c.id = l.compte_id
+        where not ecr.especes and l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$' and c.numero not like '0%%'
           and ((ecr.par_banque and ((ecr.banque > 0 and l.sens = 'C') or (ecr.banque < 0 and l.sens = 'D')))
-               or (not ecr.par_banque and ecr.contrats >= 2 and l.contrat_ref ~ '^(depot|parts):[0-9]+$'))""", (ins, debut, fin))
+               or (not ecr.par_banque and (ecr.contrats >= 2 or ecr.salaire) and l.contrat_ref ~ '^(depot|parts):[0-9]+$'))""", (ins, debut, fin))
     depots = {r["id"]: r["tiers_id"] for r in lignes("select id, tiers_id from compte_depot where institution_id = %s", (ins,))}
     credits = {r["id"]: r["tiers_id"] for r in lignes("select id, tiers_id from credit where institution_id = %s", (ins,))}
     par_client: dict = {}                                  # (écriture, client) -> [débits, crédits] en CDF
