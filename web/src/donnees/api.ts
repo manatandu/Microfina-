@@ -4133,9 +4133,10 @@ const listeRouge = {
   lister() {
     lectureAdmin(["S97"]);
     return E.listeRouge.filter((x) => !x.retireLe).sort((a, b) => b.ajouteLe.localeCompare(a.ajouteLe) || b.id - a.id).map((x) => { const t = E.tiers.find((y) => y.id === x.tiersId)!;
-      return { id: x.id, tiersId: x.tiersId, membre: t.numero, client: titulaire(t), date: x.ajouteLe, motif: x.motif, referenceBcc: x.referenceBcc, personnesVisees: x.personnesVisees ?? [] }; });
+      return { id: x.id, tiersId: x.tiersId, membre: t.numero, client: titulaire(t), date: x.ajouteLe, motif: x.motif, referenceBcc: x.referenceBcc, personnesVisees: x.personnesVisees ?? [],
+        requerantInstitution: x.requerantInstitution ?? false, requerant: x.requerant ?? "" }; });
   },
-  ajouter(p: { tiersId?: number | null; motif?: string; referenceBcc?: string; personnesVisees?: { nom?: string; piece?: string }[] }) {
+  ajouter(p: { tiersId?: number | null; motif?: string; referenceBcc?: string; personnesVisees?: { nom?: string; piece?: string }[]; requerantInstitution?: boolean; requerant?: string }) {
     const u = exiger();
     if (!p.tiersId || !E.tiers.some((t) => t.id === p.tiersId)) throw new ErreurMetier("À remplir : N° Client.");
     const motif = (p.motif ?? "").trim();
@@ -4144,8 +4145,11 @@ const listeRouge = {
     const visees = (p.personnesVisees ?? []).map((x) => ({ nom: (x.nom ?? "").trim(), piece: (x.piece ?? "").trim() })).filter((x) => x.nom || x.piece);
     if (visees.some((x) => !x.nom || !x.piece)) throw new ErreurMetier("Dirigeants et associés visés : un nom et un numéro de pièce par ligne.");
     if (visees.length && !(p.referenceBcc ?? "").trim()) throw new ErreurMetier("Dirigeants et associés visés : seulement pour une mise à l'index de la BCC (Réf. décision BCC).");
-    E.listeRouge.push({ id: prochain(E.listeRouge), tiersId: p.tiersId, motif, personnesVisees: visees, referenceBcc: (p.referenceBcc ?? "").trim(), ajouteLe: journees.courante()?.date ?? aujourdhui(),
-      ajoutePar: u.id, retireLe: "", retirePar: null, motifRetrait: "" });
+    // Organisme requérant de la mise à l'index : à informer d'un crédit reçu en faveur de la personne (Instr. BCC 13, art. 8 ; registre T283)
+    const ref = (p.referenceBcc ?? "").trim(), reqInst = !!ref && p.requerantInstitution === true, requerant = ref && !reqInst ? (p.requerant ?? "").trim() : "";
+    if (ref && !reqInst && !requerant) throw new ErreurMetier("À remplir : Organisme requérant (Instr. BCC 13, art. 8).");
+    E.listeRouge.push({ id: prochain(E.listeRouge), tiersId: p.tiersId, motif, personnesVisees: visees, referenceBcc: ref, ajouteLe: journees.courante()?.date ?? aujourdhui(),
+      ajoutePar: u.id, retireLe: "", retirePar: null, motifRetrait: "", requerantInstitution: reqInst, requerant });
     enregistrer(); return listeRouge.lister();
   },
   retirer(p: { tiersId?: number | null; motif?: string }) {
@@ -6300,7 +6304,7 @@ const TYPES_CR: Record<string, string> = { octroi: "Octroi de crédit", rembours
   passage_en_perte: "Passage en perte", radiation: "Radiation (encours nul depuis trois ans)", prorogation: "Crédit prorogé", contentieux: "Crédit contentieux",
   fin_engagement: "Fin d'engagement par signature", impaye: "Échéance impayée", garantie: "Garantie constituée", liberation_garantie: "Garantie libérée",
   nantissement: "Nantissement de matériel", liberation_nantissement: "Nantissement libéré", blocage_garantie: "Épargne bloquée en garantie", autorisation: "Crédit autorisé",
-  annulation_remboursement: "Remboursement annulé", douteux: "Crédit douteux" };
+  annulation_remboursement: "Remboursement annulé", douteux: "Crédit douteux", credit_recu_index: "Crédit reçu, personne mise à l'index" };
 const plusTroisAns = (d: string) => { const a = Number(d.slice(0, 4)) + 3, r = `${a}${d.slice(4)}`; return Number.isNaN(Date.parse(r)) || r.slice(5) === "02-29" && new Date(`${r}T00:00:00Z`).getUTCMonth() !== 1 ? `${a}-02-28` : r; };
 function radiationsCr(au: string) {
   const parTiers = new Map<number, CreditPret[]>();
@@ -6364,6 +6368,24 @@ function douteuxCr(au: string) {
   }
   return out;
 }
+/** Instr. BCC 13, art. 8 (registre T283) : ligne au crédit d'un compte de dépôt dont la personne est, le jour de l'écriture (jour du retrait compris), mise à l'index
+ *  par la BCC à la demande d'un autre organisme, elle-même ou comme dirigeant ou associé reconnu par sa pièce (comme bloquantRouge). Écriture × 100000 + rang */
+function recusIndexCr() {
+  const bcc = E.listeRouge.filter((x) => x.referenceBcc && !x.requerantInstitution);
+  if (!bcc.length) return [];
+  const pieceDe = (tid: number) => (E.tiers.find((t) => t.id === tid)?.pieceNumero ?? "").trim().toUpperCase();
+  const vise = (x: (typeof bcc)[number], tid: number) => { if (x.tiersId === tid) return true; const p = pieceDe(tid);
+    return !!p && ((E.tiers.find((t) => t.id === x.tiersId)?.dirigeant?.pieceNumero ?? "").trim().toUpperCase() === p || (x.personnesVisees ?? []).some((y) => y.piece.trim().toUpperCase() === p)); };
+  const out: { type: string; objetId: number; date: string; tiersId: number; reference: string; montant: number | null; devise: string }[] = [];
+  for (const e of E.ecritures) { const d = E.journees.find((j) => j.id === e.journeeId)?.date ?? "";
+    e.lignes.forEach((l, k) => {
+      if (l.sens !== "C" || !l.contrat?.startsWith("depot:")) return;
+      const c = E.comptes.find((x) => x.id === Number(l.contrat!.slice(6)));
+      if (c && bcc.some((x) => x.ajouteLe <= d && (!x.retireLe || x.retireLe >= d) && vise(x, c.tiersId)))
+        out.push({ type: "credit_recu_index", objetId: e.id * 100000 + k + 1, date: d, tiersId: c.tiersId, reference: c.numero, montant: l.montant, devise: l.devise });
+    }); }
+  return out;
+}
 function evenementsCr(au: string, jour = au) {
   const ev: { type: string; objetId: number; date: string; tiersId: number; reference: string; montant: number | null; devise: string }[] = [];
   for (const c of E.credits) if (c.debloqueLe) ev.push({ type: "octroi", objetId: c.id, date: c.debloqueLe, tiersId: c.tiersId, reference: c.numero, montant: c.montant, devise: c.devise });
@@ -6399,6 +6421,7 @@ function evenementsCr(au: string, jour = au) {
     ev.push({ type: "blocage_garantie", objetId: b.id, date: c.debloqueLe, tiersId: c.tiersId, reference: c.numero, montant: b.montant, devise: c.devise });
   for (const e of E.engagementsSignature) for (const b of E.blocages.filter((x) => x.compteId === e.compteGarantiId && x.motif === `Garantie de l'engagement par signature ${e.reference}` && premier(x)))
     ev.push({ type: "blocage_garantie", objetId: b.id, date: e.dateDebut, tiersId: e.tiersId, reference: e.reference, montant: b.montant, devise: e.devise });
+  ev.push(...recusIndexCr());
   ev.push(...impayesCr(jour < au ? jour : au));
   ev.push(...douteuxCr(jour < au ? jour : au));
   ev.push(...radiationsCr(au));

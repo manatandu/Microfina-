@@ -2073,7 +2073,7 @@ def test_deblocage_caisse(clients, journee):
     assert "Droit manquant" in refus(agent, f"/api/credit/deblocage/{cid}/frais")
     # Mise à l'index après le visa : ni frais ni déblocage (Instr. BCC 13, art. 7 a ; registre CR-9)
     k318 = T("0412-000318")
-    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/11"}, **H).status_code == 200
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/11", "requerant": "Banque X"}, **H).status_code == 200
     assert "liste rouge" in refus(caisse, f"/api/credit/deblocage/{cid}/frais")
     assert "liste rouge" in refus(caisse, f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": {"500": 1}})
     assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": k318, "motif": "Levée"}, **H).status_code == 200
@@ -2124,7 +2124,7 @@ def test_deblocage_banque(clients, journee):
     # Dirigeant ou associé d'une société mise à l'index, reconnu par sa pièce : pas de déblocage (Instr. BCC 13, art. 7 b ; registre S97-4)
     agent, soc = clients["agent"], T("0412-000320")
     piece = ident("select piece_numero from tiers_personne where tiers_id = %s", (T("0412-000318"),))
-    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": soc, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/12",
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": soc, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/12", "requerant": "Banque X",
                                                          "personnesVisees": [{"nom": "Kalala", "piece": piece}]}, **H).status_code == 200
     assert "dirigeant ou associé" in refus({"cheque": "0000001"})
     assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": soc, "motif": "Levée"}, **H).status_code == 200
@@ -2236,7 +2236,7 @@ def test_deblocage_epargne(clients, journee):
     k, avant = solde()["id"], solde()["solde"]
     assert caisse.post(f"/api/comptabilite/deblocage/{cid}", {}, **H).status_code == 403
     agent = clients["agent"]                                            # mise à l'index : pas de déblocage (Instr. BCC 13, art. 7 a ; registre CR-9)
-    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": tid, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/13"}, **H).status_code == 200
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": tid, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/13", "requerantInstitution": True}, **H).status_code == 200
     r = compta.post(f"/api/comptabilite/deblocage/{cid}", {}, **H)
     assert r.status_code == 422 and "liste rouge" in r.json()["message"], r.content
     assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": tid, "motif": "Levée"}, **H).status_code == 200
@@ -2533,7 +2533,7 @@ def test_liste_rouge(clients, journee):
     def refus(c, route, corps):
         r = c.post(route, corps, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
     assert "Motif" in refus(agent, "/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": " "})
-    l = agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": "Impayés répétés", "referenceBcc": "BCC/MI/2026/07"}, **H).json()
+    l = agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": "Impayés répétés", "referenceBcc": "BCC/MI/2026/07", "requerantInstitution": True}, **H).json()
     assert (l[0]["membre"], l[0]["motif"], l[0]["referenceBcc"]) == ("0412-000318", "Impayés répétés", "BCC/MI/2026/07")
     assert "déjà" in refus(agent, "/api/credit/liste-rouge/ajout", {"tiersId": k, "motif": "x"})
     pid = chef.post("/api/produits-credit", {**PRODUIT, "numero": "L009"}, **H).json()["produit"]["id"]
@@ -3292,7 +3292,7 @@ def test_nouveau_compte(clients, journee):
     assert agent.get(f"/api/epargne/comptes/apercu?tiersId={kalala}&produitId={g['id']}").json()["numero"] == "0412-000318-05"
     # P4 : mise à l'index de la BCC, pas d'ouverture de compte (Instr. BCC 13, art. 7 a)
     from noyau.bd import executer
-    agent.post("/api/credit/liste-rouge/ajout", {"tiersId": kalala, "motif": "Impayés", "referenceBcc": "BCC/MI/2026/09"}, **H)
+    agent.post("/api/credit/liste-rouge/ajout", {"tiersId": kalala, "motif": "Impayés", "referenceBcc": "BCC/MI/2026/09", "requerantInstitution": True}, **H)
     r = agent.post("/api/epargne/comptes", {"cle": cle(), "tiersId": kalala, "produitId": g["id"]}, **H)
     assert r.status_code == 422 and "mise à l'index" in r.json()["message"].lower(), r.content
     agent.post("/api/credit/liste-rouge/retrait", {"tiersId": kalala, "motif": "Levée BCC"}, **H)
@@ -4565,6 +4565,40 @@ def test_centrale_credit_douteux(clients, journee):
     assert ok(cid).status_code == 200 and "Événement inconnu" in ok(cid + 1).json()["message"]
 
 
+def test_centrale_credit_recu_index(clients, journee):
+    """Instr. BCC 13, art. 8 (registre T283) : un crédit reçu en faveur d'une personne mise à l'index à la demande d'un autre organisme s'inscrit à la
+    Centrale des risques, pour en informer le jour même la personne et le requérant ; dirigeant ou associé visé compris ; rien quand l'institution est
+    le requérant, ni après le retrait"""
+    from django.db import connection
+    chef, caisse, agent = clients["chef"], clients["caisse"], clients["agent"]
+    lr = lambda route, corps: agent.post(f"/api/credit/liste-rouge/{route}", corps, **H)
+    k318, k319 = T("0412-000318"), T("0412-000319")
+    r = lr("ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/20"})
+    assert r.status_code == 422 and "Organisme requérant" in r.json()["message"], r.content
+    l = lr("ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/20", "requerant": "Banque X"}).json()
+    assert (l[0]["requerant"], l[0]["requerantInstitution"]) == ("Banque X", False)
+    depot = lambda compte: caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C(compte), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H)
+    recus = lambda au: [(x["typeLibelle"], x["reference"], x["montant"], x["enRetard"]) for x in
+                        chef.get(f"/api/conformite/centrale-risques?du=2026-11-01&au={au}", **H).json() if x["type"] == "credit_recu_index"]
+    assert depot("0412-000318-02").status_code == 200
+    assert recus("2026-11-05") == [("Crédit reçu, personne mise à l'index", "0412-000318-02", 1000000, False)]
+    piece = ident("select piece_numero from tiers_personne where tiers_id = %s", (k319,))     # associé d'une société mise à l'index, reconnu par sa pièce
+    assert lr("ajout", {"tiersId": T("0412-000320"), "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/21", "requerant": "Banque Y",
+                        "personnesVisees": [{"nom": "Mwamba", "piece": piece}]}).status_code == 200
+    assert depot("0412-000319-02").status_code == 200
+    assert [x[1] for x in recus("2026-11-05")] == ["0412-000318-02", "0412-000319-02"]
+    assert lr("retrait", {"tiersId": k318, "motif": "Levée", "leveeReference": "BCC/LV/2026/20", "leveeLe": "2026-11-05"}).status_code == 200
+    with connection.cursor() as cur:
+        cur.execute("update journee_comptable set date_comptable = '2026-11-06' where id = %s", (journee[0]["id"],))
+    assert depot("0412-000318-02").status_code == 200                              # après le retrait : rien
+    assert lr("ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/22", "requerantInstitution": True}).json()[0]["requerant"] == ""
+    assert depot("0412-000318-02").status_code == 200                              # l'institution est le requérant : rien
+    assert recus("2026-11-06") == [("Crédit reçu, personne mise à l'index", "0412-000318-02", 1000000, True), ("Crédit reçu, personne mise à l'index", "0412-000319-02", 1000000, True)]
+    ev = [{"type": x["type"], "objetId": x["objetId"]} for x in chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-06", **H).json() if x["type"] == "credit_recu_index"]
+    assert chef.post("/api/conformite/centrale-risques/declarations", {"evenements": ev, "date": "2026-11-06", "reference": "INF-2026-1"}, **H).status_code == 200
+    assert [x[3] for x in recus("2026-11-06")] == [False, False]
+
+
 def test_centrale_modification_credit_solde(clients, journee):
     """Registre T279 : la modification du client se déclare quand un crédit était en cours à sa date, même soldé depuis (Instr. BCC 05, annexe I, art. 7, al. 2)"""
     from django.db import connection
@@ -4828,7 +4862,7 @@ def test_credits_litigieux(clients, journee):
     soc = T("0412-000320")                                               # tient lieu de société indexée
     lr = lambda corps: agent.post("/api/credit/liste-rouge/ajout", corps, **H)
     assert "Réf. décision BCC" in lr({"tiersId": soc, "motif": "Mise à l'index", "personnesVisees": [{"nom": "Mwamba", "piece": piece}]}).json()["message"]
-    assert lr({"tiersId": soc, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/09", "personnesVisees": [{"nom": "Mwamba Ilunga", "piece": piece}]}).status_code == 200
+    assert lr({"tiersId": soc, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/09", "requerant": "Banque X", "personnesVisees": [{"nom": "Mwamba Ilunga", "piece": piece}]}).status_code == 200
     from noyau.liste_rouge import controler
     from noyau.bd import ErreurMetier
     with pytest.raises(ErreurMetier, match="dirigeant ou associé"):

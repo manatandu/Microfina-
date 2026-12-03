@@ -67,7 +67,7 @@ def controler(tid: int) -> None:
 def vue(x: dict) -> dict:
     return {"id": x["id"], "tiersId": x["tiers_id"], "membre": valeur("select numero from tiers where id = %s", (x["tiers_id"],)), "client": titulaire(x["tiers_id"]),
             "date": x["ajoute_le"].isoformat(), "motif": x["motif"], "referenceBcc": x["reference_bcc"] or "",
-            "personnesVisees": json_lu(x["personnes_visees"]) or []}
+            "personnesVisees": json_lu(x["personnes_visees"]) or [], "requerantInstitution": x["requerant_institution"], "requerant": x["requerant"] or ""}
 
 
 def lister(u) -> list[dict]:
@@ -111,8 +111,13 @@ def ajouter(u, p) -> list[dict]:
     visees = personnes_visees(p)
     if visees and not ref:
         raise ErreurMetier("Dirigeants et associés visés : seulement pour une mise à l'index de la BCC (Réf. décision BCC).")
-    executer("""insert into liste_rouge (institution_id, tiers_id, motif, reference_bcc, ajoute_le, ajoute_par, personnes_visees)
-                values (%s, %s, %s, %s, %s, %s, %s)""", (u["institution_id"], tid, motif, ref, jour(u), u["id"], Jsonb(visees)))
+    # Organisme requérant de la mise à l'index : à informer d'un crédit reçu en faveur de la personne (Instr. BCC 13, art. 8 ; registre T283)
+    req_inst = bool(ref) and (p or {}).get("requerantInstitution") is True
+    requerant = texte(p, "requerant") if ref and not req_inst else ""
+    if ref and not req_inst and not requerant:
+        raise ErreurMetier("À remplir : Organisme requérant (Instr. BCC 13, art. 8).")
+    executer("""insert into liste_rouge (institution_id, tiers_id, motif, reference_bcc, ajoute_le, ajoute_par, personnes_visees, requerant_institution, requerant)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""", (u["institution_id"], tid, motif, ref, jour(u), u["id"], Jsonb(visees), req_inst, requerant or None))
     return lister(u)
 
 

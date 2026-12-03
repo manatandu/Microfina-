@@ -4,8 +4,9 @@ remboursement enregistrés sans délai ; art. 6, un client à encours nul reste 
 événement significatif (dirigeants, adresse…) pendant le remboursement ; art. 10, déclaration en temps réel. Art. 1er, 3e et 4e tirets : les sûretés et
 les informations négatives, dont les échéances impayées (art. 3, 8° ; Instr. BCC 003, art. 6). Art. 4, 2° et art. 3, 6° : le crédit autorisé, dès
 l'accord ferme et définitif (visa du service financier). Art. 7, al. 1 : l'annulation d'un remboursement déjà déclaré se déclare comme modification.
-Instr. BCC 13, art. 2 a et Instr. BCC 003, art. 7 : le crédit douteux, dès le 31e jour de retard.
-Registre CR-10, E26-1 à E26-3, T274, T276 à T278, T281.
+Instr. BCC 13, art. 2 a et Instr. BCC 003, art. 7 : le crédit douteux, dès le 31e jour de retard. Instr. BCC 13, art. 8 : un crédit reçu en faveur d'une
+personne mise à l'index à la demande d'un autre organisme, à porter concomitamment à la connaissance de la personne et du requérant.
+Registre CR-10, E26-1 à E26-3, T274, T276 à T278, T281, T283.
 Mêmes règles que web/src/donnees/api.ts (centraleRisques)."""
 import re
 from datetime import date, timedelta
@@ -20,7 +21,7 @@ TYPES = {"octroi": "Octroi de crédit", "remboursement": "Remboursement", "engag
          "contentieux": "Crédit contentieux", "fin_engagement": "Fin d'engagement par signature", "impaye": "Échéance impayée",
          "garantie": "Garantie constituée", "liberation_garantie": "Garantie libérée", "nantissement": "Nantissement de matériel",
          "liberation_nantissement": "Nantissement libéré", "blocage_garantie": "Épargne bloquée en garantie", "autorisation": "Crédit autorisé",
-         "annulation_remboursement": "Remboursement annulé", "douteux": "Crédit douteux"}
+         "annulation_remboursement": "Remboursement annulé", "douteux": "Crédit douteux", "credit_recu_index": "Crédit reçu, personne mise à l'index"}
 
 
 def plus_trois_ans(d: date) -> date:
@@ -118,6 +119,16 @@ def douteux(i: int, du: date, au: date, credit_id: int | None = None) -> list[di
 VISE = "join visa_credit v on v.credit_id = c.id and v.niveau = 'service_financier' and v.avis = 'accepte'"   # sûreté d'un crédit autorisé (T274)
 EPARGNE = """b.motif in ('Épargne obligatoire du crédit ' || c.numero, 'Fonds de solidarité du crédit ' || c.numero)
              and b.id = (select min(x.id) from blocage x where x.garantie_de = c.id and x.motif = b.motif)"""
+# Instr. BCC 13, art. 8 (registre T283) : la personne du compte est, le jour de l'écriture (jour du retrait compris), mise à l'index par la BCC à la demande d'un autre organisme,
+# elle-même ou comme dirigeant ou associé reconnu par sa pièce (comme liste_rouge.bloquant). La ligne au crédit se repère par écriture × 100000 + rang
+INDEX = """exists (select 1 from liste_rouge lr where lr.institution_id = cd.institution_id and lr.reference_bcc is not null and not lr.requerant_institution
+                   and lr.ajoute_le <= e.date_valeur and (lr.retire_le is null or lr.retire_le >= e.date_valeur)
+                   and (lr.tiers_id = cd.tiers_id
+                        or exists (select 1 from tiers_personne p where p.tiers_id = cd.tiers_id and p.piece_numero is not null and p.piece_numero <> ''
+                                   and (exists (select 1 from representant r where r.tiers_id = lr.tiers_id and r.role = 'dirigeant' and r.retire_le is null
+                                                and upper(trim(r.piece_numero)) = upper(trim(p.piece_numero)))
+                                        or exists (select 1 from jsonb_array_elements(lr.personnes_visees) x where upper(trim(x->>'piece')) = upper(trim(p.piece_numero)))))))"""
+RECU = "ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte_depot cd on l.contrat_ref = 'depot:' || cd.id"
 ENGAGEMENT = """b.compte_id = e.compte_garanti_id and b.motif = 'Garantie de l''engagement par signature ' || e.reference
                 and b.id = (select min(x.id) from blocage x where x.compte_id = e.compte_garanti_id and x.motif = b.motif)"""
 
@@ -188,6 +199,9 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       union all
       select 'blocage_garantie', b.id, e.date_debut, e.tiers_id, e.reference, b.montant, trim(e.devise)
         from engagement_signature e join blocage b on {ENGAGEMENT} where e.institution_id = %(i)s and e.date_debut between %(du)s and %(au)s
+      union all
+      select 'credit_recu_index', l.ecriture_id * 100000 + l.rang, e.date_valeur, cd.tiers_id, cd.numero, l.montant_devise, trim(l.devise)
+        from {RECU} where cd.institution_id = %(i)s and l.sens = 'C' and e.date_valeur between %(du)s and %(au)s and {INDEX}
       order by 3, 1, 2""", p)
     rows += impayes(i, date.fromisoformat(du), min(date.fromisoformat(au), jour))   # échéance impayée : le lendemain de sa date, jusqu'à la journée
     rows += douteux(i, date.fromisoformat(du), min(date.fromisoformat(au), jour))   # crédit douteux : au 31e jour de retard, jusqu'à la journée
@@ -228,6 +242,8 @@ DATES = {"octroi": "select c.debloque_le from credit c where c.id = %(o)s and c.
          "nantissement": f"""select greatest(n.ajoute_le, jour_agence(v.le)) from nantissement_materiel n join credit c on c.id = n.credit_id {VISE}
                             where n.id = %(o)s and c.institution_id = %(i)s""",
          "liberation_nantissement": "select n.libere_le from nantissement_materiel n join credit c on c.id = n.credit_id where n.id = %(o)s and c.institution_id = %(i)s",
+         "credit_recu_index": f"""select e.date_valeur from {RECU} where l.ecriture_id = %(o)s::bigint / 100000 and l.rang = mod(%(o)s::bigint, 100000)
+                                 and cd.institution_id = %(i)s and l.sens = 'C' and {INDEX}""",
          "blocage_garantie": f"""select coalesce((select c.debloque_le from blocage b join credit c on c.id = b.garantie_de where b.id = %(o)s and c.institution_id = %(i)s and {EPARGNE}),
                                                  (select e.date_debut from blocage b join engagement_signature e on {ENGAGEMENT} where b.id = %(o)s and e.institution_id = %(i)s))"""}
 

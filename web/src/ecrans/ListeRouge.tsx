@@ -14,6 +14,8 @@ export default function ListeRouge() {
   const [reference, setReference] = useState("");
   const [bcc, setBcc] = useState(false);
   const [visees, setVisees] = useState("");
+  const [parNous, setParNous] = useState(false);
+  const [requerant, setRequerant] = useState("");
   const [recherche, setRecherche] = useState(false);
   const [relu, setRelu] = useState(0);
   const [boite, setBoite] = useState<Boite | null>(null);
@@ -23,10 +25,10 @@ export default function ListeRouge() {
   function agir(sens: "ajouter" | "retirer") {
     setBoite({ type: "confirmation", message: sens === "ajouter" ? "Voulez-vous ajouter ce client à la liste rouge ?" : "Voulez-vous retirer ce client de la liste rouge ?", oui: async () => {
       try {
-        if (sens === "ajouter") await api.listeRouge.ajouter({ tiersId: t?.id ?? null, motif, referenceBcc: reference,
+        if (sens === "ajouter") await api.listeRouge.ajouter({ tiersId: t?.id ?? null, motif, referenceBcc: reference, requerantInstitution: parNous, requerant,
           personnesVisees: visees.split("\n").map((x) => x.split(";")).map(([nom, piece]) => ({ nom: (nom ?? "").trim(), piece: (piece ?? "").trim() })) });
         else await api.listeRouge.retirer({ tiersId: t?.id ?? null, motif });
-        setMotif(""); setReference(""); setVisees(""); setRelu((x) => x + 1); setBoite({ type: "succes", message: "Opération effectuée avec succès !" });
+        setMotif(""); setReference(""); setVisees(""); setParNous(false); setRequerant(""); setRelu((x) => x + 1); setBoite({ type: "succes", message: "Opération effectuée avec succès !" });
       } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
   }
@@ -41,9 +43,11 @@ export default function ListeRouge() {
           <Champ libelle="Motif: *">{(p) => <textarea {...p} className="saisie" rows={3} value={motif} onChange={(e) => setMotif(e.target.value)} />}</Champ>
           {/* Plan d'allègement, point 6.14 : les champs de la mise à l'index ne s'affichent que si l'origine est la BCC (Instr. BCC 13, art. 7) */}
           <fieldset className="cadre-champs"><legend>Origine</legend><div className="ligne-champ">
-            <label className="case"><input type="radio" name="origine-lr" checked={!bcc} onChange={() => { setBcc(false); setReference(""); setVisees(""); }} /><span>Institution</span></label>
+            <label className="case"><input type="radio" name="origine-lr" checked={!bcc} onChange={() => { setBcc(false); setReference(""); setVisees(""); setParNous(false); setRequerant(""); }} /><span>Institution</span></label>
             <label className="case"><input type="radio" name="origine-lr" checked={bcc} onChange={() => setBcc(true)} /><span>BCC (mise à l'index)</span></label></div></fieldset>
           {bcc && <Champ libelle="Réf. décision BCC (mise à l'index)">{(p) => <input {...p} className="saisie code" autoComplete="off" value={reference} onChange={(e) => setReference(e.target.value)} />}</Champ>}
+          {bcc && <label className="case"><input type="checkbox" checked={parNous} onChange={(e) => { setParNous(e.target.checked); setRequerant(""); }} /><span>Requise par notre institution</span></label>}
+          {bcc && !parNous && <Champ libelle="Organisme requérant *">{(p) => <input {...p} className="saisie" autoComplete="off" value={requerant} onChange={(e) => setRequerant(e.target.value)} />}</Champ>}
           {bcc && <Champ libelle="Dirigeants et associés visés" aide="Pour une société mise à l'index : un par ligne, nom ; n° de pièce">{(p) => <textarea {...p} className="saisie" rows={2} value={visees} onChange={(e) => setVisees(e.target.value)} />}</Champ>}
         </fieldset>
         <div className="actions-onglets">
@@ -56,7 +60,7 @@ export default function ListeRouge() {
           <tbody>{v.length === 0 && <tr><td colSpan={4}>Aucune ligne.</td></tr>}
             {v.map((x) => <tr key={x.id} className="ligne-choix" tabIndex={0} aria-selected={x.tiersId === t?.id} onClick={() => setT({ id: x.tiersId, numero: x.membre, nom: x.client })}>
               <td className="code">{x.membre}</td><td>{x.client}</td><td className="chiffres">{fr(x.date)}</td>
-              <td>{x.motif}{x.referenceBcc ? ` (décision BCC ${x.referenceBcc})` : ""}{x.personnesVisees.length ? ` ; visés : ${x.personnesVisees.map((y) => y.nom).join(", ")}` : ""}</td></tr>)}</tbody>
+              <td>{x.motif}{x.referenceBcc ? ` (décision BCC ${x.referenceBcc})` : ""}{x.personnesVisees.length ? ` ; visés : ${x.personnesVisees.map((y) => y.nom).join(", ")}` : ""}{x.requerant ? ` ; requérant : ${x.requerant}` : ""}</td></tr>)}</tbody>
         </table></div>)}</Paginee>
         <Textes sources={["Manuel Microfina++, p. 119 et 120 : 8-Liste rouge, N° Client, motif, Ajouter ou Retirer pour confirmer l'opération ; deux captures (confirmations)",
           "Registre CR-9 : un client inscrit ne peut ni déposer une demande, ni être approuvé, ni recevoir une mise en place ; une mise à l'index de la BCC s'inscrit avec la référence de la décision",

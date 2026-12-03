@@ -2483,13 +2483,13 @@ describe("journée de guichet", () => {
     await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: {} })).rejects.toThrow("billetage");   // plus d'étape « Encaisser frais » (plan 4.7)
     // Mise à l'index après le visa, du client ou d'une société dont il est associé : pas de déblocage (Instr. BCC 13, art. 7 a et b ; CR-9), comme le serveur
     await connecter("bkasongo");
-    await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/11" });
+    await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/11", requerant: "Banque X" });
     await connecter("engalula");
     await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: { 500: 1 } })).rejects.toThrow("liste rouge");
     await expect(api.deblocage.detail(cid)).rejects.toThrow("liste rouge");
     await connecter("bkasongo");
     await api.listeRouge.retirer({ tiersId: 1, motif: "Levée" });
-    await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/12", personnesVisees: [{ nom: "Kalala", piece: _etat().tiers.find((t) => t.id === 1)!.pieceNumero! }] });
+    await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/12", requerant: "Banque X", personnesVisees: [{ nom: "Kalala", piece: _etat().tiers.find((t) => t.id === 1)!.pieceNumero! }] });
     await connecter("engalula");
     await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: { 500: 1 } })).rejects.toThrow("dirigeant ou associé");
     await connecter("bkasongo");
@@ -2825,6 +2825,36 @@ describe("journée de guichet", () => {
     await expect(api.centraleRisques.declarer({ evenements: [{ type: "douteux", objetId: cid + 1 }], date: "2026-11-05", reference: "BCC-D2" })).rejects.toThrow("Événement inconnu");
   });
 
+  it("Centrale des risques : crédit reçu en faveur d'une personne mise à l'index à la demande d'un autre organisme, à porter le jour même (Instr. BCC 13, art. 8 ; registre T283), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("bkasongo");
+    await expect(api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/20" })).rejects.toThrow("Organisme requérant");
+    const l = await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/20", requerant: "Banque X" });
+    expect([l[0]!.requerant, l[0]!.requerantInstitution]).toEqual(["Banque X", false]);
+    const depot = async (compteId: number) => { await connecter("engalula"); await api.guichet.depot({ cle: cle(), compteId, montant: 1000000, coupures: { 10000: 1 } }); await connecter("bkasongo"); };
+    const recus = async (au: string) => { await connecter("jpmukendi"); const r = (await api.centraleRisques.evenements("2026-11-01", au)).filter((x) => x.type === "credit_recu_index")
+      .map((x) => [x.typeLibelle, x.reference, x.montant, x.enRetard]); await connecter("bkasongo"); return r; };
+    await depot(2);
+    expect(await recus("2026-11-05")).toEqual([["Crédit reçu, personne mise à l'index", "0412-000318-02", 1000000, false]]);
+    const piece = _etat().tiers.find((t) => t.id === 2)!.pieceNumero!;   // associé d'une société mise à l'index, reconnu par sa pièce
+    await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/21", requerant: "Banque Y", personnesVisees: [{ nom: "Mwamba", piece }] });
+    await depot(4);
+    expect((await recus("2026-11-05")).map((x) => x[1])).toEqual(["0412-000318-02", "0412-000319-02"]);
+    // la veille : inscriptions et dépôts du 04/11, retrait le 04/11 ; le 05/11, les deux lignes non notées sont en retard
+    const j = _etat().journees.find((x) => x.date === "2026-11-05")!, veille = { ...j, id: 9999, date: "2026-11-04", statut: "fermee" as const };
+    _etat().journees.splice(_etat().journees.indexOf(j), 0, veille);       // la journée courante reste la dernière
+    const ecr = _etat().ecritures;
+    ecr.forEach((e, k) => { if (e.journeeId === j.id && e.lignes.some((x) => x.contrat === "depot:2" || x.contrat === "depot:4")) ecr[k] = { ...e, journeeId: veille.id }; });
+    for (const x of _etat().listeRouge) x.ajouteLe = "2026-11-04";
+    await api.listeRouge.retirer({ tiersId: 1, motif: "Levée" });
+    _etat().listeRouge.find((x) => x.tiersId === 1)!.retireLe = "2026-11-04";
+    await depot(2);                                                     // après le retrait : rien
+    expect((await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/22", requerantInstitution: true }))[0]!.requerant).toBe("");
+    await depot(2);                                                     // l'institution est le requérant : rien
+    // la reprise de la graine est aussi du 04/11 : seuls les dépôts de 1 000 000 de cet essai sont lus
+    expect((await recus("2026-11-05")).filter((x) => x[2] === 1000000).map((x) => [x[1], x[3]])).toEqual([["0412-000318-02", true], ["0412-000319-02", true]]);
+  });
+
   it("Centrale des risques : modification du client pendant un crédit soldé depuis, toujours à déclarer (registre T279 ; Instr. BCC 05, annexe I, art. 7, al. 2), comme le serveur", async () => {
     const cid = await creditDebloque();
     const E = _etat(), c = E.credits.find((x) => x.id === cid)!, t = E.tiers.find((x) => x.id === c.tiersId)!;
@@ -2897,7 +2927,7 @@ describe("journée de guichet", () => {
     expect(cid).toBeGreaterThan(0);
     await connecter("bkasongo");
     await expect(api.listeRouge.ajouter({ tiersId: 1, motif: " " })).rejects.toThrow("Motif");
-    const l = await api.listeRouge.ajouter({ tiersId: 1, motif: "Impayés répétés", referenceBcc: "BCC/MI/2026/07" });
+    const l = await api.listeRouge.ajouter({ tiersId: 1, motif: "Impayés répétés", referenceBcc: "BCC/MI/2026/07", requerantInstitution: true });
     expect([l[0]!.membre, l[0]!.motif, l[0]!.referenceBcc]).toEqual(["0412-000318", "Impayés répétés", "BCC/MI/2026/07"]);   // comme le serveur
     await expect(api.listeRouge.ajouter({ tiersId: 1, motif: "x" })).rejects.toThrow("déjà");
     const ctx = await api.dossiers.contexte();
@@ -3124,7 +3154,7 @@ describe("journée de guichet", () => {
     await connecter("bkasongo");
     const piece = _etat().tiers.find((t) => t.id === 2)!.pieceNumero!;
     await expect(api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", personnesVisees: [{ nom: "Mwamba", piece }] })).rejects.toThrow("Réf. décision BCC");
-    await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/09", personnesVisees: [{ nom: "Mwamba Ilunga", piece }] });
+    await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/09", requerant: "Banque X", personnesVisees: [{ nom: "Mwamba Ilunga", piece }] });
     await connecter("jpmukendi");
     arreterFondsPropres("2026-11-01", 100000000000);
     await connecter("bkasongo");
