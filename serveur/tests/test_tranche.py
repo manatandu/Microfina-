@@ -3271,6 +3271,26 @@ def test_province_coopec(clients):
     assert r.status_code == 200 and next(a for a in r.json()["agences"] if a["code"] == "0415")["province"] == "", r.content
 
 
+def test_dissolution(clients):
+    """Instr. BCC 41, art. 5 et 60 : la dissolution volontaire est soumise à l'autorisation préalable de la BCC ; art. 61, al. 2 : pendant la liquidation,
+    l'établissement ne fait état de sa qualité qu'en précisant qu'il est en phase de dissolution. La mention suit l'agrément (registre T376)"""
+    chef, compta = clients["chef"], clients["compta"]; connecter(chef, "jpmukendi"); connecter(compta, "plumbala")
+    i = chef.get("/api/societe", **H).json()["institution"]
+    assert i["enDissolution"] is False and chef.get("/api/impressions/entete", **H).json()["dissolution"] is False
+    i = chef.post("/api/societe", {**i, "agrement": "A-77"}, **H).json()["institution"]
+    r = chef.post("/api/societe", {**i, "enDissolution": True}, **H)
+    assert r.status_code == 422 and r.json()["message"] == \
+        "Dissolution volontaire : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5, 31 et 61).", r.content
+    assert chef.get("/api/societe", **H).json()["institution"]["enDissolution"] is False
+    r = chef.post("/api/societe", {**i, "enDissolution": True, "autorisationModifReference": "BCC/DSIF/2026/93", "autorisationModifLe": "2026-11-05"}, **H)
+    assert r.status_code == 200 and r.json()["institution"]["enDissolution"] is True, r.content
+    # La mention : en-tête des documents, contexte des écrans (états financiers), balance remise à la faîtière
+    assert chef.get("/api/impressions/entete", **H).json()["dissolution"] is True
+    assert chef.get("/api/referentiel", **H).json()["institution"]["enDissolution"] is True
+    lg = compta.get("/api/comptabilite/consolidation/export", {"au": "2026-11-05"}, **H).json()["contenu"].split("\r\n")
+    assert lg[1] == "Institution;CTJ;COOPEC Tujenge;A-77 (en phase de dissolution)"
+
+
 def test_agents_agence(clients):
     """S33 (p. 43) : une seule liste d'agents, rôles cochés et utilisateur lié (plan d'allègement, point 2.20) ; le prospect (S45) choisit son
     sensibilisateur et son commercial parmi les agents qui ont ce rôle (registre S33-3, S33-4)"""

@@ -41,6 +41,7 @@ def lire(u) -> dict:
     r["partEffet"] = valeur("select coalesce(part_effet::text, '') from institution where id = %s", (i,))
     r["autorisationModifReference"], r["autorisationModifLe"] = (lambda x: (x["autorisation_modif_reference"] or "", x["autorisation_modif_le"].isoformat() if x["autorisation_modif_le"] else ""))(
         une("select autorisation_modif_reference, autorisation_modif_le from institution where id = %s", (i,)))
+    r["enDissolution"] = bool(valeur("select en_dissolution from institution where id = %s", (i,)))    # Instr. BCC 41, art. 61, al. 2 (registre T376)
     from .adresse import arbre
     return {"institution": r, "types": [{"code": k, "libelle": v} for k, v in PROFILS.items()], "localites": localites(), "arbreLieux": arbre(),
             "agences": lignes(f"""select id, code, code_rib as "codeRib", nom, coalesce(autorisation_bcc_reference, '') as "autorisationReference",
@@ -102,7 +103,9 @@ def enregistrer(u, d) -> dict:
             raise ErreurMetier("À remplir : date d'effet de la valeur de la part (statuts).")
     # Registre T273 : autorisation préalable de la BCC pour changer de catégorie (Instr. BCC 41, art. 4), modifier les statuts : dénomination, siège,
     # valeur de la part (art. 5 et 31), ou s'affilier à une faîtière (art. 5). Rien n'est demandé quand la valeur se remplit pour la première fois.
+    # Registre T376 : la dissolution volontaire aussi (art. 5 et 60) ; pendant la liquidation, la mention « en phase de dissolution » suit l'agrément (art. 61)
     av = une("select * from institution where id = %s", (i,))
+    dissolution = d["enDissolution"] if isinstance(d.get("enDissolution"), bool) else av["en_dissolution"]
     change = lambda col, nouveau: bool(av[col]) and (av[col] or "") != nouveau
     motifs = []
     if change("profil", v["typeBase"]):
@@ -112,11 +115,16 @@ def enregistrer(u, d) -> dict:
         motifs.append("modification des statuts")
     if v["faitiereAffiliation"] and (av["faitiere_affiliation"] or "") != v["faitiereAffiliation"]:
         motifs.append("affiliation à une faîtière")
+    if dissolution and not av["en_dissolution"]:
+        motifs.append("dissolution volontaire")
     aref, ale = t("autorisationModifReference"), t("autorisationModifLe")
     if motifs:
         if not aref or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", ale) or (aref == (av["autorisation_modif_reference"] or "")
                                                                     and ale == (av["autorisation_modif_le"].isoformat() if av["autorisation_modif_le"] else "")):
-            raise ErreurMetier(f"{', '.join(motifs).capitalize()} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).")
+            motif = ", ".join(motifs).capitalize()
+            if "dissolution volontaire" in motifs:
+                raise ErreurMetier(f"{motif} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5, 31 et 61).")
+            raise ErreurMetier(f"{motif} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).")
         executer("update institution set autorisation_modif_reference = %s, autorisation_modif_le = %s where id = %s", (aref, ale, i))
     if part_change:
         from .frais import fixer_valeur_part
@@ -125,7 +133,7 @@ def enregistrer(u, d) -> dict:
     v["journeeMax"], v["logo"] = jm, logo or None
     v["compteHorsBilan1"], v["compteHorsBilan2"] = v["compteHorsBilan1"] or None, v["compteHorsBilan2"] or None
     v["codeEtablissement"] = v["codeEtablissement"] or None
-    executer(f"update institution set {', '.join(f'{c} = %s' for c in CHAMPS.values())} where id = %s", (*[v[k] for k in CHAMPS], i))
+    executer(f"update institution set {', '.join(f'{c} = %s' for c in CHAMPS.values())}, en_dissolution = %s where id = %s", (*[v[k] for k in CHAMPS], dissolution, i))
     return lire(u)
 
 

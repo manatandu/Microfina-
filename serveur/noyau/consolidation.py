@@ -74,8 +74,11 @@ def est_faitiere(u) -> bool:
 
 
 def identite(u) -> dict:
-    r = une("select sigle, nom, coalesce(numero_agrement, '') as agrement, coalesce(faitiere_affiliation, '') as faitiere from institution where id = %s", (u["institution_id"],))
-    return {"sigle": (r["sigle"] or "").strip(), "denomination": r["nom"], "agrement": r["agrement"], "faitiere": r["faitiere"]}
+    r = une("select sigle, nom, coalesce(numero_agrement, '') as agrement, coalesce(faitiere_affiliation, '') as faitiere, en_dissolution from institution where id = %s",
+            (u["institution_id"],))
+    # Instr. BCC 41, art. 61, al. 2 : pendant la liquidation, l'agrément se donne avec la mention de la dissolution (registre T376)
+    agrement = f"{r['agrement']} (en phase de dissolution)" if r["en_dissolution"] else r["agrement"]
+    return {"sigle": (r["sigle"] or "").strip(), "denomination": r["nom"], "agrement": agrement, "faitiere": r["faitiere"]}
 
 
 def pcci_de(numero: str, pcci: set) -> str:

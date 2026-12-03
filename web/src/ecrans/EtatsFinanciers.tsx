@@ -55,10 +55,12 @@ function Edition({ ctx, f, setF, libelleType, types }: { ctx: Ctx; f: Criteres; 
 }
 
 const envoi = (f: Criteres) => ({ du: f.du, au: f.au, type: f.type, agenceId: f.agence ? Number(f.agence) : null, sansVidage: f.sansVidage, ...(f.parJour ? { parJour: true } : {}) });
+/** N° d'agrément ; pendant la liquidation, avec la mention de la dissolution (Instr. BCC 41, art. 61, al. 2 ; registre T376) */
+const agrementDe = (i: { numeroAgrement?: string; enDissolution?: boolean }) => i.enDissolution ? `${i.numeroAgrement ?? ""} (en phase de dissolution)` : i.numeroAgrement ?? "";
 /** Les mêmes mentions, pour le classeur exporté d'un état (PCCI 14.1 à 14.3 ; relecture du 27/11/2026, registre T250) */
 async function cartouchePcci(date: string, arrete?: string) {
   const i = (await api.referentiel.contexte()).institution;
-  return [`Dénomination ou raison sociale : ${i.nom}`, `N° Agrément : ${i.numeroAgrement ?? ""}`, `Sigle : ${i.sigle ?? ""}`, `Date de clôture : ${fr(date)}`,
+  return [`Dénomination ou raison sociale : ${i.nom}`, `N° Agrément : ${agrementDe(i)}`, `Sigle : ${i.sigle ?? ""}`, `Date de clôture : ${fr(date)}`,
     ...(arrete ? [`Date d'arrêté : ${fr(arrete)}`] : []), `NRC : ${i.nrc ?? ""}`];
 }
 /** PCCI § 3.5, al. 3 : pas d'export d'un état sans sa date d'arrêté, au plus tôt la date de clôture */
@@ -73,7 +75,7 @@ function EnteteEtat({ date, arrete }: { date: string; arrete?: string }) {
   return (
     <dl className="infos" aria-label="En-tête de l'état">
       <div className="info-ligne"><dt>Dénomination ou raison sociale</dt><dd>{i.nom}</dd></div>
-      <div className="info-ligne"><dt>N° Agrément</dt><dd>{i.numeroAgrement ?? ""}</dd></div>
+      <div className="info-ligne"><dt>N° Agrément</dt><dd>{agrementDe(i)}</dd></div>
       <div className="info-ligne"><dt>Sigle</dt><dd>{i.sigle ?? ""}</dd></div>
       <div className="info-ligne"><dt>Date de clôture</dt><dd className="chiffres">{fr(date)}</dd></div>
       {arrete && <div className="info-ligne"><dt>Date d'arrêté</dt><dd className="chiffres">{fr(arrete)}</dd></div>}
@@ -495,7 +497,7 @@ function ExportLiasse({ jour }: { jour: string }) {
         if (a.forme === "ventilation") annexes.push({ titre: a.titre, sections: a.sections });
       }
       const i = ctx.institution;
-      telecharger(`liasse-pcci-${au}`, liasseClasseur({ institution: i.nom, sigle: i.sigle ?? "", agrement: i.numeroAgrement ?? "", nrc: i.nrc ?? "", adresse: [i.rue, i.quartier, i.commune, i.ville].filter(Boolean).join(", "),
+      telecharger(`liasse-pcci-${au}`, liasseClasseur({ institution: i.nom, sigle: i.sigle ?? "", agrement: agrementDe(i), nrc: i.nrc ?? "", adresse: [i.rue, i.quartier, i.commune, i.ville].filter(Boolean).join(", "),
         du: base.du, au, exercice: Number(ex), arrete }, { bilan, horsBilan, resultat, flux: { lignes: flux.forme === "flux" ? flux.lignes : [] }, annexes }));
     } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
   }
@@ -516,7 +518,7 @@ function ExportLivre({ exercices }: { exercices: number[] }) {
     try {
       const [ctx, r] = await Promise.all([api.referentiel.contexte(), api.etatsFinanciers.livreInventaire({ exercice: ex })]);
       const i = ctx.institution, t = texteEdition(r.edition).slice(2);
-      telecharger(`livre-d-inventaire-${r.exercice}`, livreInventaireClasseur({ institution: i.nom, sigle: i.sigle ?? "", agrement: i.numeroAgrement ?? "", nrc: i.nrc ?? "",
+      telecharger(`livre-d-inventaire-${r.exercice}`, livreInventaireClasseur({ institution: i.nom, sigle: i.sigle ?? "", agrement: agrementDe(i), nrc: i.nrc ?? "",
         adresse: [i.rue, i.quartier, i.commune, i.ville].filter(Boolean).join(", "), du: r.du, au: r.au, exercice: r.exercice }, t.charAt(0).toUpperCase() + t.slice(1), r));
     } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
   }

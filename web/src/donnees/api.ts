@@ -2434,7 +2434,8 @@ const CHAMPS_CLIENT = ["numero", "type", "intitule", "nom", "postnom", "prenom",
 type FicheClient = Record<(typeof CHAMPS_CLIENT)[number], string>;
 const enteteDocument = () => { const i = E.institution;
   return { nom: i.nom, sigle: i.sigle ?? "", adresse: i.adresse ?? "", telephone: i.telephoneFixe ?? "", bp: i.bp ?? "", ville: i.ville ?? "", commune: i.commune ?? "",
-    pays: i.pays ?? "", email: i.email ?? "", agrement: i.numeroAgrement ?? "", ifu: i.ifu ?? "", logo: i.logo ?? null, plaintes: i.plaintesContact ?? "" }; };
+    pays: i.pays ?? "", email: i.email ?? "", agrement: i.numeroAgrement ?? "", ifu: i.ifu ?? "", logo: i.logo ?? null, plaintes: i.plaintesContact ?? "",
+    dissolution: !!i.enDissolution }; };   // Instr. BCC 41, art. 61, al. 2 (registre T376). Comme le serveur (releves.entete).
 const ficheClient = (tid: number): FicheClient => { const t = E.tiers.find((x) => x.id === tid) as unknown as Record<string, unknown> | undefined;
   return Object.fromEntries(CHAMPS_CLIENT.map((k) => [k, String(t?.[k] ?? "")])) as FicheClient; };
 const dateJournee = (jid: number) => E.journees.find((j) => j.id === jid)?.date ?? "";
@@ -10205,7 +10206,9 @@ function balancePropre(au: string): BalanceReseau {
   const memo: MemoReseau = { apparentes: el.apparentes, plusGros: Math.max(0, ...el.groupes.values()), decote: el.decote,
     caisseCouverte: assuranceCourante(au) ? somme([...s].filter(([k, v]) => k.startsWith("57") && v > 0).map(([, v]) => v)) : 0, actifProductif: actifProductifMoyen(au),
     depotsFusion: el.fusion, avoirsEtrangers: el.etrangers, correspondant: el.correspondantHorsReseau, positions: el.positions };
-  return { sigle: (i.sigle ?? "").trim(), denomination: i.nom, agrement: i.numeroAgrement ?? "", date: au, resultat, anterieurs, memo, lignes };
+  // Instr. BCC 41, art. 61, al. 2 : pendant la liquidation, l'agrément se donne avec la mention de la dissolution (registre T376). Comme le serveur.
+  const agrement = i.enDissolution ? `${i.numeroAgrement ?? ""} (en phase de dissolution)` : i.numeroAgrement ?? "";
+  return { sigle: (i.sigle ?? "").trim(), denomination: i.nom, agrement, date: au, resultat, anterieurs, memo, lignes };
 }
 /** Instr. BCC 0011, art. 37 : moyenne des douze fins de mois de l'exercice. Elle n'a de sens qu'à la fin de l'exercice : zéro à une autre date. */
 function actifProductifMoyen(au: string) {
@@ -12302,7 +12305,8 @@ export type InfoSociete = { code: string; denomination: string; typeBase: string
   compteHorsBilan1: string | null; compteHorsBilan2: string | null; ifu: string; pays: string; province?: string; ville: string; commune: string; quartier: string; rue: string; numeroRue?: string; email: string; bp: string;
   telephoneFixe: string; adresse: string; logo: string | null; delegationAdmission?: string; membresAuxiliaires?: string; faitiereAffiliation?: string; nrc?: string;
   assuranceAssureur?: string; assurancePolice?: string; assuranceEcheance?: string; valeurPart?: number | null; partEffet?: string;
-  autorisationModifReference?: string; autorisationModifLe?: string };   // registre T273 : Instr. BCC 41, art. 4, 5 et 31
+  autorisationModifReference?: string; autorisationModifLe?: string;   // registre T273 : Instr. BCC 41, art. 4, 5 et 31
+  enDissolution?: boolean };   // registre T376 : Instr. BCC 41, art. 5, 60 et 61
 const societe = {
   lire() {
     exiger();
@@ -12314,7 +12318,7 @@ const societe = {
       telephoneFixe: i.telephoneFixe ?? "", adresse: i.adresse ?? "", logo: i.logo ?? null, delegationAdmission: i.delegationAdmission ?? "", membresAuxiliaires: i.membresAuxiliaires ?? "", faitiereAffiliation: i.faitiereAffiliation ?? "", nrc: i.nrc ?? "",
       assuranceAssureur: i.assuranceAssureur ?? "", assurancePolice: i.assurancePolice ?? "", assuranceEcheance: i.assuranceEcheance ?? "",
       valeurPart: E.paramAdhesion.find((x) => estPart(x.compte) && (x.valeur ?? 0) > 0)?.valeur ?? null, partEffet: i.partEffet ?? "",   // registre T134
-      autorisationModifReference: i.autorisationModifReference ?? "", autorisationModifLe: i.autorisationModifLe ?? "" };
+      autorisationModifReference: i.autorisationModifReference ?? "", autorisationModifLe: i.autorisationModifLe ?? "", enDissolution: !!i.enDissolution };
     return { institution, types: Object.entries(PROFILS_INSTITUTION).map(([code, libelle]) => ({ code, libelle })), localites: localites(), arbreLieux: arbreLieux(),
       agences: E.agences.filter((a) => !a.supprime).sort((a, b) => a.code.localeCompare(b.code)).map(({ id, code, codeRib, nom, autorisationReference, autorisationLe, fuseau, siege, ...x }) => ({ id, code, codeRib: codeRib ?? "", nom,
         autorisationReference: autorisationReference ?? "", autorisationLe: autorisationLe ?? "", fuseau: fuseau ?? FUSEAU_PAR_DEFAUT, siege: !!siege,   // A3 ; point 11.4 ; T233
@@ -12360,9 +12364,15 @@ const societe = {
     if (modifie(E.institution.nom, v.denomination) || CHAMPS_ADRESSE.some((k) => modifie(i0[k], t((d as Record<string, unknown>)[k])))
         || (vp !== undefined && vp !== null && actuelle !== null && vp !== actuelle)) motifs.push("modification des statuts");
     if (t(d.faitiereAffiliation) && (E.institution.faitiereAffiliation ?? "") !== t(d.faitiereAffiliation)) motifs.push("affiliation à une faîtière");
+    // Registre T376 : la dissolution volontaire aussi (art. 5 et 60) ; pendant la liquidation, la mention suit l'agrément (art. 61). Comme le serveur.
+    const dissolution = typeof d.enDissolution === "boolean" ? d.enDissolution : !!E.institution.enDissolution;
+    if (dissolution && !E.institution.enDissolution) motifs.push("dissolution volontaire");
     const [aref, ale] = [t(d.autorisationModifReference), t(d.autorisationModifLe)];
-    if (motifs.length && (!aref || !/^\d{4}-\d{2}-\d{2}$/.test(ale) || (aref === (E.institution.autorisationModifReference ?? "") && ale === (E.institution.autorisationModifLe ?? ""))))
-      throw new ErreurMetier(`${motifs.join(", ").replace(/^./, (c) => c.toUpperCase())} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).`);
+    if (motifs.length && (!aref || !/^\d{4}-\d{2}-\d{2}$/.test(ale) || (aref === (E.institution.autorisationModifReference ?? "") && ale === (E.institution.autorisationModifLe ?? "")))) {
+      const motif = motifs.join(", ").replace(/^./, (c) => c.toUpperCase());
+      if (motifs.includes("dissolution volontaire")) throw new ErreurMetier(`${motif} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5, 31 et 61).`);
+      throw new ErreurMetier(`${motif} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).`);
+    }
     if (motifs.length) Object.assign(E.institution, { autorisationModifReference: aref, autorisationModifLe: ale });
     const logo = d.logo ?? null;
     if (logo) {
@@ -12373,7 +12383,7 @@ const societe = {
       journeeMax: d.journeeMax, compteHorsBilan1: v.compteHorsBilan1 || null, compteHorsBilan2: v.compteHorsBilan2 || null, ifu: t(d.ifu), pays: v.pays, province: v.province, ville: v.ville, commune: v.commune,
       quartier: v.quartier, rue: t(d.rue), numeroRue: t(d.numeroRue), email: v.email, bp: t(d.bp), telephoneFixe: t(d.telephoneFixe), adresse: t(d.adresse), logo,
       delegationAdmission: t(d.delegationAdmission), membresAuxiliaires: t(d.membresAuxiliaires), faitiereAffiliation: t(d.faitiereAffiliation), nrc: t(d.nrc),
-      assuranceAssureur: t(d.assuranceAssureur), assurancePolice: t(d.assurancePolice), assuranceEcheance: t(d.assuranceEcheance) });
+      assuranceAssureur: t(d.assuranceAssureur), assurancePolice: t(d.assurancePolice), assuranceEcheance: t(d.assuranceEcheance), enDissolution: dissolution });
     if (change) { fixerValeurPart(vp!); E.institution.partEffet = pe; }
     enregistrer(); return societe.lire();
   },

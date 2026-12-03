@@ -11,6 +11,7 @@ export interface Institution {
   nom: string; sigle?: string; profil: string;
   partEffet?: string;   // date d'effet de la valeur de la part (statuts ; registre T134)
   autorisationModifReference?: string; autorisationModifLe?: string;   // registre T273 : Instr. BCC 41, art. 4, 5 et 31
+  enDissolution?: boolean;   // en phase de dissolution : mention après l'agrément (Instr. BCC 41, art. 61, al. 2 ; registre T376)
   inactiviteMinutes?: number;   // verrouillage de la session après inactivité, 5 à 60 minutes, 15 par défaut (registre T211)
   motDePasseJours?: number; motDePasseHistorique?: number;   // expiration (0 : jamais, 30 à 365 jours) et derniers mots de passe refusés (0 à 12), registre T218
   // S32 Info générale

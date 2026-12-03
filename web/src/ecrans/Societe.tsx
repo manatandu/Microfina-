@@ -62,6 +62,8 @@ function InformationSociete() {
             <Champ libelle="Description :">{(p) => <textarea {...p} className="saisie" rows={3} value={v.description} onChange={(e) => maj({ description: e.target.value })} />}</Champ>
             {texte("directeur", "Directeur :")}
             {texte("agrement", "N° Agrément", "saisie code")}
+            {/* Instr. BCC 41, art. 5, 60 et 61 : dissolution volontaire autorisée par la BCC ; la mention suit l'agrément pendant la liquidation (registre T376) */}
+            <label className="case"><input type="checkbox" checked={!!v.enDissolution} onChange={(e) => maj({ enDissolution: e.target.checked })} /><span>En phase de dissolution</span></label>
             {texte("codeEtablissement", "Code établissement (BCC) :", "saisie code")}
             {/* Registre T273 : changer de catégorie, modifier les statuts ou s'affilier à une faîtière demande l'autorisation préalable de la BCC (Instr. BCC 41, art. 4, 5 et 31) */}
             {texte("autorisationModifReference", "Autorisation BCC de la modification :", "saisie code")}

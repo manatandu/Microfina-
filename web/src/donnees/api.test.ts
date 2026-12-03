@@ -2870,6 +2870,21 @@ describe("journée de guichet", () => {
     expect((await api.societe.enregistrerAgence({ ...agence, code: "0415", nom: "Ngaba" })).agences.find((a) => a.code === "0415")!.province).toBe("");
   });
 
+  it("dissolution volontaire : autorisation préalable de la BCC, puis la mention « en phase de dissolution » suit l'agrément (Instr. BCC 41, art. 5, 60 et 61 ; registre T376), comme le serveur", async () => {
+    await connecter("jpmukendi");
+    let i = (await api.societe.lire()).institution;
+    expect([i.enDissolution, (await api.impressions.entete()).dissolution]).toEqual([false, false]);
+    i = (await api.societe.enregistrer({ ...i, agrement: "A-77" })).institution;
+    await expect(api.societe.enregistrer({ ...i, enDissolution: true })).rejects.toThrow("Dissolution volontaire : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5, 31 et 61).");
+    expect((await api.societe.lire()).institution.enDissolution).toBe(false);
+    expect((await api.societe.enregistrer({ ...i, enDissolution: true, ...autorisationBcc(93) })).institution.enDissolution).toBe(true);
+    // La mention : en-tête des documents, contexte des écrans (états financiers), balance remise à la faîtière
+    expect((await api.impressions.entete()).dissolution).toBe(true);
+    expect((await api.referentiel.contexte()).institution.enDissolution).toBe(true);
+    await connecter("plumbala");
+    expect((await api.consolidation.exporter({ au: "2026-11-05" })).contenu.split("\r\n")[1]).toBe("Institution;CTJ;COOPEC Tujenge;A-77 (en phase de dissolution)");
+  });
+
   it("opérations diverses (S31, p. 42) : obligatoires, compte du plan ouvert et saisissable hors caisse, INACTIF au lieu de supprimer", async () => {
     await connecter("jpmukendi");
     expect((await api.edDivers.lire()).operations).toEqual([]);
