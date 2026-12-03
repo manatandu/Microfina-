@@ -286,6 +286,12 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 15, art. 61, al. 2 et 3 ; art. 62 ; art. 63 | Opération conclue atypique : examen renforcé (origine et destination des fonds, objet, acteurs économiques) ; rapport écrit sur les modalités de l'opération et les acteurs | E09 Opérations atypiques | analyse_atypique.origine_fonds, destination_fonds, objet et acteurs ; atypiques.analyser, alertes et rapport (registre T300) | en place |
 | Loi 22/068, art. 94 ; Instr. BCC 15, art. 94 | Déclaration de soupçon : opération déjà exécutée ou à exécuter ; pour celle-ci, délai dans lequel elle doit être exécutée | SC01 Déclarations de soupçon | declaration_soupcon (nature a_executer, declaration_soupcon_delai_check) ; soupcons.NATURES et enregistrer (registre T301) | en place |
 
+## LBC/FT : espèces et sanctions financières ciblées (lu le 03/12/2026, domaine B2)
+
+| Réf. | Exigence | Module | Mise en œuvre | Statut |
+|---|---|---|---|---|
+| Instr. BCC 15 bis, art. 1er ; loi 22/068, art. 23, al. 1 | Somme en espèces « globalement égale ou supérieure » à 10 000 USD : cumul du client dans toutes les agences, à la même date comptable | E01 Examen renforcé ; S74 ; S82 | services.especes_du_jour_usd (registre T302) | en place |
+
 ## Sources retenues (21/11/2026)
 
 Décision du porteur : les lois internes et les Instructions de la BCC seulement. Les lignes qui citent l'Acte uniforme OHADA sur les coopératives (AUSCOOP) ne sont plus des exigences ; les règles qui n'avaient que lui pour base sont retirées (registre T63, T68, T73).

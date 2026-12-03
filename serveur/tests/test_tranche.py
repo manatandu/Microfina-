@@ -3846,6 +3846,27 @@ def test_examen_renforce(clients, journee):
     assert e2.status_code == 403                                                                      # le chef n'a pas le guichet
 
 
+def test_examen_cumul_toutes_agences(clients, journee):
+    """Instr. BCC 15 bis, art. 1er (somme « globalement égale ou supérieure ») ; loi 22/068, art. 23, al. 1 ; registre E01-1 : les espèces du client se
+    cumulent dans toutes les agences de l'institution, à la même date comptable"""
+    from noyau.bd import executer, valeur
+    caisse, sid = clients["caisse"], journee[1]["id"]
+    depot = lambda m: caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-01"), "montant": m, "coupures": {"100": m // 10000}, "mandataire": ""}, **H)
+    assert depot(600000).status_code == 200                                                          # 6 000 USD
+    # ce versement est passé dans une autre agence de l'institution, à la même date comptable
+    ag2 = valeur("insert into agence (institution_id, code, nom) select institution_id, '0413', 'Limete' from agence limit 1 returning id")
+    j2 = valeur("insert into journee_comptable (agence_id, date_comptable, statut) values (%s, '2026-11-05', 'ouverte') returning id", (ag2,))
+    g2 = valeur("insert into guichet (agence_id, code, nom) values (%s, 'G1', 'Guichet 1') returning id", (ag2,))
+    s2 = valeur("""insert into session_caisse (guichet_id, journee_id, caissier_id, statut) select %s, %s, caissier_id, 'ouverte' from session_caisse
+                   where id = %s returning id""", (g2, j2, sid))
+    executer("update operation set session_caisse_id = %s, journee_id = %s, agence_id = %s where tiers_id = %s and session_caisse_id = %s", (s2, j2, ag2, T("0412-000318"), sid))
+    r = depot(500000)                                                                                 # 6 000 + 5 000 USD : examen renforcé
+    assert r.status_code == 422 and "Examen renforcé requis" in r.json()["message"]
+    assert depot(300000).status_code == 200                                                          # 6 000 + 3 000 USD : sous le seuil
+    executer("update journee_comptable set date_comptable = '2026-11-04' where id = %s", (j2,))       # une autre date comptable : hors du cumul
+    assert depot(500000).status_code == 200                                                          # 3 000 + 5 000 USD
+
+
 def test_declarations_systematiques(clients, journee):
     """Loi 22/068, art. 92 bis, al. 3 (loi 25/048) ; confrontation du 21/11/2026, E5 ; registre T38 : entrées et sorties de fonds d'un client cumulées sur le
     mois civil, espèces et banque ; au seuil de 10 000 USD, la ligne est à déclarer ; déclaration notée ; complément quand le total augmente"""

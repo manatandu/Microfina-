@@ -2093,10 +2093,14 @@ def en_usd(m: int, devise: str) -> float:
 
 
 def especes_du_jour_usd(tid: int, journee_id: int, sens: str) -> float:
-    """Espèces du jour du client, dans un sens ; les opérations déjà passées par un examen renforcé n'entrent plus dans le cumul (écart E01, registre E01-1)"""
+    """Espèces du jour du client, toutes agences de l'institution, à la même date comptable, dans un sens : la somme « globalement égale ou
+    supérieure » (Instr. BCC 15 bis, art. 1er ; loi 22/068, art. 23, al. 1). Les opérations déjà passées par un examen renforcé n'entrent plus
+    dans le cumul (écart E01, registre E01-1)"""
     total = 0.0
     for o in lignes("""select o.type, o.montant, o.devise from operation o join session_caisse s on s.id = o.session_caisse_id
-                       where o.tiers_id = %s and o.statut = 'validee' and s.journee_id = %s
+                       join journee_comptable jc on jc.id = s.journee_id
+                       where o.tiers_id = %s and o.statut = 'validee'
+                       and jc.date_comptable = (select date_comptable from journee_comptable where id = %s)
                        and not exists (select 1 from examen_renforce x where x.operation_id = o.id)""", (tid, journee_id)):
         if (o["type"] in SORTIES) == (sens == "retrait"):
             total += en_usd(o["montant"], o["devise"].strip())

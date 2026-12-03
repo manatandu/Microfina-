@@ -286,6 +286,20 @@ describe("journée de guichet", () => {
     expect((await api.conformite.lister("a_declarer")).length).toBe(0);
   });
 
+  it("examen renforcé : les espèces du client se cumulent dans toutes les agences, à la même date comptable (Instr. BCC 15 bis, art. 1er ; registre E01-1)", async () => {
+    const { s } = await journeeOuverte();
+    const depot = (m: number) => api.guichet.depot({ cle: cle(), compteId: 1, montant: m, coupures: { 100: m / 10000 } });
+    const o = await depot(600000);                                                     // 6 000 USD
+    // ce versement est passé dans une autre agence, à la même date comptable
+    const E = _etat(), j2 = { id: Math.max(...E.journees.map((x) => x.id)) + 1, date: "2026-11-05", statut: "fermee" as const };
+    const s2 = { ...E.sessions.find((x) => x.id === s.id)!, id: Math.max(...E.sessions.map((x) => x.id)) + 1, journeeId: j2.id, statut: "fermee" as const };
+    E.journees.unshift(j2); E.sessions.push(s2); E.operations.find((x) => x.id === o.id)!.sessionId = s2.id;
+    await expect(depot(500000)).rejects.toThrow("Examen renforcé requis");          // 6 000 + 5 000 USD
+    await depot(300000);                                                               // 6 000 + 3 000 USD : sous le seuil
+    j2.date = "2026-11-04";                                                            // une autre date comptable : hors du cumul
+    expect((await depot(500000)).statut).toBe("validee");
+  });
+
   it("déclarations systématiques (loi 22/068, art. 92 bis ; registre T38) : cumul du mois par client et par sens, déclaration notée, complément", async () => {
     await journeeOuverte(); await connecter("engalula");
     const depot = (m: number) => api.guichet.depot({ cle: cle(), compteId: 5, montant: m, coupures: { 10000: m / 1000000 } });

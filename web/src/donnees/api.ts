@@ -5808,11 +5808,13 @@ function controlerPart(_types: string[], v: { valeur: number | null; compte: str
   if (estPart(v.compte)) throw new ErreurMetier(MSG_SOCIETE);   // la ligne de part suit la fiche Société (plan 2.18 ; T134)
 }
 
-/** Espèces déjà versées (dépôts, adhésion) ou déjà remises (retraits) à ce membre dans la journée, en USD */
+/** Espèces déjà versées (dépôts, adhésion) ou déjà remises (retraits) à ce membre, toutes agences, à la même date comptable, en USD
+ *  (Instr. BCC 15 bis, art. 1er : somme « globalement égale ou supérieure ») */
 function especesDuJourUsd(tiersId: number, sens: "depot" | "retrait") {
   const j = journees.courante();
   const meme = (o: Operation) => SORTIES.includes(o.type) === (sens === "retrait");
-  return E.operations.filter((o) => o.tiersId === tiersId && o.statut === "validee" && meme(o) && E.sessions.some((s) => s.id === o.sessionId && s.journeeId === j?.id)
+  const memeDate = (s: { journeeId: number }) => E.journees.find((x) => x.id === s.journeeId)?.date === j?.date;
+  return E.operations.filter((o) => o.tiersId === tiersId && o.statut === "validee" && meme(o) && E.sessions.some((s) => s.id === o.sessionId && memeDate(s))
       && !E.examens.some((x) => x.operationId === o.id))   // déjà examinée : hors du cumul (écart E01, registre E01-1)
     .reduce((s, o) => s + enUsd(o.montant, o.devise), 0);
 }
