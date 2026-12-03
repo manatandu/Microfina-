@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
-import { Chargement, Dialogue, Textes, type Boite, Paginee } from "../composants";
+import { ChampDate, Chargement, Dialogue, Textes, type Boite, Paginee } from "../composants";
 
 const SOURCES_P20 = ["Manuel Microfina++, p. 20 et 21 : Nouvel Exercice, Ouverture d'un Exercice, Compléter journal détail ; plan d'allègement, point 8.6",
   "Manuel Microfina++, p. 10 et 11 : boîtes de confirmation, de succès et d'erreur",
@@ -12,8 +12,10 @@ const SOURCES_P20 = ["Manuel Microfina++, p. 20 et 21 : Nouvel Exercice, Ouvertu
 export function Exercices() {
   const [boite, setBoite] = useState<Boite | null>(null);
   const [relu, setRelu] = useState(0);
+  const [cessation, setCessation] = useState<string | null>(null);
   const { donnees } = useDonnees(async () => {
     const [l, u] = await Promise.all([api.exercices.lire(), api.session.courante()]);
+    setCessation(null);
     return { l, droits: new Set((u as { droits?: string[] } | null)?.droits ?? []) };
   }, [relu]);
   if (!donnees) return <Chargement />;
@@ -50,6 +52,13 @@ export function Exercices() {
             ))}
           </tbody>
         </table>)}</Paginee>
+        {/* V045-2 : la liquidation après cessation d'activité est un seul exercice (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2 ; registre T349) */}
+        <form className="pile" aria-label="Cessation d'activité" onSubmit={(x) => { x.preventDefault();
+          agir("Voulez-vous vraiment enregistrer ?", () => api.exercices.enregistrer({ annee: "", lignes: [], cessationLe: cessation ?? l.cessationLe }), "Enregistré avec succès !"); }}>
+          <fieldset className="cadre-champs formulaire"><legend className="sr-only">Cessation d'activité</legend>
+            <ChampDate libelle="Cessation d'activité le :" valeur={cessation ?? l.cessationLe} onChange={setCessation} /></fieldset>
+          <div className="actions-onglets"><button className="bouton" type="submit" disabled={cessation === null}>Enregistrer</button></div>
+        </form>
         <Textes sources={SOURCES_P20} />
       </section>
       <Dialogue boite={boite} fermer={() => setBoite(null)} />

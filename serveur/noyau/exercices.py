@@ -1,4 +1,6 @@
 """S11 : Administration > Exercices (manuel Microfina++, p. 20 et 21). Mêmes règles que web/src/donnees/api.ts (exercices)."""
+from datetime import date
+
 from .bd import ErreurMetier, executer, lignes, une
 from .services import exiger
 
@@ -15,9 +17,13 @@ def lire(u) -> dict:
     for e in ex:
         del e["cloture_le"]
     en_cours = next((e["annee"] for e in ex if e["actif"]), None)   # registre S11-1 : l'exercice actif est l'exercice en cours
+    c = une("select cessation_le, fin_liquidation_le from institution where id = %s", (i,))
     return {
         "exercices": ex,
         "enCours": en_cours,
+        # V045-2 : cessation d'activité ; la liquidation est un seul exercice jusqu'à sa fin (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2)
+        "cessationLe": c["cessation_le"].isoformat() if c and c["cessation_le"] else "",
+        "finLiquidationLe": c["fin_liquidation_le"].isoformat() if c and c["fin_liquidation_le"] else "",
         "journaux": lignes("select id, code, libelle, type from journal where institution_id = %s and not supprime order by code", (i,)),
         "details": lignes("""select d.id, d.annee, d.journal_id as "journalId", j.libelle, j.code, j.type, d.actif, d.ouvert, d.compteur
                              from journal_detail d join journal j on j.id = d.journal_id where d.institution_id = %s order by d.annee, j.code""", (i,)),
@@ -40,7 +46,7 @@ def enregistrer(u, d) -> dict:
     i = u["institution_id"]
     texte = str(d.get("annee") or "").strip()
     lignes_ = d.get("lignes") or []
-    if not texte and not lignes_:
+    if not texte and not lignes_ and "cessationLe" not in d:
         raise ErreurMetier("À remplir : année.")
     if texte:
         annee_de(texte)
@@ -65,6 +71,7 @@ def enregistrer(u, d) -> dict:
         maj.append(a)
     if sum(1 for e in voulu.values() if e["actif"]) > 1:
         raise ErreurMetier("Un seul exercice actif à la fois.")   # registre S11-1
+    cessation = cessation_voulue(u, d, voulu) if "cessationLe" in d else False
     if texte:
         a = annee_de(texte)
         if a in voulu:
@@ -75,8 +82,32 @@ def enregistrer(u, d) -> dict:
     for a in maj:
         e = voulu[a]
         executer("update exercice set actif = %s, ouvert = %s, valide = %s where institution_id = %s and annee = %s", (e["actif"], e["ouvert"], e["valide"], i, a))
+    if cessation is not False:
+        executer("update institution set cessation_le = %s where id = %s", (cessation, i))
     suite(i)
     return lire(u)
+
+
+def cessation_voulue(u, d, voulu: dict):
+    """V045-2 : Cessation d'activité le : une date au plus tard à la journée ouverte, dans un exercice pas encore clôturé ; figée dès que l'exercice
+    de la cessation est clôturé, car sa clôture solde les comptes de gestion jusqu'à cette date (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2)"""
+    from .services import journee_courante
+    texte = str(d.get("cessationLe") or "").strip()
+    try:
+        nouvelle = date.fromisoformat(texte) if texte else None
+    except ValueError:
+        raise ErreurMetier("Cessation d'activité le : date invalide.")
+    avant = une("select cessation_le from institution where id = %s", (u["institution_id"],))["cessation_le"]
+    if nouvelle == avant:
+        return avant
+    for x in (avant, nouvelle):
+        if x and (voulu.get(x.year) or {}).get("cloture_le"):
+            raise ErreurMetier(f"L'exercice {x.year} est clôturé : la date de cessation d'activité n'y change plus.")
+    j = journee_courante(u)
+    if nouvelle and (not j or nouvelle > date.fromisoformat(j["date"])):
+        raise ErreurMetier(f"Cessation d'activité le : au plus tard le {date.fromisoformat(j['date']):%d/%m/%Y}, journée ouverte." if j
+                           else "Cessation d'activité le : aucune journée ouverte.")
+    return nouvelle
 
 
 def suite(i: int) -> None:

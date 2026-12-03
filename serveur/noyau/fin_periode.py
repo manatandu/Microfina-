@@ -727,19 +727,44 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
     return out
 
 
-def soldes_gestion(u, ex: int) -> list[dict]:
-    """Soldes des comptes de gestion de l'exercice, par compte et devise : débit moins crédit"""
+def cessation(u) -> tuple:
+    """V045-2 : date de cessation d'activité et date de fin de la liquidation (Administration > Exercices)"""
+    r = une("select cessation_le, fin_liquidation_le from institution where id = %s", (u["institution_id"],))
+    return (r["cessation_le"], r["fin_liquidation_le"]) if r else (None, None)
+
+
+def debut_gestion(u, annee: int, au: date) -> date:
+    """V045-2 : premier jour des comptes de gestion de l'exercice qui contient la date : le 1er janvier ; après une cessation d'activité, le lendemain
+    de la cessation, même dans une année antérieure, car la durée des opérations de liquidation est comptée pour un seul exercice (PCCI, § 2.2, al. 1)"""
+    c, _ = cessation(u)
+    return c + timedelta(days=1) if c and au > c else date(annee, 1, 1)
+
+
+def tranches(u, ex: int, fin: date | None = None) -> list[tuple[date, date, bool]]:
+    """V045-2 : ce que la clôture de l'exercice solde, (du, au, provisoire). Sans cessation : l'année. L'année de la cessation : du 1er janvier à la
+    cessation (durée de l'exercice précisée, PCCI § 4.3.1, al. 2), puis la liquidation. La liquidation : un seul exercice ; au 31 décembre, situation
+    annuelle provisoire sans solde ; à la fin de la liquidation, solde de tous ses comptes de gestion (PCCI § 2.2, al. 1)."""
+    c, f = cessation(u)
+    debut, dec = date(ex, 1, 1), date(ex, 12, 31)
+    if not c or c >= dec:
+        return [(debut, dec, False)]
+    fin = fin or (f if f and f.year == ex else None)
+    return ([(debut, c, False)] if c >= debut else []) + [(c + timedelta(days=1), fin or dec, not fin)]
+
+
+def soldes_gestion(u, du: date, au: date) -> list[dict]:
+    """Soldes des comptes de gestion datés du ... au ..., par compte et devise : débit moins crédit"""
     return lignes("""select c.numero, trim(l.devise) as devise, sum(case l.sens when 'D' then l.montant_devise else -l.montant_devise end)::bigint as sd,
                             sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end)::bigint as sc
                      from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join compte c on c.id = l.compte_id
-                     where e.institution_id = %s and extract(year from e.date_valeur) = %s and left(c.numero, 1) in ('6', '7', '8')
-                     group by 1, 2 having sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end) <> 0 order by 1, 2""", (u["institution_id"], ex))
+                     where e.institution_id = %s and e.date_valeur between %s and %s and left(c.numero, 1) in ('6', '7', '8')
+                     group by 1, 2 having sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end) <> 0 order by 1, 2""", (u["institution_id"], du, au))
 
 
-def resultats(u, ex: int) -> list[dict]:
-    """Soldes de gestion de l'exercice dans l'ordre de la classe 8 (PCCI) : positif = excédent"""
+def resultats(u, du: date, au: date) -> list[dict]:
+    """Soldes de gestion du ... au ... dans l'ordre de la classe 8 (PCCI) : positif = excédent"""
     s: dict = defaultdict(int)
-    for r in soldes_gestion(u, ex):
+    for r in soldes_gestion(u, du, au):
         s[r["numero"][:2]] += r["sc"]
 
     def somme(*prefixes):
@@ -787,9 +812,12 @@ def apercu_cloture(u, p: dict) -> dict:
     e = exercice_de(u, p)
     ex = e["annee"]
     m = int(p["mois"]) if str(p.get("mois") or "").isdigit() and 1 <= int(p["mois"]) <= 12 else None
+    tr = tranches(u, ex)                     # V045-2 : l'exercice de la cessation, puis la liquidation (situation annuelle provisoire)
+    c, fin = cessation(u)
     out = {"exercice": ex, "ouvert": e["ouvert"], "valide": e["valide"], "clotureLe": e["cloture_le"].date().isoformat() if e["cloture_le"] else "",
            "cloturePar": nom_utilisateur(e["cloture_par"]) if e["cloture_par"] else "", "periodes": periodes(u, ex), "mois": None,
-           "controles": controles(u, ex, None), "soldes": resultats(u, ex), "echeances": echeances(u, ex, None)}
+           "controles": controles(u, ex, None), "soldes": resultats(u, tr[0][0], tr[0][1]), "provisoire": tr[0][2],
+           "liquidation": bool(c and c < date(ex, 12, 31)), "finLiquidationLe": fin.isoformat() if fin and fin.year == ex else "", "echeances": echeances(u, ex, None)}
     if m:
         try:
             reev = vue_reevaluation(positions(u, fin_de(ex, m)), fin_de(ex, m), ajustement_devises(u, fin_de(ex, m)))
@@ -837,26 +865,19 @@ def lignes_solde(r: dict) -> list[dict]:
     return [{"compte": r["numero"], "sens": "C" if r["sc"] > 0 else "D", "devise": r["devise"], "montant": abs(r["sd"]) if meme else 0, "cdf": abs(r["sc"])}]
 
 
-def cloturer(u, p: dict) -> dict:
-    """Bouton Clôturer l'exercice : réévaluation au 31 décembre, puis écritures de clôture (type vidage) qui soldent les comptes de gestion par les
-    soldes de la classe 8 et virent le résultat net au compte 13 (130 bénéfice, 131 perte), en CDF (PCCI § 7.1), à la date de la dernière journée de
-    l'exercice. Les douze mois passent à « clôturé » et l'exercice n'est plus ouvert."""
-    exiger(u)
-    e = exercice_de(u, p)
-    ex = e["annee"]
-    if e["valide"]:
-        raise ErreurMetier("Exercice validé : il ne se clôture plus.")
-    if e["cloture_le"]:
-        raise ErreurMetier(f"L'exercice {ex} est déjà clôturé.")
-    bloquants(controles(u, ex, None))
-    j = derniere_journee(u, ex, None)
+def solder(u, ex: int, du: date, au: date) -> int:
+    """Écritures de clôture (type vidage) qui soldent les comptes de gestion datés du ... au ... par les soldes de la classe 8 et virent le résultat net
+    au compte 13 (130 bénéfice, 131 perte), en CDF (PCCI § 7.1), à la date de la dernière journée de la tranche"""
+    if not soldes_gestion(u, du, au):
+        return 0
+    j = une("""select j.* from journee_comptable j where j.agence_id = %s and j.date_comptable between %s and %s order by j.date_comptable desc limit 1""",
+            (u["agence_id"], du, au))
     if not j:
-        raise ErreurMetier(f"Aucune journée dans l'exercice {ex}.")
-    jour = j["date_comptable"]
-    n = reevaluer(u, ex, None)
+        raise ErreurMetier(f"Aucune journée du {du:%d/%m/%Y} au {au:%d/%m/%Y}.")
+    jour, n = j["date_comptable"], 0
     for cible, sources in SOLDES:
         lg, net = [], 0
-        for r in soldes_gestion(u, ex):
+        for r in soldes_gestion(u, du, au):
             if r["numero"].startswith(sources):
                 lg += lignes_solde(r)
                 net += r["sc"]
@@ -866,13 +887,53 @@ def cloturer(u, p: dict) -> dict:
             lg.append({"compte": cible, "sens": "D" if net > 0 else "C", "devise": "CDF", "montant": abs(net), "cdf": abs(net)})
         ecrire(u, j["id"], jour, f"Clôture {ex} : solde de gestion {cible}", "vidage", "cloture_exercice", lg)
         n += 1
-    net = sum(r["sc"] for r in soldes_gestion(u, ex) if r["numero"].startswith("87"))
+    net = sum(r["sc"] for r in soldes_gestion(u, du, au) if r["numero"].startswith("87"))
     if net:
         benefice = net < 0
         ecrire(u, j["id"], jour, f"Clôture {ex} : résultat net de l'exercice", "vidage", "cloture_exercice",
                [{"compte": "87", "sens": "D" if benefice else "C", "devise": "CDF", "montant": abs(net), "cdf": abs(net)},
                 {"compte": "130" if benefice else "131", "sens": "C" if benefice else "D", "devise": "CDF", "montant": abs(net), "cdf": abs(net)}])
         n += 1
+    return n
+
+
+def cloturer(u, p: dict) -> dict:
+    """Bouton Clôturer l'exercice : réévaluation au 31 décembre, puis écritures de clôture qui soldent les comptes de gestion (solder). Les douze mois
+    passent à « clôturé » et l'exercice n'est plus ouvert. V045-2 : l'année de la cessation d'activité, le solde s'arrête à la cessation ; pendant la
+    liquidation, rien n'est soldé (situation annuelle provisoire) jusqu'à la case « Fin de la liquidation » (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2)."""
+    exiger(u)
+    e = exercice_de(u, p)
+    ex = e["annee"]
+    if e["valide"]:
+        raise ErreurMetier("Exercice validé : il ne se clôture plus.")
+    if e["cloture_le"]:
+        raise ErreurMetier(f"L'exercice {ex} est déjà clôturé.")
+    liste = controles(u, ex, None)
+    if p.get("finLiquidation"):              # V045-2 : la fin de la liquidation clôt l'activité, aucune journée ne la suit
+        liste = [x for x in liste if x["libelle"] != "Période terminée"]
+    bloquants(liste)
+    j = derniere_journee(u, ex, None)
+    if not j:
+        raise ErreurMetier(f"Aucune journée dans l'exercice {ex}.")
+    fin = None
+    if p.get("finLiquidation"):
+        c, _ = cessation(u)
+        if not c or c >= date(ex, 12, 31):
+            raise ErreurMetier(f"Pas de liquidation dans l'exercice {ex} : Cessation d'activité le (Administration > Exercices).")
+        try:
+            fin = date.fromisoformat(str(p.get("finLiquidationLe") or ""))
+        except ValueError:
+            raise ErreurMetier("À remplir : Fin de la liquidation le.")
+        if fin.year != ex or fin <= c:
+            raise ErreurMetier(f"Fin de la liquidation : dans l'exercice {ex}, après la cessation d'activité du {c:%d/%m/%Y}.")
+        if fin < j["date_comptable"]:
+            raise ErreurMetier(f"Fin de la liquidation : au plus tôt le {j['date_comptable']:%d/%m/%Y}, dernière journée de l'exercice.")
+    n = reevaluer(u, ex, None)
+    for du, au, provisoire in tranches(u, ex, fin):
+        if not provisoire:
+            n += solder(u, ex, du, au)
+    if fin:
+        executer("update institution set fin_liquidation_le = %s where id = %s", (fin, u["institution_id"]))
     fermer_periodes(u, ex, 12)
     executer("update exercice set ouvert = false, cloture_le = now(), cloture_par = %s where institution_id = %s and annee = %s", (u["id"], u["institution_id"], ex))
     return {**apercu_cloture(u, p), "ecritures": n}

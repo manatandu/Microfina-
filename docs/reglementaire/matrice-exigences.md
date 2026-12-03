@@ -59,6 +59,7 @@ Statut : **lu** = article lu et reporté ici ; **à lire** = texte identifié, d
 | PCCI § 10.2 | Opérations ventilées par catégorie d'agents économiques (financiers ; administrations, entreprises, institutions sans but lucratif, ménages) | États financiers (S122), état annexe | État « Ventilation par agents économiques » : crédits, dépôts et engagements par signature par catégorie du client (registre T346) | lu le 03/12/2026, en place |
 | PCCI § 10.8 ; Instr. BCC 34, tableau, V.7 | Emplois identifiés par garantie (cautions, gages, hypothèques) ; hypothèque inscrite | Garanties du crédit (S94) | Ajouter une hypothèque : bien, montant garanti, N° et date d'inscription ; hors bilan 0112/091 ; onglet du rapport (registre T347) | lu le 03/12/2026, en place |
 | PCCI, compte 39 | Créance née d'un engagement par signature non payée à l'échéance, débitée au 39 ; créditée du montant remboursé | Engagement par signature (S100), Fin de l'engagement | Mise en jeu : la part non couverte au 3900 ; bouton Rembourser la créance (registre T348) | lu le 03/12/2026, en place |
+| PCCI § 2.2, al. 1 ; § 4.3.1, al. 2 | Liquidation après cessation d'activité comptée pour un seul exercice, avec situations annuelles provisoires ; durée de l'exercice de cessation précisée | Exercices (S11), Clôtures (S127), états comptables | Cessation d'activité le ; clôture de la cessation à cette date ; situation annuelle provisoire ; case Fin de la liquidation (registre T349) | lu le 03/12/2026, en place |
 
 ## Crédit (Instr. 003)
 

@@ -6862,6 +6862,71 @@ def test_calculs_et_clotures(clients, journee):
     assert balance_equilibree(compta)
 
 
+def test_liquidation(clients, journee, monkeypatch):
+    """Conformité D1 (V045-2) : en cas de cessation d'activité, la durée des opérations de liquidation est comptée pour un seul exercice, sous réserve
+    de situations annuelles provisoires (PCCI, annexé à l'Instr. BCC 006, § 2.2, al. 1 ; § 4.3.1, al. 2 ; registre T349)"""
+    from datetime import date
+    from noyau import fin_periode
+    from noyau.bd import executer, une
+    chef, compta = clients["chef"], clients["compta"]
+    A = "/api/autres"
+    msg = lambda r: r.json()["message"]
+    monkeypatch.setattr(fin_periode, "controles", lambda *a: [])           # les contrôles de clôture sont éprouvés par test_calculs_et_clotures
+    monkeypatch.setattr(fin_periode, "reevaluer", lambda *a: 0)
+    u = une("select id, institution_id, agence_id from utilisateur where login = 'jpmukendi'")
+
+    def gestion(jid, jour, produit, charge):
+        fin_periode.ecrire(u, jid, jour, "Essai : produit", "normale", "cloture_exercice", [{"compte": "461", "sens": "D", "devise": "CDF", "montant": produit, "cdf": produit},
+                                                                                          {"compte": "727", "sens": "C", "devise": "CDF", "montant": produit, "cdf": produit}])
+        fin_periode.ecrire(u, jid, jour, "Essai : charge", "normale", "cloture_exercice", [{"compte": "640", "sens": "D", "devise": "CDF", "montant": charge, "cdf": charge},
+                                                                                         {"compte": "461", "sens": "C", "devise": "CDF", "montant": charge, "cdf": charge}])
+    entre = lambda du, au, f="('6', '7', '8')": ident(f"""select coalesce(sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end), 0) from ligne_ecriture l
+                                                         join ecriture e on e.id = l.ecriture_id join compte c on c.id = l.compte_id
+                                                         where left(c.numero, 1) in {f} and e.date_valeur between %s and %s""", (du, au))
+    r13 = lambda: ident("""select coalesce(sum(case l.sens when 'C' then l.montant_cdf else -l.montant_cdf end), 0) from ligne_ecriture l join ecriture e on e.id = l.ecriture_id
+                           join compte c on c.id = l.compte_id where (c.numero like '130%%' or c.numero like '131%%') and e.type = 'vidage'""")
+    # Cessation d'activité le : au plus tard à la journée ouverte, par le profil d'Exercices (S11)
+    assert "au plus tard le 05/11/2026" in msg(chef.post("/api/exercices", {"annee": "", "lignes": [], "cessationLe": "2026-11-06"}, **H))
+    assert clients["caisse"].post("/api/exercices", {"annee": "", "lignes": [], "cessationLe": "2026-11-05"}, **H).status_code == 403
+    r = chef.post("/api/exercices", {"annee": "", "lignes": [], "cessationLe": "2026-11-05"}, **H)
+    assert r.status_code == 200 and r.json()["cessationLe"] == "2026-11-05", r.content
+    gestion(journee[0]["id"], date(2026, 11, 5), 500000, 200000)
+    comptabiliser_journee(clients, journee)
+    j2 = chef.post("/api/journees", {"date": "2026-11-06"}, **H).json()
+    gestion(j2["id"], date(2026, 11, 6), 300000, 100000)
+    # L'exercice de la cessation va du 1er janvier au 05/11/2026 ; la liquidation commence le lendemain (PCCI § 4.3.1, al. 2)
+    v = compta.get(f"{A}/cloture/comptabilite", {"exercice": 2026}, **H).json()
+    net = next(x["montant"] for x in v["soldes"] if x["compte"] == "87")
+    assert v["liquidation"] and not v["provisoire"] and net == -entre("2026-01-01", "2026-11-05", "('6', '7')") and net != 0, v["soldes"]
+    assert "au plus tôt le 06/11/2026" in msg(compta.get("/api/comptabilite/balance", {"du": "2026-01-01", "au": "2026-12-31", "exercice": 2026}, **H))
+    assert compta.get("/api/comptabilite/balance", {"du": "2026-01-01", "au": "2026-11-05", "exercice": 2026}, **H).status_code == 200
+    r = compta.post(f"{A}/cloture/exercice", {"exercice": 2026}, **H)
+    assert r.status_code == 200, r.content
+    # Les écritures de clôture soldent la gestion jusqu'à la cessation, à la journée du 05/11 ; la liquidation reste ouverte (situation provisoire)
+    assert entre("2026-01-01", "2026-11-05") == 0 and r13() == net
+    assert entre("2026-11-06", "2026-12-31", "('6', '7')") == 100000 - 300000
+    assert ident("select count(*) from ecriture where type = 'vidage' and date_valeur <> '2026-11-05'") == 0
+    assert "clôturé" in msg(chef.post("/api/exercices", {"annee": "", "lignes": [], "cessationLe": "2026-11-04"}, **H))
+    # L'année suivante : la liquidation continue, un seul exercice depuis le 06/11/2026
+    assert compta.post(f"/api/comptabilite/comptabilisation/{j2['id']}", **H).status_code == 200
+    executer("insert into exercice (institution_id, annee, statut, ouvert) select id, 2027, 'ouvert', true from institution on conflict (institution_id, annee) do update set ouvert = true")
+    executer("insert into journal_detail (institution_id, annee, journal_id) select institution_id, 2027, id from journal where code = 'OD' on conflict do nothing")
+    j3 = chef.post("/api/journees", {"date": "2027-01-04"}, **H).json()
+    gestion(j3["id"], date(2027, 1, 4), 50000, 400000)
+    v = compta.get(f"{A}/cloture/comptabilite", {"exercice": 2027}, **H).json()
+    assert v["liquidation"] and v["provisoire"] and next(x["montant"] for x in v["soldes"] if x["compte"] == "87") == (300000 - 100000) + (50000 - 400000), v["soldes"]
+    fin = {"exercice": 2027, "finLiquidation": True}
+    assert "dans l'exercice 2027" in msg(compta.post(f"{A}/cloture/exercice", {**fin, "finLiquidationLe": "2026-12-31"}, **H))
+    assert "au plus tôt le 04/01/2027" in msg(compta.post(f"{A}/cloture/exercice", {**fin, "finLiquidationLe": "2027-01-03"}, **H))
+    avant = r13()
+    r = compta.post(f"{A}/cloture/exercice", {**fin, "finLiquidationLe": "2027-01-04"}, **H)
+    assert r.status_code == 200 and r.json()["finLiquidationLe"] == "2027-01-04", r.content
+    # Fin de la liquidation : un seul résultat pour toute la liquidation, au compte 13
+    assert entre("2026-11-06", "2027-01-04") == 0 and r13() - avant == (300000 - 100000) + (50000 - 400000)
+    assert chef.get("/api/exercices", **H).json()["finLiquidationLe"] == "2027-01-04"
+    assert balance_equilibree(compta)
+
+
 def test_paie(clients, journee):
     """Paie (manuel p. 269 à 278) : données de base (S131), grilles et états (S132), nouvel employé (S133), rubriques, maquette, liste (S134),
     retenues mises en place puis visées par une autre personne (S135). Code du travail, art. 39 à 41 et 112."""

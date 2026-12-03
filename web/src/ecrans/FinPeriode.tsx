@@ -149,6 +149,7 @@ function Controles({ titre, liste }: { titre: string; liste: Cloture["controles"
 function ClotureComptable({ ctx, jour }: { ctx: Ctx; jour: string }) {
   const [f, setF] = useState(moisTermine(jour));
   const [r, setR] = useState<Cloture | null>(null);
+  const [liq, setLiq] = useState({ fin: false, le: jour });       // V045-2 : Fin de la liquidation (PCCI § 2.2, al. 1 ; registre T349)
   const t = useTraitement();
   const afficher = async (x = f) => { try { setR(await api.finPeriode.apercuCloture(x)); } catch (e) { t.erreur(e); } };
   const mois = r?.mois;
@@ -158,7 +159,11 @@ function ClotureComptable({ ctx, jour }: { ctx: Ctx; jour: string }) {
       <button className="bouton secondaire" type="button" disabled={!mois || mois.mois === 12 || r?.periodes[mois.mois - 1]?.cloture}
         onClick={() => t.confirmer(`Voulez-vous vraiment clôturer ${mois?.libelle} ${r?.exercice} ?`, async () => setR(await api.finPeriode.cloturerMois(f)))}>Clôturer le mois</button>
       <button className="bouton secondaire" type="button" disabled={!r || !!r.clotureLe || r.valide}
-        onClick={() => t.confirmer(`Voulez-vous vraiment clôturer l'exercice ${r?.exercice} ?`, async () => setR(await api.finPeriode.cloturer({ exercice: f.exercice })))}>Clôturer l'exercice</button></div></Recherche>
+        onClick={() => t.confirmer(`Voulez-vous vraiment clôturer l'exercice ${r?.exercice} ?`, async () => setR(await api.finPeriode.cloturer({ exercice: f.exercice,
+          ...(r?.liquidation && liq.fin ? { finLiquidation: true, finLiquidationLe: liq.le } : {}) })))}>Clôturer l'exercice</button></div>
+    {r?.liquidation && !r.clotureLe && <fieldset className="cadre-champs formulaire"><legend className="sr-only">Fin de la liquidation</legend>
+      <label className="case"><input type="checkbox" checked={liq.fin} onChange={(x) => setLiq({ ...liq, fin: x.target.checked })} /><span>Fin de la liquidation</span></label>
+      {liq.fin && <ChampDate libelle="Fin de la liquidation le :" valeur={liq.le} onChange={(v) => setLiq({ ...liq, le: v })} requis />}</fieldset>}</Recherche>
     {r && <>
       <p>Exercice {r.exercice} : {r.clotureLe ? `clôturé le ${fr(r.clotureLe)} par ${r.cloturePar}` : r.ouvert ? "ouvert" : "non ouvert"}.</p>
       <table className="grille"><caption>Périodes</caption>
@@ -176,7 +181,7 @@ function ClotureComptable({ ctx, jour }: { ctx: Ctx; jour: string }) {
             <tr><th scope="row" colSpan={5}>Pertes de change (623)</th><td className="num chiffres">{n(mois.reevaluation.perte)}</td></tr></tfoot></table></>}
       <Controles titre="Contrôles de l'exercice" liste={r.controles} />
       {r.echeances.map((x) => <p key={x}>{x}</p>)}
-      <table className="grille"><caption>Soldes de gestion de l'exercice</caption>
+      <table className="grille"><caption>{r.provisoire ? "Situation annuelle provisoire" : "Soldes de gestion de l'exercice"}</caption>
         <thead><tr><th scope="col">Compte</th><th scope="col">Solde</th><th scope="col" className="num">Montant</th></tr></thead>
         <tbody>{r.soldes.map((s) => <tr key={s.compte}><td className="code">{s.compte}</td><th scope="row">{s.libelle}</th><td className="num chiffres">{n(s.montant)}</td></tr>)}</tbody></table>
       {/* Étape suivante : l'affectation du résultat de l'exercice choisi (plan d'allègement, point 9.2) */}

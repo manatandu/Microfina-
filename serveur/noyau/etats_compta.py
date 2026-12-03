@@ -42,9 +42,13 @@ def periode(u, p: dict) -> tuple[date, date, int]:
     if du > au:
         raise ErreurMetier("Date début : avant la date fin.")
     ex = p.get("exercice")
-    ex = int(ex) if str(ex or "").isdigit() else du.year
-    if du.year != ex or au.year != ex:
+    ex = int(ex) if str(ex or "").isdigit() else au.year
+    from .fin_periode import debut_gestion
+    debut = debut_gestion(u, ex, au)          # V045-2 : la liquidation est un seul exercice, depuis le lendemain de la cessation d'activité
+    if au.year != ex or du < debut == date(ex, 1, 1):
         raise ErreurMetier(f"Les dates sont dans l'exercice {ex}.")
+    if du < debut:
+        raise ErreurMetier(f"Date début : au plus tôt le {debut:%d/%m/%Y}, début de l'exercice de liquidation.")
     return du, au, ex
 
 
@@ -54,13 +58,15 @@ LIGNES_MAX = 50_000          # détail d'un grand livre : au plus 50 000 lignes 
 
 
 def base_definitive(u, au: date, exercice: int, *, vidage: bool, agence_id=None, jointures: str = "") -> tuple[str, tuple]:
-    """Lignes définitives jusqu'à la date : écritures des journées comptabilisées (T13). Comptes de gestion (6, 7) : exercice demandé seulement"""
+    """Lignes définitives jusqu'à la date : écritures des journées comptabilisées (T13). Comptes de gestion (6, 7) : exercice demandé seulement, depuis
+    son premier jour (V045-2 : la liquidation depuis le lendemain de la cessation d'activité)"""
+    from .fin_periode import debut_gestion
     return (f"""from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join journee_comptable jc on jc.id = e.journee_id
                 join compte c on c.id = l.compte_id {jointures}
                 where e.institution_id = %s and jc.statut = 'fermee' and e.date_valeur <= %s and (%s::bigint is null or jc.agence_id = %s)
                 {"" if vidage else "and e.type <> 'vidage'"}
-                and (left(c.numero, 1) not in ('6', '7') or extract(year from e.date_valeur) = %s)""",
-            (u["institution_id"], au, agence_id, agence_id, exercice))
+                and (left(c.numero, 1) not in ('6', '7') or e.date_valeur >= %s)""",
+            (u["institution_id"], au, agence_id, agence_id, debut_gestion(u, exercice, au)))
 
 
 def grand_livre(u, p, analytique: bool = False) -> dict:

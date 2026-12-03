@@ -5655,6 +5655,71 @@ describe("journée de guichet", () => {
     expect(total).toBe(0);
   });
 
+  it("cessation d'activité : la liquidation est un seul exercice, en situations annuelles provisoires jusqu'à sa fin (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2 ; registre T349)", async () => {
+    const E = _etat();
+    await connecter("jpmukendi");
+    const j1 = await api.journees.ouvrir("2026-11-05");
+    type Ecr = (typeof E.ecritures)[number];
+    const gestion = (journeeId: number, produit: number, charge: number) => {
+      const lignes: [string, string, string, number][] = [["Essai : produit", "461", "727", produit], ["Essai : charge", "640", "461", charge]];
+      for (const [libelle, d, c, m] of lignes) {
+        const e = { id: Math.max(0, ...E.ecritures.map((x) => x.id)) + 1, numero: `ESS-${E.ecritures.length}`, journal: "OD", evenement: "cloture_exercice", journeeId, libelle, piece: "",
+          saisiPar: 1, validePar: 1, type: "normale", lignes: [{ compte: d, sens: "D", devise: "CDF", montant: m, montantCdf: m }, { compte: c, sens: "C", devise: "CDF", montant: m, montantCdf: m }] };
+        E.ecritures.push(e as unknown as Ecr);
+      }
+    };
+    const dateDe = (e: Ecr) => E.journees.find((x) => x.id === e.journeeId)?.date ?? "";
+    const entre = (du: string, au: string, classes = "678") => E.ecritures.filter((e) => dateDe(e) >= du && dateDe(e) <= au).flatMap((e) => e.lignes)
+      .filter((l) => classes.includes(l.compte[0]!)).reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
+    const r13 = () => E.ecritures.filter((e) => e.type === "vidage").flatMap((e) => e.lignes).filter((l) => l.compte.startsWith("130") || l.compte.startsWith("131"))
+      .reduce((t, l) => t + (l.sens === "C" ? l.montantCdf : -l.montantCdf), 0);
+    // Cessation d'activité le : au plus tard à la journée ouverte, par le profil d'Exercices (S11)
+    await expect(api.exercices.enregistrer({ annee: "", lignes: [], cessationLe: "2026-11-06" })).rejects.toThrow("au plus tard le 05/11/2026");
+    await connecter("engalula");
+    await expect(api.exercices.enregistrer({ annee: "", lignes: [], cessationLe: "2026-11-05" })).rejects.toThrow();
+    await connecter("jpmukendi");
+    expect((await api.exercices.enregistrer({ annee: "", lignes: [], cessationLe: "2026-11-05" })).cessationLe).toBe("2026-11-05");
+    gestion(j1.id, 500000, 200000);
+    await connecter("plumbala"); await api.comptabilisation.comptabiliser(j1.id);
+    await connecter("jpmukendi");
+    const j2 = await api.journees.ouvrir("2026-11-06");
+    gestion(j2.id, 300000, 100000);
+    await connecter("plumbala"); await api.comptabilisation.comptabiliser(j2.id);
+    await connecter("jpmukendi");
+    if (!E.exercices.some((e) => e.annee === 2027)) await api.exercices.enregistrer({ annee: "2027", lignes: [] });
+    if (!E.journauxDetail.some((x) => x.annee === 2027)) await api.exercices.ouvrir(2027);
+    const j3 = await api.journees.ouvrir("2027-01-05");
+    await connecter("plumbala");
+    // L'exercice de la cessation va du 1er janvier au 05/11/2026 ; la liquidation commence le lendemain (PCCI § 4.3.1, al. 2)
+    let v = await api.finPeriode.apercuCloture({ exercice: 2026 });
+    const net = v.soldes.find((x) => x.compte === "87")!.montant;
+    expect([v.liquidation, v.provisoire, net]).toEqual([true, false, -entre("2026-01-01", "2026-11-05", "67")]);
+    expect(net).not.toBe(0);
+    await expect(api.etatsCompta.balance({ du: "2026-01-01", au: "2026-12-31", exercice: 2026 })).rejects.toThrow("au plus tôt le 06/11/2026");
+    await api.etatsCompta.balance({ du: "2026-01-01", au: "2026-11-05", exercice: 2026 });
+    await api.finPeriode.cloturer({ exercice: 2026 });
+    // Les écritures de clôture soldent la gestion jusqu'à la cessation, à la journée du 05/11 ; la liquidation reste ouverte (situation provisoire)
+    expect([entre("2026-01-01", "2026-11-05"), r13(), entre("2026-11-06", "2026-12-31", "67")]).toEqual([0, net, 100000 - 300000]);
+    expect(E.ecritures.filter((e) => e.type === "vidage").every((e) => dateDe(e) === "2026-11-05")).toBe(true);
+    await connecter("jpmukendi");
+    await expect(api.exercices.enregistrer({ annee: "", lignes: [], cessationLe: "2026-11-04" })).rejects.toThrow("clôturé");
+    // L'année suivante : la liquidation continue, un seul exercice depuis le 06/11/2026
+    gestion(j3.id, 50000, 400000);
+    await connecter("plumbala"); await api.comptabilisation.comptabiliser(j3.id);
+    v = await api.finPeriode.apercuCloture({ exercice: 2027 });
+    expect([v.liquidation, v.provisoire, v.soldes.find((x) => x.compte === "87")!.montant]).toEqual([true, true, (300000 - 100000) + (50000 - 400000)]);
+    await expect(api.finPeriode.cloturer({ exercice: 2027 })).rejects.toThrow("Période terminée");
+    await expect(api.finPeriode.cloturer({ exercice: 2027, finLiquidation: true, finLiquidationLe: "2026-12-31" })).rejects.toThrow("dans l'exercice 2027");
+    await expect(api.finPeriode.cloturer({ exercice: 2027, finLiquidation: true, finLiquidationLe: "2027-01-04" })).rejects.toThrow("au plus tôt le 05/01/2027");
+    const avant = r13();
+    expect((await api.finPeriode.cloturer({ exercice: 2027, finLiquidation: true, finLiquidationLe: "2027-01-05" })).finLiquidationLe).toBe("2027-01-05");
+    // Fin de la liquidation : un seul résultat pour toute la liquidation, au compte 13
+    expect([entre("2026-11-06", "2027-01-05"), r13() - avant]).toEqual([0, (300000 - 100000) + (50000 - 400000)]);
+    await connecter("jpmukendi");
+    expect((await api.exercices.lire()).finLiquidationLe).toBe("2027-01-05");
+    expect(E.ecritures.flatMap((e) => e.lignes).reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0)).toBe(0);
+  });
+
   it("paie (S131 à S135, p. 269 à 278) : données de base, grilles et états, employé, rubriques, maquette, liste, retenues visées par une autre personne, comme le serveur", async () => {
     sansDonneesDemo();
     await journeeOuverte();

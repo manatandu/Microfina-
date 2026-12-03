@@ -102,17 +102,19 @@ def livre_inventaire(u, p) -> dict:
 def soldes(u, au: date, exercice: int, *, vidage: bool, agence=None) -> tuple[dict, int, int]:
     """Soldes définitifs (débit moins crédit) par compte à la date. Comptes de gestion (6, 7, 8) : résultat de l'exercice et résultats des exercices
     antérieurs pas encore clôturés, en solde créditeur."""
+    from .fin_periode import debut_gestion
     par_compte: dict = defaultdict(int)
     resultat = anterieurs = 0
-    for r in lignes(f"""select c.numero, extract(year from e.date_valeur)::int as annee,
+    for r in lignes(f"""select c.numero, e.date_valeur >= %s as courant,
                                sum(case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end) as s
                         from ligne_ecriture l join ecriture e on e.id = l.ecriture_id join journee_comptable jc on jc.id = e.journee_id
                         join compte c on c.id = l.compte_id
                         where e.institution_id = %s and jc.statut = 'fermee' and e.date_valeur <= %s and (%s::bigint is null or jc.agence_id = %s)
-                        {"" if vidage else "and e.type <> 'vidage'"} group by 1, 2""", (u["institution_id"], au, agence, agence)):
+                        {"" if vidage else "and e.type <> 'vidage'"} group by 1, 2""",
+                    (debut_gestion(u, exercice, au), u["institution_id"], au, agence, agence)):
         n, s = r["numero"], int(r["s"])
         if n[0] in GESTION:
-            if r["annee"] == exercice:
+            if r["courant"]:           # V045-2 : l'exercice depuis son premier jour (la liquidation depuis le lendemain de la cessation)
                 resultat -= s
             else:
                 anterieurs -= s

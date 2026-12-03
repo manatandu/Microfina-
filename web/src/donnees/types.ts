@@ -19,6 +19,7 @@ export interface Institution {
    pays?: string; province?: string; ville?: string; commune?: string; quartier?: string; rue?: string; numeroRue?: string; email?: string; bp?: string; telephoneFixe?: string; adresse?: string; logo?: string | null;
   delegationAdmission?: string;
   faitiereAffiliation?: string;   // B30 : faîtière d'affiliation d'une COOPEC (Instr. BCC 0011, art. 29)
+  cessationLe?: string; finLiquidationLe?: string;   // V045-2 : cessation d'activité et fin de la liquidation, un seul exercice (PCCI § 2.2, al. 1)
   membresAuxiliaires?: string;   // écart E20 : article des statuts qui prévoit des membres auxiliaires (loi 002/2002, art. 23)
   criteresAtypiques?: CriteresAtypiques }   // écart E09 : critères fixés par l'institution (Instr. BCC 15, art. 36)
 export interface CriteresAtypiques { montantUsd: number | null; montantEleveUsd: number | null; nombreJour: number | null; reveilMois: number | null;

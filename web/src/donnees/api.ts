@@ -7629,21 +7629,36 @@ function suiteExercice() {
   const suivant = [...E.exercices].filter((e) => e.ouvert && !e.valide).sort((a, b) => a.annee - b.annee)[0];
   if (suivant) suivant.actif = true;
 }
+/** V045-2 : Cessation d'activité le : une date au plus tard à la journée ouverte, dans un exercice pas encore clôturé ; figée dès que l'exercice de la cessation
+ * est clôturé, car sa clôture solde les comptes de gestion jusqu'à cette date (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2). Comme exercices.cessation_voulue. */
+function cessationVoulue(texte: string, voulu: Map<number, { clotureLe?: string | null }>) {
+  const nouvelle = texte.trim(), avant = E.institution.cessationLe ?? "";
+  if (nouvelle && !DATE_ISO.test(nouvelle)) throw new ErreurMetier("Cessation d'activité le : date invalide.");
+  if (nouvelle === avant) return avant;
+  for (const x of [avant, nouvelle]) if (x && voulu.get(Number(x.slice(0, 4)))?.clotureLe)
+    throw new ErreurMetier(`L'exercice ${x.slice(0, 4)} est clôturé : la date de cessation d'activité n'y change plus.`);
+  const j = journees.courante();
+  if (nouvelle && (!j || nouvelle > j.date))
+    throw new ErreurMetier(j ? `Cessation d'activité le : au plus tard le ${frDate(j.date)}, journée ouverte.` : "Cessation d'activité le : aucune journée ouverte.");
+  return nouvelle;
+}
 const exercices = {
   lire() {
     exiger();
     const ex = [...E.exercices].sort((a, b) => a.annee - b.annee);
     return {
       exercices: ex.map((e) => ({ ...e, clotureLe: e.clotureLe ?? "" })), enCours: ex.find((e) => e.actif)?.annee ?? null, journaux: tousJournaux().map(({ id, code, libelle, type }) => ({ id, code, libelle, type })),   // registre S11-1 : l'exercice actif est en cours
+      // V045-2 : cessation d'activité ; la liquidation est un seul exercice jusqu'à sa fin (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2)
+      cessationLe: E.institution.cessationLe ?? "", finLiquidationLe: E.institution.finLiquidationLe ?? "",
       details: E.journauxDetail.map((d) => { const j = E.journaux.find((x) => x.id === d.journalId)!; return { ...d, libelle: j.libelle, code: j.code, type: j.type }; })
         .sort((a, b) => a.annee - b.annee || a.code.localeCompare(b.code)),
     };
   },
   /** « Nouvel Exercice » (p. 20) : Année*, puis les cases Actif ?, Ouvert ?, Validé ? cochées dans la liste, Enregistrer */
-  enregistrer(d: { annee: string; lignes: LigneExercice[] }) {
+  enregistrer(d: { annee: string; lignes: LigneExercice[]; cessationLe?: string }) {
     exiger("chef_agence");   // profil habilité : registre T07, en attendant S03 à S06
     const texte = d.annee.trim();
-    if (!texte && !d.lignes.length) throw new ErreurMetier("À remplir : année.");
+    if (!texte && !d.lignes.length && d.cessationLe === undefined) throw new ErreurMetier("À remplir : année.");
     const nouvelle = texte ? anneeDe(texte) : null;
     // Tout est contrôlé avant d'écrire
     const voulu = new Map(E.exercices.map((e) => [e.annee, { ...e }]));
@@ -7658,8 +7673,10 @@ const exercices = {
       Object.assign(e, { actif: !!l.actif, ouvert: !!l.ouvert, valide: !!l.valide });
     }
     if ([...voulu.values()].filter((e) => e.actif).length > 1) throw new ErreurMetier("Un seul exercice actif à la fois.");   // registre S11-1
+    const cessation = d.cessationLe === undefined ? null : cessationVoulue(d.cessationLe, voulu);
     if (nouvelle !== null && voulu.has(nouvelle)) throw new ErreurMetier("Cet exercice existe déjà.");
     E.exercices = [...voulu.values()];
+    if (cessation !== null) E.institution.cessationLe = cessation || undefined;
     if (nouvelle !== null) {
       E.exercices.push({ annee: nouvelle, actif: false, ouvert: false, valide: false });
       for (const f of feriesLegaux(nouvelle)) if (!E.feries.some((x) => x.date === f.date)) E.feries.push(f);   // jours fériés légaux repris chaque année (plan 2.22)
@@ -7974,9 +7991,11 @@ type CriteresEtat = { du?: string; au?: string; exercice?: number | string; type
 function periodeEtat(p: CriteresEtat) {
   for (const [v, nom] of [[p.du, "Date début"], [p.au, "Date fin"]] as const) if (!DATE_ISO.test(v ?? "")) throw new ErreurMetier(`À remplir : ${nom}.`);
   if (p.du! > p.au!) throw new ErreurMetier("Date début : avant la date fin.");
-  const ex = /^\d+$/.test(String(p.exercice ?? "")) ? Number(p.exercice) : Number(p.du!.slice(0, 4));
-  if (Number(p.du!.slice(0, 4)) !== ex || Number(p.au!.slice(0, 4)) !== ex) throw new ErreurMetier(`Les dates sont dans l'exercice ${ex}.`);
-  return { du: p.du!, au: p.au!, ex };
+  const ex = /^\d+$/.test(String(p.exercice ?? "")) ? Number(p.exercice) : Number(p.au!.slice(0, 4));
+  const debut = debutGestion(ex, p.au!);   // V045-2 : la liquidation est un seul exercice, depuis le lendemain de la cessation d'activité
+  if (Number(p.au!.slice(0, 4)) !== ex || (p.du! < debut && debut === `${ex}-01-01`)) throw new ErreurMetier(`Les dates sont dans l'exercice ${ex}.`);
+  if (p.du! < debut) throw new ErreurMetier(`Date début : au plus tôt le ${frDate(debut)}, début de l'exercice de liquidation.`);
+  return { du: p.du!, au: p.au!, ex, debut };
 }
 const intitulesComptes = () => new Map<string, string>([...Object.entries(PCCI.classes), ...PCCI.comptes.map((c) => [c.numero, c.libelle] as [string, string]),
   ...E.comptesBancaires.map((c) => [c.compte, `${E.banques.find((b) => b.id === c.banqueId)?.libelle ?? ""} ${c.devise}`] as [string, string]),   // comme le serveur : banque et devise (S58)
@@ -7992,7 +8011,7 @@ function mouvementsDefinitifs(jusqua: string, vidage: boolean) {
   }
   return out.sort((a, b) => a.compte.localeCompare(b.compte) || a.date.localeCompare(b.date));
 }
-const enOuverture = (m: { compte: string; date: string }, du: string, ex: number) => m.date < du && (!"67".includes(m.compte[0]!) || Number(m.date.slice(0, 4)) === ex);
+const enOuverture = (m: { compte: string; date: string }, du: string, debut: string) => m.date < du && (!"67".includes(m.compte[0]!) || m.date >= debut);
 // ---------- S109 Saisie d'écriture comptable (p. 128 et 129), S116 Autres opérations (p. 133 à 135, 160 et 161), S117 Virements mensuels (p. 135 et 136),
 // S113 Visa et S114 Validation (p. 130 à 133), S82 validation en caisse (p. 93 et 94). Mêmes règles que serveur/noyau/operations_compta.py.
 // Chaînes (COMPLEMENTS § 6) : écriture, virement, prélèvement, compte à compte : saisie, visée (S113), validée (S114), comptabilisée (S111) ;
@@ -9252,10 +9271,10 @@ function ecrituresDefinitives(du: string | null, au: string, vidage: boolean) {
 }
 /** Soldes (débit moins crédit) par compte à la date ; comptes de gestion : résultat de l'exercice et résultats antérieurs pas encore clôturés, en solde créditeur */
 function soldesEf(au: string, ex: number, vidage: boolean) {
-  const s = new Map<string, number>(); let resultat = 0, anterieurs = 0;
+  const s = new Map<string, number>(), debut = debutGestion(ex, au); let resultat = 0, anterieurs = 0;   // V045-2 : l'exercice depuis son premier jour
   for (const { e, date } of ecrituresDefinitives(null, au, vidage)) for (const l of e.lignes) {
     const v = l.sens === "D" ? l.montantCdf : -l.montantCdf;
-    if ("678".includes(l.compte[0]!)) { if (Number(date.slice(0, 4)) === ex) resultat -= v; else anterieurs -= v; } else s.set(l.compte, (s.get(l.compte) ?? 0) + v);
+    if ("678".includes(l.compte[0]!)) { if (date >= debut) resultat -= v; else anterieurs -= v; } else s.set(l.compte, (s.get(l.compte) ?? 0) + v);
   }
   for (const [k, v] of s) if (!v) s.delete(k);
   return { s, resultat, anterieurs };
@@ -9498,18 +9517,32 @@ function reevaluerFin(a: number, m: number | null) {
   if (hb.length) { ecrireCloture(j.id, `Actualisation du hors bilan au ${frDate(d)}`, "reevaluation", hb); n++; }
   return n;
 }
-function soldesGestionFin(ex: number) {
+/** V045-2 : premier jour des comptes de gestion de l'exercice qui contient la date : le 1er janvier ; après une cessation d'activité, le lendemain de la
+ * cessation, même dans une année antérieure, car la durée des opérations de liquidation est comptée pour un seul exercice (PCCI § 2.2, al. 1). Comme fin_periode.debut_gestion. */
+function debutGestion(annee: number, au: string) {
+  const c = E.institution.cessationLe;
+  return c && au > c ? lendemain(c) : `${annee}-01-01`;
+}
+/** V045-2 : ce que la clôture de l'exercice solde, [du, au, provisoire] : l'année ; l'année de la cessation, du 1er janvier à la cessation (PCCI § 4.3.1, al. 2),
+ * puis la liquidation ; la liquidation, un seul exercice, en situation annuelle provisoire jusqu'à sa fin (PCCI § 2.2, al. 1). Comme fin_periode.tranches. */
+function tranchesFin(ex: number, fin?: string): [string, string, boolean][] {
+  const c = E.institution.cessationLe, f = E.institution.finLiquidationLe, debut = `${ex}-01-01`, dec = `${ex}-12-31`;
+  if (!c || c >= dec) return [[debut, dec, false]];
+  const finEx = fin || (f && f.startsWith(String(ex)) ? f : "");
+  return [...(c >= debut ? [[debut, c, false] as [string, string, boolean]] : []), [lendemain(c), finEx || dec, !finEx]];
+}
+function soldesGestionFin(du: string, au: string) {
   const g = new Map<string, { numero: string; devise: Devise; sd: number; sc: number }>();
-  for (const e of E.ecritures) { if (dateEcr(e).slice(0, 4) !== String(ex)) continue; for (const l of e.lignes) {
+  for (const e of E.ecritures) { const d = dateEcr(e); if (d < du || d > au) continue; for (const l of e.lignes) {
     if (!"678".includes(l.compte[0]!)) continue;
     const k = `${l.compte}|${l.devise}`, x = g.get(k) ?? { numero: l.compte, devise: l.devise, sd: 0, sc: 0 };
     x.sd += l.sens === "D" ? l.montant : -l.montant; x.sc += l.sens === "D" ? l.montantCdf : -l.montantCdf; g.set(k, x);
   } }
   return [...g.values()].filter((x) => x.sc).sort((a, b) => a.numero.localeCompare(b.numero) || a.devise.localeCompare(b.devise));
 }
-function resultatsFin(ex: number) {
+function resultatsFin(du: string, au: string) {
   const s = new Map<string, number>();
-  for (const r of soldesGestionFin(ex)) s.set(r.numero.slice(0, 2), (s.get(r.numero.slice(0, 2)) ?? 0) + r.sc);
+  for (const r of soldesGestionFin(du, au)) s.set(r.numero.slice(0, 2), (s.get(r.numero.slice(0, 2)) ?? 0) + r.sc);
   const somme = (...k: string[]) => -k.reduce((t, x) => t + (s.get(x) ?? 0), 0);
   const pnf = somme("70", "71", "72", "73", "60", "61", "62", "63", "80"), rbe = pnf + somme("74", "64", "65", "66", "82"), rce = rbe + somme("78", "79", "68", "69", "83");
   const rex = somme("76", "77", "67", "84"), impot = -somme("86"), net = rce + rex + somme("85", "87") - impot;
@@ -9517,6 +9550,32 @@ function resultatsFin(ex: number) {
     { compte: "83", libelle: "Résultat courant d'exploitation", montant: rce }, { compte: "84", libelle: "Résultat exceptionnel", montant: rex },
     { compte: "85", libelle: "Résultat avant impôt", montant: rce + rex }, { compte: "86", libelle: "Impôt sur le résultat", montant: impot },
     { compte: "87", libelle: "Résultat net de l'exercice", montant: net }];
+}
+/** Écritures de clôture (type vidage) qui soldent les comptes de gestion datés du ... au ... par les soldes de la classe 8 et virent le résultat net au
+ * compte 13 (130 bénéfice, 131 perte), en CDF (PCCI § 7.1), à la dernière journée de la tranche. Comme fin_periode.solder. */
+function solderFin(ex: number, du: string, au: string) {
+  if (!soldesGestionFin(du, au).length) return 0;
+  const j = E.journees.filter((x) => x.date >= du && x.date <= au).sort((x, y) => y.date.localeCompare(x.date))[0];
+  if (!j) throw new ErreurMetier(`Aucune journée du ${frDate(du)} au ${frDate(au)}.`);
+  let n = 0;
+  for (const [cible, sources] of SOLDES_GESTION) {
+    const lg: Ligne[] = []; let net = 0;
+    for (const r of soldesGestionFin(du, au)) if (sources.some((x) => r.numero.startsWith(x))) {
+      const meme = r.sd !== 0 && (r.sd > 0) === (r.sc > 0);
+      lg.push({ compte: r.numero, sens: r.sc > 0 ? "C" : "D", devise: r.devise, montant: meme ? Math.abs(r.sd) : 0, montantCdf: Math.abs(r.sc) }); net += r.sc;
+    }
+    if (!lg.length) continue;
+    if (net) lg.push({ compte: cible, sens: net > 0 ? "D" : "C", devise: "CDF", montant: Math.abs(net), montantCdf: Math.abs(net) });
+    ecrireCloture(j.id, `Clôture ${ex} : solde de gestion ${cible}`, "vidage", lg); n++;
+  }
+  const net = soldesGestionFin(du, au).filter((r) => r.numero.startsWith("87")).reduce((s, r) => s + r.sc, 0);
+  if (net) {
+    const benefice = net < 0, m = Math.abs(net);
+    ecrireCloture(j.id, `Clôture ${ex} : résultat net de l'exercice`, "vidage", [{ compte: "87", sens: benefice ? "D" : "C", devise: "CDF", montant: m, montantCdf: m },
+      { compte: benefice ? "130" : "131", sens: benefice ? "C" : "D", devise: "CDF", montant: m, montantCdf: m }]);
+    n++;
+  }
+  return n;
 }
 /** B31 : dates de transmission à la BCC (Instr. BCC 009, art. 1er ; Instr. BCC 41, art. 67). Comme fin_periode.echeances. */
 function echeancesFin(ex: number, m: number | null): string[] {
@@ -9811,8 +9870,10 @@ const finPeriode = {
       catch (err) { reevaluation = { date: finMois(ex, m), lignes: [], profit: 0, perte: 0, erreur: (err as Error).message }; }
       mois = { mois: m, libelle: MOIS_FR[m - 1]!, controles: controlesFin(ex, m), reevaluation, echeances: echeancesFin(ex, m) };
     }
+    const tr = tranchesFin(ex), c = E.institution.cessationLe, fin = E.institution.finLiquidationLe;   // V045-2 : la cessation, puis la liquidation (situation annuelle provisoire)
     return { exercice: ex, ouvert: e.ouvert, valide: e.valide, clotureLe: e.clotureLe ?? "", cloturePar: e.cloturePar ? nomUtilisateur(e.cloturePar) : "", periodes, mois,
-      controles: controlesFin(ex, null), soldes: resultatsFin(ex), echeances: echeancesFin(ex, null) };
+      controles: controlesFin(ex, null), soldes: resultatsFin(tr[0]![0], tr[0]![1]), provisoire: tr[0]![2], liquidation: !!c && c < `${ex}-12-31`,
+      finLiquidationLe: fin && fin.startsWith(String(ex)) ? fin : "", echeances: echeancesFin(ex, null) };
   },
   cloturerMois(p: { exercice?: unknown; mois?: unknown }) {
     const u = exiger(), e = exerciceFin(p), { ex, m } = periodeFin(p);
@@ -9823,31 +9884,28 @@ const finPeriode = {
     reevaluerFin(ex, m); fermerPeriodes(ex, m, u.id); enregistrer();
     return finPeriode.apercuCloture(p);
   },
-  cloturer(p: { exercice?: unknown }) {
+  /** Clôturer l'exercice : réévaluation au 31 décembre, puis les écritures qui soldent les comptes de gestion (solderFin). V045-2 : l'année de la cessation
+   * d'activité, le solde s'arrête à la cessation ; pendant la liquidation, rien n'est soldé (situation annuelle provisoire) jusqu'à la case « Fin de la liquidation »
+   * (PCCI § 2.2, al. 1 ; § 4.3.1, al. 2). Comme fin_periode.cloturer. */
+  cloturer(p: { exercice?: unknown; finLiquidation?: boolean; finLiquidationLe?: string }) {
     const u = exiger(), e = exerciceFin(p), ex = e.annee;
     if (e.valide) throw new ErreurMetier("Exercice validé : il ne se clôture plus.");
     if (e.clotureLe) throw new ErreurMetier(`L'exercice ${ex} est déjà clôturé.`);
-    bloquantsFin(controlesFin(ex, null));
+    bloquantsFin(controlesFin(ex, null).filter((x) => !p.finLiquidation || x.libelle !== "Période terminée"));   // V045-2 : la fin de la liquidation clôt l'activité
     const j = derniereJournee(ex, null);
     if (!j) throw new ErreurMetier(`Aucune journée dans l'exercice ${ex}.`);
+    let fin = "";
+    if (p.finLiquidation) {
+      const c = E.institution.cessationLe;
+      if (!c || c >= `${ex}-12-31`) throw new ErreurMetier(`Pas de liquidation dans l'exercice ${ex} : Cessation d'activité le (Administration > Exercices).`);
+      fin = String(p.finLiquidationLe ?? "");
+      if (!DATE_ISO.test(fin)) throw new ErreurMetier("À remplir : Fin de la liquidation le.");
+      if (!fin.startsWith(String(ex)) || fin <= c) throw new ErreurMetier(`Fin de la liquidation : dans l'exercice ${ex}, après la cessation d'activité du ${frDate(c)}.`);
+      if (fin < j.date) throw new ErreurMetier(`Fin de la liquidation : au plus tôt le ${frDate(j.date)}, dernière journée de l'exercice.`);
+    }
     let n = reevaluerFin(ex, null);
-    for (const [cible, sources] of SOLDES_GESTION) {
-      const lg: Ligne[] = []; let net = 0;
-      for (const r of soldesGestionFin(ex)) if (sources.some((x) => r.numero.startsWith(x))) {
-        const meme = r.sd !== 0 && (r.sd > 0) === (r.sc > 0);
-        lg.push({ compte: r.numero, sens: r.sc > 0 ? "C" : "D", devise: r.devise, montant: meme ? Math.abs(r.sd) : 0, montantCdf: Math.abs(r.sc) }); net += r.sc;
-      }
-      if (!lg.length) continue;
-      if (net) lg.push({ compte: cible, sens: net > 0 ? "D" : "C", devise: "CDF", montant: Math.abs(net), montantCdf: Math.abs(net) });
-      ecrireCloture(j.id, `Clôture ${ex} : solde de gestion ${cible}`, "vidage", lg); n++;
-    }
-    const net = soldesGestionFin(ex).filter((r) => r.numero.startsWith("87")).reduce((s, r) => s + r.sc, 0);
-    if (net) {
-      const benefice = net < 0, m = Math.abs(net);
-      ecrireCloture(j.id, `Clôture ${ex} : résultat net de l'exercice`, "vidage", [{ compte: "87", sens: benefice ? "D" : "C", devise: "CDF", montant: m, montantCdf: m },
-        { compte: benefice ? "130" : "131", sens: benefice ? "C" : "D", devise: "CDF", montant: m, montantCdf: m }]);
-      n++;
-    }
+    for (const [du, au, provisoire] of tranchesFin(ex, fin)) if (!provisoire) n += solderFin(ex, du, au);
+    if (fin) E.institution.finLiquidationLe = fin;
     fermerPeriodes(ex, 12, u.id);
     e.ouvert = false; e.clotureLe = aujourdhui(); e.cloturePar = u.id; enregistrer();
     return { ...finPeriode.apercuCloture(p), ecritures: n };
@@ -10712,7 +10770,7 @@ const etatsCompta = {
   },
   grandLivre(p: CriteresEtat, analytique = false) {
     lectureAdmin(["S120"]);
-    const { du, au, ex } = periodeEtat(p), t = p.type || "global";
+    const { du, au, ex, debut } = periodeEtat(p), t = p.type || "global";
     if (!TYPES_GRAND_LIVRE[t]) throw new ErreurMetier("Type de grand livre inconnu.");
     type C = { compte: string; intitule: string; auxiliaire: string; soldeInitial: number; lignes: { date: string; journal: string; piece: string; reference: string; libelle: string; debit: number; credit: number; solde: number }[];
       debit: number; credit: number; soldeFinal: number };
@@ -10724,7 +10782,7 @@ const etatsCompta = {
       if ("67".includes(m.compte[0]!) && Number(m.date.slice(0, 4)) !== ex) continue;
       const aux = analytique ? m.auxiliaire : "", k = `${m.compte}\u0000${aux}`;
       const c = comptes.get(k) ?? { compte: m.compte, intitule: m.intitule, auxiliaire: aux, soldeInitial: 0, lignes: [], debit: 0, credit: 0, soldeFinal: 0 }; comptes.set(k, c);
-      if (enOuverture(m, du, ex)) c.soldeInitial += m.sens === "D" ? m.montantCdf : -m.montantCdf;
+      if (enOuverture(m, du, debut)) c.soldeInitial += m.sens === "D" ? m.montantCdf : -m.montantCdf;
       else if (m.date >= du) { if (m.sens === "D") c.debit += m.montantCdf; else c.credit += m.montantCdf;
         c.lignes.push({ date: m.date, journal: m.journal, piece: m.piece, reference: m.reference, libelle: m.libelle, debit: m.sens === "D" ? m.montantCdf : 0, credit: m.sens === "C" ? m.montantCdf : 0, solde: 0 }); }
     }
@@ -10737,7 +10795,7 @@ const etatsCompta = {
   },
   balance(p: CriteresEtat, analytique = false) {
     lectureAdmin(["S121"]);
-    const { du, au, ex } = periodeEtat(p), t = String(p.type || "8");
+    const { du, au, ex, debut } = periodeEtat(p), t = String(p.type || "8");
     if (!TYPES_BALANCE[t]) throw new ErreurMetier("Type de balance inconnu.");
     const groupee = (p.balance || "groupee") === "groupee", de = (p.compteDe ?? "").trim(), a = (p.compteA ?? "").trim();
     if ((de && !/^\d+$/.test(de)) || (a && !/^\d+$/.test(a))) throw new ErreurMetier("Compte : chiffres seulement.");
@@ -10751,7 +10809,7 @@ const etatsCompta = {
       if ((de && n.padEnd(8, "0") < de.padEnd(8, "0")) || (a && n.padEnd(8, "0").slice(0, a.padEnd(8, "0").length) > a.padEnd(8, "0"))) continue;
       const cle = groupee && niveau ? n.slice(0, niveau) : n, aux = analytique ? m.auxiliaire : "", k = `${cle}\u0000${aux}`;
       const x = g.get(k) ?? [cle, aux, 0, 0, 0]; g.set(k, x);
-      if (enOuverture(m, du, ex)) x[2] += m.sens === "D" ? m.montantCdf : -m.montantCdf;
+      if (enOuverture(m, du, debut)) x[2] += m.sens === "D" ? m.montantCdf : -m.montantCdf;
       else if (m.date >= du) x[m.sens === "D" ? 3 : 4] += m.montantCdf;
     }
     const lignes = [...g.values()].sort((x, y) => x[0].localeCompare(y[0]) || x[1].localeCompare(y[1])).map(([cle, aux, ouv, md, mc]) => { const fin = ouv + md - mc;
