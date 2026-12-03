@@ -3196,7 +3196,8 @@ const banques = {
     const manque = ([["banque", banque ? "x" : ""], ["compte", v.compte], ["n° compte bancaire", v.numeroBancaire], ["devise", v.devise], ["journal", d.journalId ? "x" : ""], ["nom", v.contactNom]] as [string, string][])
       .filter(([, x]) => !x).map(([k]) => k);
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
-    if (!/^560[0-3]\d*$/.test(v.compte)) throw new ErreurMetier("Compte : sous-compte de 560 « Comptes NOSTRI disponible » (PCCI, compte 56), par exemple 5601….");
+    // Instr. BCC 002, art. 15 et 28, al. 4 : les prêts à terme (530) et leurs créances rattachées (538) chez une banque s'additionnent avec ses comptes NOSTRI (T393). Comme le serveur
+    if (!/^(560[0-3]|53[08])\d*$/.test(v.compte)) throw new ErreurMetier("Compte : sous-compte de 560 « Comptes NOSTRI disponible » (PCCI, compte 56), de 530 « Prêts à terme » ou de 538 « Créances et dettes rattachées » (PCCI, compte 53), par exemple 5601….");
     if (estComptePcci(v.compte)) throw new ErreurMetier(`Compte : ${v.compte} est un compte du PCCI ; ouvrir le compte de la banque sous lui, par exemple ${v.compte.padEnd(8, "0")}.`);   // lot 10 (T172)
     if (!E.devises.some((x) => x.code === v.devise)) throw new ErreurMetier("Devise inconnue.");   // S35
     const comptePenalite = (d.comptePenalite ?? "").trim();   // registre S58-3 : texte p. 67
@@ -10534,7 +10535,10 @@ function exigerFaitiere() { exiger(); if (!estFaitiere()) throw new ErreurMetier
 function balancesReunies(au: string): BalanceReunie[] {
   return [{ ...balancePropre(au), id: null, propre: true, importeLe: "", importePar: "" },
     ...(E.consolidationBalances ?? []).filter((x) => x.date === au).sort((a, b) => a.sigle.localeCompare(b.sigle))
-      .map((x) => ({ sigle: x.sigle, denomination: x.denomination, agrement: x.agrement, date: au, resultat: x.resultat, anterieurs: x.anterieurs, memo: { ...MEMO_VIDE(), plusGrosHorsAffectees: x.memo?.plusGros ?? 0, ...x.memo }, lignes: x.lignes, id: x.id, propre: false,
+      // balance importée avant la version 3 : le plus gros avoir chez un correspondant se lit sur ses lignes 53 et 56 hors réseau (T392). Comme le serveur
+      .map((x) => ({ sigle: x.sigle, denomination: x.denomination, agrement: x.agrement, date: au, resultat: x.resultat, anterieurs: x.anterieurs,
+        memo: { ...MEMO_VIDE(), plusGrosHorsAffectees: x.memo?.plusGros ?? 0,
+          correspondant: Math.max(0, ...x.lignes.filter((l) => !l.reseau && (l.pcci.startsWith("53") || l.pcci.startsWith("56"))).map((l) => l.debit - l.credit)), ...x.memo }, lignes: x.lignes, id: x.id, propre: false,
         importeLe: x.importeLe, importePar: nomUtilisateur(x.importePar) }))];
 }
 /** Addition des balances, compte du PCCI par compte du PCCI, puis retrait des comptes marqués « Réseau ». Comme le serveur (consolidation.consolider). */
@@ -10840,6 +10844,12 @@ function ligneNorme(code: string, libelle: string, reference: string, num: numbe
   const respect = !applicable || ratio === null ? null : sens === "min" ? ratio >= norme : sens === "bande" ? Math.abs(ratio) <= norme : ratio <= norme;
   return { code, libelle, reference, numerateur: num, denominateur: den, ratio, norme, sens, applicable, respect };
 }
+/** Plafond sur les fonds propres prudentiels, jugé sur les montants : numérateur × 100 au plus égal à la norme × fonds propres prudentiels (en valeur absolue
+ *  pour une position de change) ; des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 002, art. 25, 28 à 30, 35 et 40 ; T323, T394). Comme normes.sur_les_montants */
+function surLesMontants(l: LigneNorme): LigneNorme {
+  if (l.applicable) l.respect = (l.sens === "bande" ? Math.abs(l.numerateur) : l.numerateur) * 100 <= l.norme * l.denominateur;
+  return l;
+}
 /** Art. 8, 9 et 11 ; le résultat pas encore affecté se lit comme les sous-comptes 130 et 131. Société de microfinance, entreprise de microcrédit : la part
  *  des apparentés au-delà de 20 % des fonds propres d'avant la déduction se déduit de la base (Instr. BCC 51, art. 13, al. 1). Comme normes.fonds_propres */
 const DEDUCTION_APPARENTES = ["societe_microfinance", "entreprise_microcredit"];
@@ -10877,25 +10887,24 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
   if (coopec) out.push(ligneNorme("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°, et art. 60",
     debitNormes(s, ["30", "31", "32", "39"]) + debitNormes(s, ["25"]) + debiteursNormes(s, ["53", "56"]) + debitNormes(s, ["00"]) - affectees, depots, 200, "max"));
   // le plafond se mesure sur les fonds propres d'avant la déduction de l'excédent (Instr. BCC 51, art. 13)
-  out.push(ligneNorme("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", coopec ? "Instr. BCC 002, art. 25 et 27" : "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13",
-    apparentes, fp.prudentielsAvantDeduction, 20, "max"));
+  out.push(surLesMontants(ligneNorme("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", coopec ? "Instr. BCC 002, art. 25 et 27" : "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13",
+    apparentes, fp.prudentielsAvantDeduction, 20, "max")));
   if (coopec) out.push(ligneNorme("apparentes_depots", "Crédits et engagements aux apparentés / dépôts des membres", "Instr. BCC 002, art. 26 ; loi 002/2002, art. 59, 4°", apparentes, depots, 20, "max"));
   const plusGros = Math.max(0, ...encours.values());
-  out.push(ligneNorme("division", `Plus gros risque sur un seul ${coopec ? "membre" : "client"} / fonds propres prudentiels`, coopec ? "Instr. BCC 002, art. 29" : "Instr. BCC 002, art. 28", plusGros, fpp, coopec ? 10 : 5, "max"));
+  out.push(surLesMontants(ligneNorme("division", `Plus gros risque sur un seul ${coopec ? "membre" : "client"} / fonds propres prudentiels`, coopec ? "Instr. BCC 002, art. 29" : "Instr. BCC 002, art. 28", plusGros, fpp, coopec ? 10 : 5, "max")));
   if (coopec) out.push(ligneNorme("division_depots", "Plus gros risque sur un seul membre / dépôts des membres", "Loi 002/2002, art. 59, 6°, et art. 60",
     Math.max(0, ...(encoursHors ?? encours).values()), depots, 10, "max"));
-  out.push(ligneNorme("correspondants", "Plus gros avoir chez un correspondant / fonds propres prudentiels", coopec ? "Instr. BCC 002, art. 29, al. 2" : "Instr. BCC 002, art. 28, al. 4", correspondant, fpp, coopec ? 10 : 5, "max"));
-  out.push(ligneNorme("participations", "Participations / fonds propres prudentiels", "Instr. BCC 002, art. 30", debitNormes(s, ["25"]) - (coopec ? debitNormes(s, ["252"]) : 0), fpp, 25, "max"));
+  out.push(surLesMontants(ligneNorme("correspondants", "Plus gros avoir chez un correspondant / fonds propres prudentiels", coopec ? "Instr. BCC 002, art. 29, al. 2" : "Instr. BCC 002, art. 28, al. 4", correspondant, fpp, coopec ? 10 : 5, "max")));
+  out.push(surLesMontants(ligneNorme("participations", "Participations / fonds propres prudentiels", "Instr. BCC 002, art. 30", debitNormes(s, ["25"]) - (coopec ? debitNormes(s, ["252"]) : 0), fpp, 25, "max")));
   out.push(ligneNorme("ressources", "Ressources stables / emplois stables", `Instr. BCC 002, art. 31 à 33${coopec ? " ; loi 002/2002, art. 59, 2°" : ""}`,
     fpp + creditNormes(s, ["34"]) + creditNormes(s, ["35"]) + creditNormes(s, ["16"]) - creditNormes(s, ["1622"]), debitNormes(s, ["2"]) + debitNormes(s, ["30", "31"]) + debitNormes(s, ["39", "38"]), 100, "min"));
   const immobilisations = debitNormes(s, ["2"]) - debitNormes(s, ["251"]) - debitNormes(s, ["255"]) - debitNormes(s, ["20"]);
-  const im = ligneNorme("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36", immobilisations, fpp, 50, "max");
-  im.respect = immobilisations * 100 <= 50 * fpp;   // jugé sur les montants : des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 005, art. 3 et 4 ; T323)
-  out.push(im);
+  // jugé sur les montants : des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 005, art. 3 et 4 ; T323)
+  out.push(surLesMontants(ligneNorme("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36", immobilisations, fpp, 50, "max")));
   out.push(ligneNorme("connexes", "Produits des opérations connexes / produits de l'année précédente", "Instr. BCC 002, art. 39", connexesN, produitsN1, 20, "max"));
   const devises = Object.keys(positions).sort(), plusUtilisee = devises.reduce<string | null>((m, x) => (m === null || positions[x]!.volume > positions[m]!.volume ? x : m), null);
-  for (const dv of devises) out.push(ligneNorme(`change_${dv}`, `Position de change en ${dv} / fonds propres prudentiels`, "Instr. BCC 002, art. 40 à 43", positions[dv]!.position, fpp, dv === plusUtilisee ? 15 : 5, "bande"));
-  if (devises.length) out.push(ligneNorme("change", "Position de change, toutes devises / fonds propres prudentiels", "Instr. BCC 002, art. 40 à 43", devises.reduce((t, x) => t + positions[x]!.position, 0), fpp, 15, "bande"));
+  for (const dv of devises) out.push(surLesMontants(ligneNorme(`change_${dv}`, `Position de change en ${dv} / fonds propres prudentiels`, "Instr. BCC 002, art. 40 à 43", positions[dv]!.position, fpp, dv === plusUtilisee ? 15 : 5, "bande")));
+  if (devises.length) out.push(surLesMontants(ligneNorme("change", "Position de change, toutes devises / fonds propres prudentiels", "Instr. BCC 002, art. 40 à 43", devises.reduce((t, x) => t + positions[x]!.position, 0), fpp, 15, "bande")));
   return { fondsPropres: fp, depots, normes: out };
 }
 const normes = {
@@ -10940,7 +10949,7 @@ function elementsNormes(au: string, s: Map<string, number>) {
     const annees = Math.floor(Math.max(joursEntre(au, ajouterMois(e.dateEmprunt, e.duree)), 0) / 365);
     if (annees < 5) decote += Math.round((e.montant - amorti) * coursDe(e.devise, au) * (5 - annees) * 20 / 100);
   }
-  // B15 : avoirs chez un correspondant (art. 28, al. 4 ; art. 29, al. 2), additionnés par banque quand le compte est celui d'un compte bancaire de l'institution ;
+  // B15 : avoirs chez un correspondant (art. 28, al. 4 ; art. 29, al. 2), additionnés par banque quand le compte est celui d'un compte bancaire de l'institution (560, 530 ou 538, T393) ;
   // un compte sans banque reste seul (T97). Pour la faîtière, le même sans les comptes « Réseau » (T237). Art. 15 : une banque non congolaise pèse 100 % (T318).
   const banqueDe = new Map(E.comptesBancaires.map((cb) => [cb.compte, cb.banqueId])), reseau = new Set(E.comptesInstitution.filter((c) => c.reseau).map((c) => c.numero));
   const parBanque = new Map<number | string, number>(), horsReseau = new Map<number | string, number>();

@@ -8,6 +8,7 @@ import { TableFiltree } from "./Groupes";
 type Donnees = Awaited<ReturnType<typeof api.banques.lire>>;
 type Props = { d: Donnees; confirmer: (texte: string, faire: () => Promise<unknown>, apres?: () => void) => void };
 const NOSTRI: Record<string, string> = { "5600": "Organe faîtier", "5601": "Banque et autres intermédiaires financiers", "5602": "Coopérative d'Epargne et de Crédit", "5603": "Institution de Micro Finance" };
+const PRETS: Record<string, string> = { "530": "Prêts à terme", "538": "Créances et dettes rattachées" };   // PCCI, compte 53 (T393)
 
 /** S58 : Banque > Création banque (manuel Microfina++, p. 67) : Banque Client et Banque Institution */
 export function CreationBanque() {
@@ -98,7 +99,7 @@ function BanqueInstitution({ d, confirmer }: Props) {
           <option value=""></option>{d.devises.map((x) => <option key={x} value={x}>{enClair(x)}</option>)}</select>}</Champ>
         <Champ libelle="journal *">{(p) => <select {...p} className="saisie" required value={f.journalId} onChange={(e) => setF({ ...f, journalId: Number(e.target.value) })}>
           {d.journaux.map((j) => <option key={j.id} value={j.id}>{j.libelle}</option>)}</select>}</Champ>
-        <Champ libelle="Intitulé">{(p) => <Lecture {...p} value={NOSTRI[f.compte.trim().slice(0, 4)] ?? ""} />}</Champ>
+        <Champ libelle="Intitulé">{(p) => <Lecture {...p} value={NOSTRI[f.compte.trim().slice(0, 4)] ?? PRETS[f.compte.trim().slice(0, 3)] ?? ""} />}</Champ>
         <Champ libelle="Compte de pénalité">{(p) => <input {...p} className="saisie code" inputMode="numeric" autoComplete="off" {...t("comptePenalite")} />}</Champ>
       </fieldset>
       <fieldset className="cadre-champs formulaire">

@@ -6115,6 +6115,32 @@ describe("journée de guichet", () => {
     _etat().institution.profil = "coopec";
     expect((await api.normes.etat({ date: "2026-11-05" })).normes.some((z) => z.code === "capital_libere")).toBe(false);
   });
+  it("capital social libéré d'une IMF égal au capital minimum : respectée (Reprise C1, V029-1, V031-1 ; Instr. BCC 0010, art. 2 et 4), comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    await connecter("plumbala");
+    _etat().institution.profil = "societe_microfinance";
+    const cap = async () => (await api.normes.etat({ date: "2026-11-05" })).normes.find((z) => z.code === "capital_libere")!;
+    const avant = await cap(), m = avant.denominateur - avant.numerateur;
+    expect([avant.respect, m > 0]).toEqual([false, true]);
+    const ligne = (compte: string, sens: "D" | "C", v: number) => ({ compte, sens, devise: "CDF" as const, montant: v, montantCdf: v });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Libération du capital", piece: "ESSAI-316", saisiPar: 1, validePar: 2, lignes: [ligne("570", "D", m), ligne("1000", "C", m)] });
+    await comptabiliserJournee(j.id, s.id);
+    await connecter("plumbala");
+    const apres = await cap();
+    expect([apres.numerateur, apres.respect]).toEqual([avant.denominateur, true]);
+  });
+  it("solvabilité : provisions des prêts à terme et des comptes NOSTRI (581, 582) pondérées à 25 %, celles des titres (580) à 100 % (Reprise C1, V031-5 ; Instr. BCC 002, art. 15 ; T318), comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    await connecter("plumbala");
+    const den = async () => (await api.normes.etat({ date: "2026-11-05" })).normes.find((z) => z.code === "solvabilite")!.denominateur;
+    const avant = await den();
+    const ligne = (compte: string, sens: "D" | "C", v: number) => ({ compte, sens, devise: "CDF" as const, montant: v, montantCdf: v });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Provisions sur la classe 5", piece: "ESSAI-318B", saisiPar: 1, validePar: 2,
+      lignes: [ligne("680", "D", 10_000_000), ligne("581", "C", 4_000_000), ligne("582", "C", 4_000_000), ligne("580", "C", 2_000_000)] });
+    await comptabiliserJournee(j.id, s.id);
+    await connecter("plumbala");
+    expect(avant - await den()).toBe(1_000_000 + 1_000_000 + 2_000_000);
+  });
   it("solvabilité : dépôt de garantie sous convention de fusion de compte déduit des crédits, au plus l'encours, rien après sa libération (Conformité C1, V031-5 ; Instr. BCC 002, art. 15 ; T318), comme le serveur", async () => {
     const cid = await creditDebloque();
     await connecter("bkasongo");
@@ -6164,7 +6190,26 @@ describe("journée de guichet", () => {
     await connecter("plumbala");
     const apres = await etat(), im = apres.normes.find((z) => z.code === "immobilisations")!;
     expect([apres.fondsPropres.prudentiels < 0, im.numerateur > 0, im.ratio! < 0, im.respect]).toEqual([true, true, true, false]);
+    // Reprise C1 (T394) : les autres plafonds sur les fonds propres prudentiels se jugent aussi sur les montants (Instr. BCC 002, art. 25, 28 à 30 et 40)
+    const plafonds = apres.normes.filter((z) => ["apparentes", "division", "correspondants", "participations", "change"].includes(z.code) || z.code.startsWith("change_"));
+    expect([plafonds.length >= 4, plafonds.every((z) => z.respect === false)]).toEqual([true, true]);
   });
+  for (const avecImmobilisation of [true, false])
+    it(`immobilisations retenues face à des fonds propres prudentiels nuls : ${avecImmobilisation ? "non respectée avec une immobilisation" : "respectée sans immobilisation"} (Reprise C1, V035-1, V035-2 ; T323, T394), comme le serveur`, async () => {
+      const { j, s } = await journeeOuverte();
+      await connecter("plumbala");
+      const etat = () => api.normes.etat({ date: "2026-11-05" });
+      const avant = await etat(), im0 = avant.normes.find((z) => z.code === "immobilisations")!.numerateur, perte = avant.fondsPropres.base;
+      const ligne = (compte: string, sens: "D" | "C", m: number) => ({ compte, sens, devise: "CDF" as const, montant: m, montantCdf: m });
+      const immo = avecImmobilisation ? 5_000_000 - im0 : 0 - im0;   // une immobilisation de 5 000 000, ou plus aucune
+      _poster({ journal: "OD", journeeId: j.id, libelle: "Perte de l'exercice", piece: "ESSAI-394", saisiPar: 1, validePar: 2,
+        lignes: [ligne("610", "D", perte), ...(immo ? [ligne("241", immo > 0 ? "D" : "C", Math.abs(immo))] : []), ligne("330", perte + immo > 0 ? "C" : "D", Math.abs(perte + immo))].filter((l) => l.montant) });
+      await comptabiliserJournee(j.id, s.id);
+      await connecter("plumbala");
+      const apres = await etat(), im = apres.normes.find((z) => z.code === "immobilisations")!;
+      expect([apres.fondsPropres.prudentiels, im.numerateur, im.ratio, im.respect]).toEqual([0, avecImmobilisation ? 5_000_000 : 0, null, !avecImmobilisation]);
+      for (const z of apres.normes.filter((x) => ["apparentes", "division", "correspondants", "participations"].includes(x.code))) expect(z.respect).toBe(z.numerateur <= 0);
+    });
   it("avoirs chez un même correspondant additionnés ; banque non congolaise à 100 % (Conformité C1, V031-5, V031-11, V031-12 ; Instr. BCC 002, art. 15, 28 et 29 ; T318), comme le serveur", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("plumbala");
@@ -6177,16 +6222,22 @@ describe("journée de guichet", () => {
     expect([b.RAW!.congolaise, b.CIT!.congolaise]).toEqual([true, false]);
     for (const [banque, compte, num] of [["RAW", "56010001", "R-1"], ["RAW", "56010002", "R-2"], ["CIT", "56010003", "C-1"]] as const)
       l = await api.banques.enregistrerCompte({ banqueId: b[banque]!.id, compte, numeroBancaire: num, devise: "CDF", journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "" });
+    // Reprise C1 (T393) : un prêt à terme (530) ou sa créance rattachée (538) se rattache à sa banque ; un emprunt à terme (533) n'est pas un compte de banque
+    await expect(api.banques.enregistrerCompte({ banqueId: b.RAW!.id, compte: "53300001", numeroBancaire: "R-9", devise: "CDF", journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "" }))
+      .rejects.toThrow("de 530 « Prêts à terme » ou de 538");
+    for (const [banque, compte, num] of [["RAW", "53000001", "R-3"], ["CIT", "53800001", "C-2"]] as const)
+      l = await api.banques.enregistrerCompte({ banqueId: b[banque]!.id, compte, numeroBancaire: num, devise: "CDF", journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "" });
     const ligne = (compte: string, sens: "D" | "C", m: number) => ({ compte, sens, devise: "CDF" as const, montant: m, montantCdf: m });
     _poster({ journal: "OD", journeeId: j.id, libelle: "Avoirs chez les correspondants", piece: "ESSAI-318", saisiPar: 1, validePar: 2,
-      lignes: [ligne("56010001", "D", 3_000_000), ligne("56010002", "D", 4_000_000), ligne("56010003", "D", 5_000_000), ligne("530", "D", 6_500_000), ligne("330", "C", 18_500_000)] });
+      lignes: [ligne("56010001", "D", 3_000_000), ligne("56010002", "D", 4_000_000), ligne("56010003", "D", 5_000_000), ligne("530", "D", 6_500_000),
+        ligne("53000001", "D", 2_000_000), ligne("53800001", "D", 1_000_000), ligne("330", "C", 21_500_000)] });
     await comptabiliserJournee(j.id, s.id);
     await connecter("plumbala");
     const etat = async () => Object.fromEntries((await api.normes.etat({ date: "2026-11-05" })).normes.map((z) => [z.code, z]));
     const x = await etat();
-    expect(x.correspondants!.numerateur).toBe(Math.max(c0, 7_000_000));          // Rawbank : 3 000 000 + 4 000 000 ; le compte 530 reste seul
+    expect(x.correspondants!.numerateur).toBe(Math.max(c0, 9_000_000));          // Rawbank : 3 000 000 + 4 000 000 + 2 000 000 (530 rattaché) ; le compte 530 sans banque reste seul
     _etat().banques.find((z) => z.code === "CIT")!.congolaise = true;
-    expect(x.solvabilite!.denominateur - (await etat()).solvabilite!.denominateur).toBe(3_750_000);   // 5 000 000 à 100 % au lieu de 25 %
+    expect(x.solvabilite!.denominateur - (await etat()).solvabilite!.denominateur).toBe(4_500_000);   // 5 000 000 + 1 000 000 (538 rattaché) à 100 % au lieu de 25 %
   });
   it("apparentés au-delà de 20 % : part déduite des fonds propres de base, société de microfinance ; filiale ou participation établissement de crédit hors du calcul ; COOPEC inchangée (Conformité C3, V024-7, V024-8 ; Instr. BCC 51, art. 2 et 13), comme le serveur", async () => {
     const cid = await creditDebloque();
@@ -6394,6 +6445,11 @@ describe("journée de guichet", () => {
     for (const b of _etat().consolidationBalances ?? []) { delete b.memo!.affectees; delete b.memo!.plusGrosHorsAffectees; }   // balance enregistrée avant la version 4
     const n4 = Object.fromEntries((await co.etat(jour)).normes!.normes.map((z) => [z.code, z]));
     expect([n4.risques!.numerateur, n4.division_depots!.numerateur]).toEqual([nc.risques!.numerateur, 900_000_000]);
+    // Reprise C1 (T392) : une balance enregistrée avant la version 3 n'a pas le plus gros avoir chez un correspondant ; il se lit sur ses lignes 53 et 56 hors réseau
+    for (const b of _etat().consolidationBalances ?? []) b.lignes.push({ compte: "56010001", pcci: "5601", libelle: "Rawbank", debit: 950_000_000, credit: 0, reseau: false });
+    expect((await co.etat(jour)).normes!.normes.find((z) => z.code === "correspondants")!.numerateur).toBe(nc.correspondants!.numerateur);   // version 3 : le memo déclaré
+    for (const b of _etat().consolidationBalances ?? []) { delete b.memo!.correspondant; delete b.memo!.depotsFusion; delete b.memo!.avoirsEtrangers; }   // version 2
+    expect((await co.etat(jour)).normes!.normes.find((z) => z.code === "correspondants")!.numerateur).toBe(950_000_000);
     const ra = r.rapport!;
     expect(ra.depots.map((z) => z.libelle)).toEqual(["Epargnes et comptes ordinaires", "Comptes sur livrets", "Dépôts à terme", "Dépôts à régime spécial", "Autres comptes de la clientèle ou des membres", "TOTAL"]);
     expect(ra.credits.map((z) => z.libelle)).toEqual(["Crédits à long terme", "Crédits à moyen terme", "Crédits à court terme", "Créances litigieuses ou en retard", "TOTAL"]);

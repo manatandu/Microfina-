@@ -300,6 +300,8 @@ def balances(u, au: date) -> list[dict]:
         lg = r["lignes"] if isinstance(r["lignes"], list) else json.loads(r["lignes"])
         memo = r["memo"] if isinstance(r["memo"], dict) else json.loads(r["memo"])
         memo.setdefault("plusGrosHorsAffectees", memo.get("plusGros", 0))      # balance importée avant la version 4 : le plus gros risque déclaré
+        if "correspondant" not in memo:     # balance importée avant la version 3 : le plus gros avoir chez un correspondant se lit sur ses lignes 53 et 56 hors réseau (T392)
+            memo["correspondant"] = max([l["debit"] - l["credit"] for l in lg if not l["reseau"] and l["pcci"].startswith(("53", "56"))] + [0])
         out.append({"sigle": r["sigle"], "denomination": r["denomination"], "agrement": r["agrement"], "date": au.isoformat(), "resultat": r["resultat"],
                     "anterieurs": r["anterieurs"], "memo": {**{cle: 0 for cle, _ in MEMOS}, "positions": {}, **memo}, "lignes": lg, "id": r["id"], "propre": False,
                     "importeLe": r["importe_le"].isoformat(),

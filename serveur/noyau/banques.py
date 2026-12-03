@@ -100,8 +100,9 @@ def enregistrer_compte(u, d, cid: int | None = None) -> dict:
     manque = [n for n, v in (("banque", banque), ("compte", compte), ("n° compte bancaire", numero), ("devise", devise), ("journal", journal), ("nom", nom)) if not v]
     if manque:
         raise ErreurMetier("À remplir : " + ", ".join(manque) + ".")
-    if not re.match(r"^560[0-3][0-9]*$", compte):
-        raise ErreurMetier("Compte : sous-compte de 560 « Comptes NOSTRI disponible » (PCCI, compte 56), par exemple 5601….")
+    # Instr. BCC 002, art. 15 et 28, al. 4 : les prêts à terme (530) et leurs créances rattachées (538) chez une banque s'additionnent avec ses comptes NOSTRI (T393)
+    if not re.match(r"^(560[0-3]|53[08])[0-9]*$", compte):
+        raise ErreurMetier("Compte : sous-compte de 560 « Comptes NOSTRI disponible » (PCCI, compte 56), de 530 « Prêts à terme » ou de 538 « Créances et dettes rattachées » (PCCI, compte 53), par exemple 5601….")
     if not une("select 1 from devise where code = %s", (devise,)):
         raise ErreurMetier("Devise inconnue.")
     penalite = texte(d, "comptePenalite") or None              # registre S58-3 : texte p. 67 « Saisir le compte de pénalité »

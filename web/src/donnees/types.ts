@@ -445,7 +445,8 @@ export interface Etat {
   plaintes: Plainte[];   // écart E07
   // Balances des affiliées importées par la faîtière pour une date d'arrêté (loi 002/2002, art. 65 ; registre T235)
   consolidationBalances?: { id: number; date: string; sigle: string; denomination: string; agrement: string; resultat: number; anterieurs: number;
-    memo?: { apparentes: number; plusGros: number; decote: number; caisseCouverte: number; actifProductif: number; depotsFusion: number; avoirsEtrangers: number; correspondant: number;
+    // depotsFusion, avoirsEtrangers et correspondant manquent à une balance importée avant la version 3 (T392), affectees et plusGrosHorsAffectees avant la version 4
+    memo?: { apparentes: number; plusGros: number; decote: number; caisseCouverte: number; actifProductif: number; depotsFusion?: number; avoirsEtrangers?: number; correspondant?: number;
       affectees?: number; plusGrosHorsAffectees?: number; positions: Record<string, { position: number; volume: number }> };
     lignes: { compte: string; pcci: string; libelle: string; debit: number; credit: number; reseau: boolean }[]; importePar: number; importeLe: string }[];
   // Fonds envoyés à une autre agence, en route puis reçus ou repris (PCCI, compte 45 ; registre T233)

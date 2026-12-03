@@ -8239,6 +8239,27 @@ def test_normes_prudentielles_calcul():
     assert af(encours_hors={})["division_depots"]["numerateur"] == 0
 
 
+def test_normes_plafonds_sur_les_montants():
+    """Reprise C1 (V035-1, V035-2 ; T394) : les plafonds sur les fonds propres prudentiels se jugent sur les montants, comme les immobilisations (T323) :
+    apparentés (Instr. BCC 002, art. 25), plus gros risque (art. 28 et 29), plus gros avoir chez un correspondant (art. 28, al. 4 ; art. 29, al. 2),
+    participations (art. 30), positions de change (art. 40). Des fonds propres nuls ou négatifs ne couvrent rien."""
+    from noyau.normes import calculer
+    codes = ("apparentes", "division", "correspondants", "participations", "change_USD", "change")
+    def x(s, r, pos=1_000_000):
+        return {n["code"]: n for n in calculer("coopec", s, r, 0, 0, {"USD": {"position": pos, "volume": 1}}, {7: 1_000_000}, 1_000_000, 2800.0, False, 0, 1_000_000)["normes"]}
+    base = {"1030": -100_000_000, "2510": 0, "2520": 1_000_000, "2530": 1_000_000}
+    ok = x(base, 0)
+    assert all(ok[c]["respect"] is True for c in codes), [(c, ok[c]["respect"]) for c in codes]
+    neg = x(base, -150_000_000)
+    assert neg["division"]["denominateur"] < 0 and all(neg[c]["ratio"] < 0 and neg[c]["respect"] is False for c in codes)
+    assert x(base, -150_000_000, -1_000_000)["change_USD"]["respect"] is False                     # position courte, fourchette de -15 % à 15 %
+    nul = x(base, -99_000_000)
+    assert nul["division"]["denominateur"] == 0 and all(nul[c]["ratio"] is None and nul[c]["respect"] is False for c in codes)
+    rien = {n["code"]: n for n in calculer("coopec", {"1030": -5_000_000}, -5_000_000, 0, 0, {"USD": {"position": 0, "volume": 1}}, {}, 0, 2800.0, False)["normes"]}
+    assert all(rien[c]["respect"] is True for c in codes)                                           # rien à couvrir
+    assert x(base, 0, 16_000_000)["change_USD"]["respect"] is False and x(base, 0, -14_000_000)["change_USD"]["respect"] is True
+
+
 def test_normes_ressources_affectees(clients, journee):
     """Conformité F3 (V044-6) : un crédit sur une ligne de financement (ressources affectées, registre S89-3) sort des risques du 5° et du plus gros
     risque du 6° de l'art. 59 ; il reste dans le plus gros risque de l'Instr. BCC 002, art. 29 (loi 002/2002, art. 60, al. 2)"""
@@ -8293,6 +8314,15 @@ def test_normes_correspondants_par_banque(clients):
     assert elements(u, D(2026, 11, 5), {**s, "53000001": 7_500_000})["correspondant"] == 7_500_000
     executer("update compte set reseau = true where numero = '56010002'")
     assert elements(u, D(2026, 11, 5), s)["correspondantHorsReseau"] == 6_500_000                # pour la faîtière, sans les comptes « Réseau »
+    # Reprise C1 (T393) : un prêt à terme (530) ou sa créance rattachée (538) se rattache à sa banque ; il s'additionne avec ses comptes NOSTRI et pèse 100 %
+    # chez une banque non congolaise (Instr. BCC 002, art. 15 et 28, al. 4) ; un emprunt à terme (533) n'est pas un compte de banque
+    r = chef.post("/api/banques/comptes", {"banqueId": b["RAW"]["id"], "compte": "53300001", "numeroBancaire": "R-9", "devise": "CDF", "journalId": j, "contactNom": "Mutombo"}, **H)
+    assert r.status_code == 422 and "de 530 « Prêts à terme » ou de 538" in r.json()["message"]
+    for banque, compte, num in (("RAW", "53000001", "R-3"), ("CIT", "53800001", "C-2")):
+        x = chef.post("/api/banques/comptes", {"banqueId": b[banque]["id"], "compte": compte, "numeroBancaire": num, "devise": "CDF", "journalId": j, "contactNom": "Mutombo"}, **H)
+        assert x.status_code == 200, x.content
+    e = elements(u, D(2026, 11, 5), {**s, "53800001": 1_000_000})
+    assert (e["correspondant"], e["correspondantHorsReseau"], e["etrangers"]) == (3_000_000 + 4_000_000 + 6_500_000, 3_000_000 + 6_500_000, 5_000_000 + 1_000_000)
 
 
 def test_normes_depot_garantie_fusion(clients, journee):
@@ -9603,6 +9633,11 @@ def test_consolidation_du_reseau(clients, journee):
     executer("update consolidation_balance set memo = memo - 'affectees' - 'plusGrosHorsAffectees'")      # balance enregistrée avant la version 4
     n4 = {z["code"]: z for z in compta.get(CO, jour, **H).json()["normes"]["normes"]}
     assert (n4["risques"]["numerateur"], n4["division_depots"]["numerateur"]) == (nc["risques"]["numerateur"], 900_000_000)
+    # Reprise C1 (T392) : une balance enregistrée avant la version 3 n'a pas le plus gros avoir chez un correspondant ; il se lit sur ses lignes 53 et 56 hors réseau
+    executer("""update consolidation_balance set lignes = lignes || '[{"compte": "56010001", "pcci": "5601", "libelle": "Rawbank", "debit": 950000000, "credit": 0, "reseau": false}]'::jsonb""")
+    assert {z["code"]: z for z in compta.get(CO, jour, **H).json()["normes"]["normes"]}["correspondants"]["numerateur"] == nc["correspondants"]["numerateur"]   # version 3 : le memo déclaré
+    executer("update consolidation_balance set memo = memo - 'correspondant' - 'depotsFusion' - 'avoirsEtrangers'")       # version 2
+    assert {z["code"]: z for z in compta.get(CO, jour, **H).json()["normes"]["normes"]}["correspondants"]["numerateur"] == 950_000_000
     ra = r["rapport"]
     assert [z["libelle"] for z in ra["depots"]] == ["Epargnes et comptes ordinaires", "Comptes sur livrets", "Dépôts à terme", "Dépôts à régime spécial",
                                                     "Autres comptes de la clientèle ou des membres", "TOTAL"]

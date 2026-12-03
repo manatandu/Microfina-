@@ -64,6 +64,14 @@ def ligne(code, libelle, reference, num, den, norme, sens, applicable=True) -> d
             "applicable": applicable, "respect": respect}
 
 
+def sur_les_montants(l: dict) -> dict:
+    """Plafond sur les fonds propres prudentiels, jugé sur les montants : numérateur × 100 au plus égal à la norme × fonds propres prudentiels (en valeur
+    absolue pour une position de change). Des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 002, art. 25, 28 à 30, 35 et 40 ; registres T323 et T394)"""
+    if l["applicable"]:
+        l["respect"] = (abs(l["numerateur"]) if l["sens"] == "bande" else l["numerateur"]) * 100 <= l["norme"] * l["denominateur"]
+    return l
+
+
 def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: int, positions: dict, encours: dict, apparentes: int,
              usd: float, tresorerie_assuree: bool, decote: int = 0, correspondant: int = 0, caisse_couverte: int = 0, fusion: int = 0, etrangers: int = 0,
              affectees: int = 0, encours_hors: dict | None = None) -> dict:
@@ -94,35 +102,34 @@ def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: 
         risques = d(s, *CREDITS) + d(s, "25") + debiteurs(s, "53", "56") + d(s, "00") - affectees
         out.append(ligne("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°, et art. 60", risques, depots, 200, "max"))
     # Le plafond se mesure sur les fonds propres d'avant la déduction de l'excédent (Instr. BCC 51, art. 13)
-    out.append(ligne("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels",
-                     "Instr. BCC 002, art. 25 et 27" if coopec else "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13", apparentes, fp["prudentielsAvantDeduction"], 20, "max"))
+    out.append(sur_les_montants(ligne("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels",
+                     "Instr. BCC 002, art. 25 et 27" if coopec else "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13", apparentes, fp["prudentielsAvantDeduction"], 20, "max")))
     if coopec:
         out.append(ligne("apparentes_depots", "Crédits et engagements aux apparentés / dépôts des membres", "Instr. BCC 002, art. 26 ; loi 002/2002, art. 59, 4°", apparentes, depots, 20, "max"))
     plus_gros = max(encours.values(), default=0)
-    out.append(ligne("division", "Plus gros risque sur un seul " + ("membre" if coopec else "client") + " / fonds propres prudentiels",
-                     "Instr. BCC 002, art. 29" if coopec else "Instr. BCC 002, art. 28", plus_gros, fpp, 10 if coopec else 5, "max"))
+    out.append(sur_les_montants(ligne("division", "Plus gros risque sur un seul " + ("membre" if coopec else "client") + " / fonds propres prudentiels",
+                     "Instr. BCC 002, art. 29" if coopec else "Instr. BCC 002, art. 28", plus_gros, fpp, 10 if coopec else 5, "max")))
     if coopec:
         hors = max((encours if encours_hors is None else encours_hors).values(), default=0)
         out.append(ligne("division_depots", "Plus gros risque sur un seul membre / dépôts des membres", "Loi 002/2002, art. 59, 6°, et art. 60", hors, depots, 10, "max"))
-    out.append(ligne("correspondants", "Plus gros avoir chez un correspondant / fonds propres prudentiels",
-                     "Instr. BCC 002, art. 29, al. 2" if coopec else "Instr. BCC 002, art. 28, al. 4", correspondant, fpp, 10 if coopec else 5, "max"))
-    out.append(ligne("participations", "Participations / fonds propres prudentiels", "Instr. BCC 002, art. 30",
-                     d(s, "25") - (d(s, "252") if coopec else 0), fpp, 25, "max"))
+    out.append(sur_les_montants(ligne("correspondants", "Plus gros avoir chez un correspondant / fonds propres prudentiels",
+                     "Instr. BCC 002, art. 29, al. 2" if coopec else "Instr. BCC 002, art. 28, al. 4", correspondant, fpp, 10 if coopec else 5, "max")))
+    out.append(sur_les_montants(ligne("participations", "Participations / fonds propres prudentiels", "Instr. BCC 002, art. 30",
+                     d(s, "25") - (d(s, "252") if coopec else 0), fpp, 25, "max")))
     stables = fpp + c(s, "34") + c(s, "35") + c(s, "16") - c(s, "1622")
     emplois = d(s, "2") + d(s, "30", "31") + d(s, "39", "38")
     out.append(ligne("ressources", "Ressources stables / emplois stables", "Instr. BCC 002, art. 31 à 33" + (" ; loi 002/2002, art. 59, 2°" if coopec else ""), stables, emplois, 100, "min"))
     immobilisations = d(s, "2") - d(s, "251") - d(s, "255") - d(s, "20")
-    im = ligne("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36", immobilisations, fpp, 50, "max")
-    im["respect"] = immobilisations * 100 <= 50 * fpp       # jugé sur les montants : des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 005, art. 3 et 4 ; T323)
-    out.append(im)
+    # jugé sur les montants : des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 005, art. 3 et 4 ; T323)
+    out.append(sur_les_montants(ligne("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36", immobilisations, fpp, 50, "max")))
     out.append(ligne("connexes", "Produits des opérations connexes / produits de l'année précédente", "Instr. BCC 002, art. 39", connexes_n, produits_n1, 20, "max"))
     plus_utilisee = max(positions, key=lambda k: positions[k]["volume"], default=None)
     for dv in sorted(positions):
-        out.append(ligne(f"change_{dv}", f"Position de change en {dv} / fonds propres prudentiels", "Instr. BCC 002, art. 40 à 43", positions[dv]["position"], fpp,
-                         15 if dv == plus_utilisee else 5, "bande"))
+        out.append(sur_les_montants(ligne(f"change_{dv}", f"Position de change en {dv} / fonds propres prudentiels", "Instr. BCC 002, art. 40 à 43", positions[dv]["position"], fpp,
+                         15 if dv == plus_utilisee else 5, "bande")))
     if positions:
-        out.append(ligne("change", "Position de change, toutes devises / fonds propres prudentiels", "Instr. BCC 002, art. 40 à 43",
-                         sum(x["position"] for x in positions.values()), fpp, 15, "bande"))
+        out.append(sur_les_montants(ligne("change", "Position de change, toutes devises / fonds propres prudentiels", "Instr. BCC 002, art. 40 à 43",
+                         sum(x["position"] for x in positions.values()), fpp, 15, "bande")))
     return {"fondsPropres": fp, "depots": depots, "normes": out}
 
 
@@ -189,7 +196,7 @@ def elements(u, au: date, s: dict) -> dict:
         if annees < 5:
             decote += round((int(e["montant"]) - int(e["amorti"])) * cours(e["devise"].strip(), au) * (5 - annees) * 20 / 100)
     # B15 : le plafond par signature vaut aussi pour les avoirs chez un correspondant (art. 28, al. 4 ; art. 29, al. 2) : comptes 53 et 56, additionnés
-    # par banque quand le compte est celui d'un compte bancaire de l'institution (Banque Institution) ; un compte sans banque reste seul (registre T97).
+    # par banque quand le compte est celui d'un compte bancaire de l'institution (Banque Institution : 560, 530 ou 538, registre T393) ; un compte sans banque reste seul (registre T97).
     # Pour la faîtière, le même plus gros avoir sans les comptes marqués « Réseau » (registre T237). Art. 15 : une banque qui n'est pas congolaise pèse 100 %.
     banque_de = {r["numero"]: (r["banque_id"], r["congolaise"]) for r in
                  lignes("""select c.numero, cb.banque_id, b.congolaise from compte_bancaire cb join compte c on c.id = cb.compte_id join banque b on b.id = cb.banque_id
