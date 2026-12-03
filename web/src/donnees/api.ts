@@ -2030,6 +2030,7 @@ const banqueOperations = {
     const o = E.operationsBanque.find((x) => x.id === id);
     if (!o || o.statut !== (etape === "visa" ? "saisie" : "visee")) throw new ErreurMetier(etape === "visa" ? "Rien à viser." : "Rien à valider.");
     if (o.saisiPar === u.id) throw new ErreurMetier(`Quatre yeux : ${etape === "visa" ? "pas de visa" : "pas de validation"} sur sa propre saisie.`);
+    if (controlerVirement(u, "banque", o)) { enregistrer(); return o; }   // loi 22/068, art. 163 : une correspondance apparue depuis la saisie
     if (etape === "validation") {
       if (o.visePar === u.id) throw new ErreurMetier("Quatre yeux : la validation vient d'une autre personne que celle qui a visé.");
       const j = journees.courante();
@@ -2217,6 +2218,7 @@ function enregistrerOperationBanque(d: SaisieOperationBanque, client: boolean): 
     }
     E.operationsBanque.push(o);
     if (q) { q.statut = "utilise"; q.operationBanqueId = o.id; }
+    controlerVirement(u, "banque", o);   // loi 22/068, art. 163 : suspendu au profit d'une personne gelée, ou reçu d'elle (registre T309)
     enregistrer(); return o;
 }
 
@@ -6285,6 +6287,96 @@ function rapprocherGel(ids?: number[]) {
   }
   return n;
 }
+// Loi 22/068, art. 163 (non modifié par la loi 25/048) : virement au profit d'une personne gelée, ou reçu d'elle (registre T309). Comme le serveur (gel.py).
+type SourceSuspension = "compta" | "banque";
+type OrdreGel = OperationCompta | OperationBanque;
+const RECUS_163: string[] = ["virement", "virement_client"];   // al. 3 : l'ordre reçu d'une personne gelée au profit d'un client
+/** Nom rapproché de la liste de gel en vigueur, comme les clients (art. 158 bis ; art. 168 bis pour l'homonyme) */
+const designeGel = (nom: string) => (nom.trim() ? etatListes().entrees.find((e) => e.actif && correspondGel(nom, "", e))?.nom ?? null : null);
+/** La raison de suspendre l'ordre, ou null. Une décision de l'autorité judiciaire déjà notée fait exécuter l'ordre (al. 4). */
+function personneGeleeDuVirement(source: SourceSuspension, o: OrdreGel): string | null {
+  if (o.gelDecisionJudiciaire) return null;
+  const depot = (id?: number | null) => { const c = E.comptes.find((x) => x.id === id), t = c ? E.tiers.find((x) => x.id === c.tiersId) : undefined; return c && t ? { c, t } : null; };
+  const gele = (tid: number) => E.gels.some((g) => g.tiersId === tid && !g.leveLe);
+  const t = o.type as string;
+  if (source === "compta" && (t === "compte_a_compte" || t === "tontine_dav")) {
+    const oc = o as OperationCompta, e = depot(oc.compteDepotId), r = depot(oc.compteDepotDestId);
+    return r && r.t.id !== e?.t.id && gele(r.t.id) ? `récepteur ${r.t.numero} ${titulaire(r.t)}, avoirs gelés` : null;
+  }
+  if (source === "compta" && t === "domiciliation") {
+    for (const x of (o as OperationCompta).lignes) { const c = depot(x.compteDepotId); if (c && gele(c.t.id)) return `compte ${c.c.numero} de ${c.t.numero} ${titulaire(c.t)}, avoirs gelés`; }
+    return null;
+  }
+  if (source === "compta" && !(o as OperationCompta).lignes.some((x) => String(x.compte ?? "").startsWith("56"))) return null;
+  if (t === "prelevement" || t === "prelevement_client") { const nom = o.beneficiaire?.nom ?? "", d = designeGel(nom); return d ? `bénéficiaire ${nom}, personne désignée ${d}` : null; }
+  if (RECUS_163.includes(t)) { const nom = o.donneurOrdre?.nom ?? "", d = designeGel(nom); return d ? `donneur d'ordre ${nom}, personne désignée ${d}` : null; }
+  return null;
+}
+const messageSuspension = (o: OrdreGel) => RECUS_163.includes(o.type)
+  ? `Virement suspendu : ${o.gelMotif ?? ""} (loi 22/068, art. 163). Informer sans délai le requérant et la CENAREF.`
+  : `Virement suspendu : ${o.gelMotif ?? ""} (loi 22/068, art. 163). Informer sans délai le CONASAFIC.`;
+/** À la saisie, au visa et à la validation : l'ordre qui correspond est gardé au statut « suspendue », sans erreur. L'ordre d'un client (al. 1 et 2) :
+ *  le montant est bloqué sur le compte émetteur, les fonds sont gelés. Rend l'avertissement, ou null. */
+function controlerVirement(u: Utilisateur, source: SourceSuspension, o: OrdreGel): string | null {
+  const raison = o.statut === "saisie" || o.statut === "visee" ? personneGeleeDuVirement(source, o) : null;
+  if (!raison) return null;
+  let bid: number | null = null;
+  if (!RECUS_163.includes(o.type) && o.compteDepotId) {
+    bid = prochain(E.blocages);
+    E.blocages.push({ id: bid, compteId: o.compteDepotId, montant: o.montant, motif: `Loi 22/068, art. 163, al. 2 : virement n° ${String(o.id).padStart(6, "0")} suspendu`,
+      debut: jourConformite(), posePar: u.id, fin: "", levePar: null, motifLevee: "" });
+  }
+  Object.assign(o, { statut: "suspendue", gelMotif: raison, gelBlocageId: bid });
+  const m = messageSuspension(o);
+  if (source === "banque") (o as OperationBanque).avertissement = m;
+  return m;
+}
+function vueSuspension(source: SourceSuspension, o: OrdreGel) {
+  const c = E.comptes.find((x) => x.id === o.compteDepotId), t = c ? E.tiers.find((x) => x.id === c.tiersId) : undefined, recu = RECUS_163.includes(o.type);
+  return { source, id: o.id, transaction: String(o.id).padStart(6, "0"), operation: source === "compta" ? TYPES_OC[o.type as OperationCompta["type"]] : TYPES_OPERATION_BANQUE[o.type as TypeOperationBanque],
+    recu, date: o.date, libelle: o.libelle, montant: o.montant, devise: o.devise as string, compte: c?.numero ?? "", client: c && t ? `${t.numero} ${titulaire(t)}` : "", raison: o.gelMotif ?? "",
+    statut: o.statut as string, informer: recu ? "le requérant et la CENAREF" : "le CONASAFIC", informeLe: o.gelInformeLe ?? "", referenceInformation: o.gelReferenceInformation ?? "",
+    decisionJudiciaire: o.gelDecisionJudiciaire ?? "", executeLe: o.gelExecuteLe ?? "", executePar: o.gelExecutePar ? nomUtilisateur(o.gelExecutePar) : "" };
+}
+export type VirementSuspendu = ReturnType<typeof vueSuspension>;
+const virementsSuspendus = {
+  /** Les ordres suspendus (art. 163), en cours d'abord ; enCours : seulement ceux qui attendent encore, sans leur raison (file des opérations en attente) */
+  lister(enCours = false) {
+    exiger();
+    const l = ([["compta", E.operationsCompta], ["banque", E.operationsBanque]] as [SourceSuspension, OrdreGel[]][])
+      .flatMap(([s, os]) => os.filter((o) => (enCours ? o.statut === "suspendue" : !!o.gelMotif)).map((o) => vueSuspension(s, o)))
+      .sort((a, b) => Number(a.statut !== "suspendue") - Number(b.statut !== "suspendue") || a.date.localeCompare(b.date) || a.source.localeCompare(b.source) || a.id - b.id);
+    return enCours ? l.map((x) => ({ ...x, raison: "" })) : l;
+  },
+  trouver(source: string, id: number): [SourceSuspension, OrdreGel] {
+    const os: OrdreGel[] | undefined = source === "compta" ? E.operationsCompta : source === "banque" ? E.operationsBanque : undefined;
+    const o = os?.find((x) => x.id === id);
+    if (!o || o.statut !== "suspendue") throw new ErreurMetier("Virement suspendu introuvable.");
+    return [source as SourceSuspension, o];
+  },
+  /** Al. 1 : information sans délai du CONASAFIC ; al. 3 : du requérant et de la CENAREF */
+  informer(source: string, id: number, d: { date?: string; reference?: string }) {
+    exiger();
+    const [s, o] = virementsSuspendus.trouver(source, id);
+    if (o.gelInformeLe) throw new ErreurMetier("Information déjà notée.");
+    const date = (d?.date ?? "").trim(), ref = (d?.reference ?? "").trim();
+    if (!DATE_ISO.test(date) || !ref) throw new ErreurMetier("À remplir : date et référence de l'information.");
+    Object.assign(o, { gelInformeLe: date, gelReferenceInformation: ref }); enregistrer(); return vueSuspension(s, o);
+  },
+  /** L'ordre reprend la chaîne habituelle sur la décision de l'autorité judiciaire compétente (al. 4), ou quand plus rien ne correspond ; le blocage prend fin */
+  executer(source: string, id: number, d: { decisionJudiciaire?: string }) {
+    const u = exiger();
+    const [s, o] = virementsSuspendus.trouver(source, id);
+    const decision = (d?.decisionJudiciaire ?? "").trim();
+    if (!decision && personneGeleeDuVirement(s, o))
+      throw new ErreurMetier("Exécution : la référence de la décision de l'autorité judiciaire compétente (loi 22/068, art. 163, al. 4), tant que la personne reste gelée.");
+    Object.assign(o, { statut: "saisie", visePar: undefined, gelDecisionJudiciaire: decision || undefined, gelExecuteLe: jourConformite(), gelExecutePar: u.id });
+    if (s === "compta") (o as OperationCompta).viseLe = undefined; else (o as OperationBanque).avertissement = "";
+    const b = E.blocages.find((x) => x.id === o.gelBlocageId);
+    if (b && !b.fin) Object.assign(b, { fin: jourConformite(), levePar: u.id, motifLevee: "Virement exécuté (loi 22/068, art. 163)" });
+    enregistrer(); return vueSuspension(s, o);
+  },
+};
 /** Pas de visa tant qu'une correspondance attend l'examen (art. 158 bis : sans délai). Comme le serveur (exiger_correspondances_examinees). */
 function exigerCorrespondancesExaminees(tid: number) {
   if (etatListes().correspondances.some((c) => c.tiersId === tid && c.statut === "a_examiner"))
@@ -7122,6 +7214,9 @@ const conformite = {
   informerGel: (id: number, d: { date: string; reference: string }) => gels.informer(id, d),
   leverGel: (id: number, d: { date: string; reference: string }) => gels.lever(id, d),
   autoriserGel: (id: number, d: Parameters<typeof gels.autoriser>[1]) => gels.autoriser(id, d),
+  virementsSuspendus: () => { lectureAdmin(["SC01"]); return virementsSuspendus.lister(); },   // loi 22/068, art. 163 (registre T309)
+  informerSuspension: (source: string, id: number, d: { date?: string; reference?: string }) => virementsSuspendus.informer(source, id, d),
+  executerSuspension: (source: string, id: number, d: { decisionJudiciaire?: string }) => virementsSuspendus.executer(source, id, d),
   listesGel: () => listesGel.lire(),
   importerListeGel: (d: Parameters<typeof listesGel.importer>[0]) => listesGel.importer(d),
   rapprocherListesGel: () => { exiger(); return { correspondances: rapprocherGel() }; },
@@ -7809,7 +7904,8 @@ function vueOc(o: OperationCompta) {
     reference: o.reference, lignes: debitsDabord(o.lignes), saisiPar: nomUtilisateur(o.saisiPar), visePar: nomUtilisateur(o.visePar), dateVisa: o.viseLe ?? "", dateValidation: o.dateValidation ?? "",
     compteEpargne: e?.c.numero ?? "", numeroComptable: e?.c.pcci ?? "", clientEmetteur: e?.client ?? "", compteEmetteur: e?.c.numero ?? "",
     clientRecepteur: r?.client ?? "", compteRecepteur: r?.c.numero ?? "", numeroClient: o.numeroClient, nomClient: o.nomClient,
-    agenceClient: E.agences.find((a) => a.id === o.agenceClientId)?.nom ?? "", debit: debit ? o.montant : 0, credit: credit ? o.montant : 0 };
+    agenceClient: E.agences.find((a) => a.id === o.agenceClientId)?.nom ?? "", debit: debit ? o.montant : 0, credit: credit ? o.montant : 0,
+    ...(o.statut === "suspendue" ? { avertissement: messageSuspension(o) } : {}) };   // loi 22/068, art. 163 (registre T309)
 }
 export type LigneOperationCompta = ReturnType<typeof vueOc>;
 function journalPeriodeOc(d: { journalId?: unknown; periode?: unknown }) {
@@ -7841,7 +7937,7 @@ function rangerOc(o: OperationCompta) {
 function nouvelleOc(u: Utilisateur, cle: string, type: OperationCompta["type"], date: string, libelle: string, montant: number, devise: Devise, k: Partial<OperationCompta> = {}) {
   const o: OperationCompta = { id: prochain(E.operationsCompta), cle, type, statut: "saisie", date, journalId: null, periode: "", reference: "", libelle, montant, devise, sens: "", lignes: [],
     compteDepotId: null, compteDepotDestId: null, agenceClientId: null, numeroClient: "", nomClient: "", typeBudgetId: null, ligneBudgetId: null, saisiPar: u.id, piece: "", ...k };
-  E.operationsCompta.push(o); enregistrer(); return vueOc(o);
+  E.operationsCompta.push(o); controlerVirement(u, "compta", o); enregistrer(); return vueOc(o);   // loi 22/068, art. 163 (registre T309)
 }
 const dejaOc = (cle: string) => { const o = E.operationsCompta.find((x) => x.cle === cle); return o ? vueOc(o) : null; };
 function cleOc(c: unknown) { const x = texteOc(c); if (!x) throw new ErreurMetier("Clé d'opération invalide."); return x; }
@@ -8081,6 +8177,7 @@ const operationsCompta = {
     const o = E.operationsCompta.find((x) => x.id === id);
     if (!o || o.statut !== "saisie") throw new ErreurMetier("Rien à viser.");
     if (o.saisiPar === u.id) throw new ErreurMetier("Quatre yeux : pas de visa sur sa propre saisie.");
+    if (controlerVirement(u, "compta", o)) { enregistrer(); return vueOc(o); }   // loi 22/068, art. 163 : une correspondance apparue depuis la saisie
     o.statut = "visee"; o.visePar = u.id; o.viseLe = aujourdhui(); enregistrer(); return vueOc(o);
   },
   /** S114 : validation, par une autre personne que celles qui ont saisi et visé ; la comptabilisation (S111) vient ensuite */
@@ -8089,6 +8186,7 @@ const operationsCompta = {
     const o = E.operationsCompta.find((x) => x.id === id);
     if (!o || o.statut !== "visee" || CAISSE_OC.includes(o.type)) throw new ErreurMetier("Rien à valider.");
     if (o.saisiPar === u.id) throw new ErreurMetier("Quatre yeux : pas de validation sur sa propre saisie.");
+    if (controlerVirement(u, "compta", o)) { enregistrer(); return vueOc(o); }   // loi 22/068, art. 163
     if (o.visePar === u.id) throw new ErreurMetier("Quatre yeux : la validation vient d'une autre personne que celle qui a visé.");
     const jour = jourOuvertOc(), date = texteOc(d?.date) || jour;
     if (!DATE_ISO.test(date)) throw new ErreurMetier("À remplir : date opération.");
@@ -12126,6 +12224,8 @@ const attente = {
     if (!droitsDe(u).includes(etape === "visa" ? "S113" : "S114")) return [];
     return E.operationsDifferees.filter((o) => o.statut === statut).sort((a, b) => a.saisiLe.localeCompare(b.saisiLe) || a.id - b.id).map(vueDifferee);
   },
+  /** Loi 22/068, art. 163 : les ordres suspendus, sans visa ni validation, sans leur raison (registre T309). Comme gel.suspendus */
+  suspendues() { lectureAdmin(["S57", "S113", "S114"]); return virementsSuspendus.lister(true); },
   /** Viser ou Valider ; à la validation, l'opération se passe au nom de celui qui l'a saisie. Comme differees.faire_suivre */
   suivre(id: number, etape: string) {
     const u = exiger();

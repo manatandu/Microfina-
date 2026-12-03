@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from .services import json_lu
 from .cloison import agence, clause
+from .gel import message_suspension
 from .bd import ErreurMetier, executer, lignes, une, valeur
 from .services import compte_du_produit, compte_institution, controler_statut_actif, est_coopec, exiger, journee_courante, nom_utilisateur, numero_compte, preparer_adhesion, solde_contrat
 
@@ -209,6 +210,8 @@ def enregistrer(u, d, client: bool = False) -> dict:
                   type_budget, ligne_budget, cle, u["id"], compte_client, Jsonb(donneur) if donneur else None, Jsonb(beneficiaire) if beneficiaire else None, ordre))
     if cheque:                                                # registre S60-2 : un chèque d'un chéquier du compte, une seule fois
         chequiers.utiliser(origine["id"], cheque, oid)
+    from .gel import controler_virement
+    controler_virement(u, "operation_banque", oid)              # loi 22/068, art. 163 : suspendu au profit d'une personne gelée, ou reçu d'elle (T309)
     return vue(une("select * from operation_banque where id = %s", (oid,)))
 
 
@@ -217,7 +220,8 @@ def vue(o: dict) -> dict:
             "compteBancaireDestId": o["compte_bancaire_dest_id"], "guichetId": o["guichet_id"], "compte": o["compte"] or "", "libelle": o["libelle"] or "",
             "montant": o["montant"], "devise": o["devise"].strip(), "cheque": o["cheque"] or "", "statut": o["statut"], "piece": o["piece"] or "",
             "compteDepotId": o.get("compte_depot_id"), "tiersId": o.get("tiers_id"), "parts": o.get("parts"), "premierDepot": o.get("premier_depot"),
-            "donneurOrdre": json_lu(o.get("donneur_ordre")) or None, "beneficiaire": json_lu(o.get("beneficiaire")) or None}   # A12
+            "donneurOrdre": json_lu(o.get("donneur_ordre")) or None, "beneficiaire": json_lu(o.get("beneficiaire")) or None,   # A12
+            "avertissement": message_suspension(o) if o["statut"] == "suspendue" else ""}   # loi 22/068, art. 163 (registre T309)
 
 
 # ---------- S57 : Visa puis Validation (manuel p. 65 à 67) ----------
@@ -267,6 +271,9 @@ def faire_suivre(u, oid: int, etape: str, d=None) -> dict:
         raise ErreurMetier("Rien à viser." if etape == "visa" else "Rien à valider.")
     if o["saisi_par"] == u["id"]:
         raise ErreurMetier("Quatre yeux : " + ("pas de visa sur sa propre saisie." if etape == "visa" else "pas de validation sur sa propre saisie."))
+    from .gel import controler_virement
+    if controler_virement(u, "operation_banque", oid):              # loi 22/068, art. 163 : une correspondance apparue depuis la saisie (registre T309)
+        return vue(une("select * from operation_banque where id = %s", (oid,)))
     if etape == "validation":
         if o["vise_par"] == u["id"]:
             raise ErreurMetier("Quatre yeux : la validation vient d'une autre personne que celle qui a visé.")

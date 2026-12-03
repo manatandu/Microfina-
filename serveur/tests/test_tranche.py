@@ -7868,3 +7868,75 @@ def test_gel_autorisations_art169_170(clients, journee):
     v = conf.get("/api/conformite/gels", **H).json()[0]
     assert v["leveLe"] == "" and [(a["fondement"], a["reste"]) for a in v["autorisations"]] == [("art170", 5000), ("art169_al2", 0)]
     assert balance_equilibree(clients["compta"])
+
+
+def test_gel_virement_suspendu_art163(clients, journee):
+    """Loi 22/068, art. 163 : l'ordre de virement au profit d'une personne gelée est suspendu, les fonds sont gelés et le CONASAFIC informé (al. 1 et 2) ;
+    l'ordre reçu d'une personne gelée de même, avec le requérant et la CENAREF (al. 3) ; exécution sur décision de l'autorité judiciaire (al. 4). Registre T309."""
+    compta, chef, conf, caisse, agent = clients["compta"], clients["chef"], clients["conf"], clients["caisse"], clients["agent"]
+    kalala, mwamba = T("0412-000318"), T("0412-000319")
+    comptes = lambda tid: compta.get(f"{OC}/comptes/{tid}", **H).json()
+    k = next(x for x in comptes(kalala) if x["devise"] == "CDF" and x["famille"] == "EPARGNE")
+    r = next(x for x in comptes(mwamba) if x["devise"] == "CDF")
+    guichet = lambda: next(x for x in caisse.get(f"/api/tiers/{kalala}/comptes", **H).json() if x["id"] == k["id"])
+    c = {"onglet": "dav", "emetteurId": k["id"], "recepteurId": r["id"], "montant": 20000, "ordreClient": "Ordre de virement du 05/11/2026"}
+    # (4) sans correspondance : la chaîne habituelle
+    avant = compta.post(f"{OC}/compte-a-compte", {"cle": cle(), **c}, **H).json()
+    assert avant["statut"] == "saisie" and not avant.get("avertissement")
+    # (1) le récepteur est gelé : l'ordre saisi est suspendu, le montant bloqué sur l'émetteur
+    conf.post("/api/conformite/gels", {"membre": "0412-000319", "source": "conasafic", "decisionReference": "CONASAFIC/2026/050", "decisionLe": "2026-11-05",
+                                       "motif": "Inscription sur la liste nationale"}, **H)
+    d0 = guichet()["disponible"]
+    o = compta.post(f"{OC}/compte-a-compte", {"cle": cle(), **c}, **H).json()
+    assert o["statut"] == "suspendue" and o["avertissement"].startswith("Virement suspendu : récepteur 0412-000319"), o
+    assert o["avertissement"].endswith("(loi 22/068, art. 163). Informer sans délai le CONASAFIC.")
+    assert guichet()["disponible"] == d0 - 20000 and guichet()["bloque"] == 20000
+    r_ = caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": k["id"], "montant": d0, "coupures": {}}, **H)
+    assert r_.status_code == 422, r_.content
+    # l'ordre saisi avant le gel est suspendu au visa ; un ordre suspendu n'est ni visé ni validé
+    assert chef.post(f"{OC}/{avant['id']}/visa", **H).json()["statut"] == "suspendue"
+    assert "Rien à viser" in chef.post(f"{OC}/{o['id']}/visa", **H).json()["message"]
+    assert [x["id"] for x in chef.get("/api/attente/suspendues", **H).json()] == [avant["id"], o["id"]]
+    assert {x["raison"] for x in chef.get("/api/attente/suspendues", **H).json()} == {""}
+    # information du CONASAFIC, puis exécution sur décision judiciaire seulement
+    url = f"/api/conformite/virements-suspendus/compta/{o['id']}"
+    assert agent.post(f"{url}/information", {"date": "2026-11-05", "reference": "X"}, **H).status_code == 403
+    assert "À remplir" in conf.post(f"{url}/information", {"date": "2026-11-05", "reference": ""}, **H).json()["message"]
+    v = conf.post(f"{url}/information", {"date": "2026-11-05", "reference": "CONASAFIC/INFO/2026/011"}, **H).json()
+    assert (v["informeLe"], v["informer"], v["operation"]) == ("2026-11-05", "le CONASAFIC", "Compte DAV vers un Autre Compte") and v["raison"].startswith("récepteur 0412-000319")
+    assert "déjà notée" in conf.post(f"{url}/information", {"date": "2026-11-05", "reference": "Y"}, **H).json()["message"]
+    assert "art. 163, al. 4" in conf.post(f"{url}/execution", {"decisionJudiciaire": ""}, **H).json()["message"]
+    v = conf.post(f"{url}/execution", {"decisionJudiciaire": "Tripaix Gombe, ordonnance RR 412/2026"}, **H).json()
+    assert (v["statut"], v["executePar"]) == ("saisie", "Ruth Ngoy")
+    assert guichet()["bloque"] == 20000 and ident("select count(*) from blocage where compte_id = %s and fin is null", (k["id"],)) == 1   # reste l'ordre « avant »
+    assert chef.post(f"{OC}/{o['id']}/visa", **H).json()["statut"] == "visee"
+    # (2) et (3) : liste de gel importée ; prélèvement vers une banque au profit d'une personne désignée, virement reçu d'une personne désignée
+    entete = "Nom;Autres noms;Date de naissance;N° de pièce;Référence de désignation;Date de désignation"
+    conf.post("/api/conformite/listes-gel", {"source": "conasafic", "reference": "CONASAFIC/LN/2026/05", "publieLe": "2026-11-02",
+                                             "contenu": entete + "\nLUKAKU Mbala Pierre;;;;CDi.021;01/11/2026\nEntreprise Ngoma SARL;;;;CDi.022;01/11/2026\n"}, **H)
+    bid = chef.post("/api/banques", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": ""}, **H).json()["banques"][0]["id"]
+    j = chef.get("/api/banques").json()["journaux"][0]["id"]
+    usd = next(x["id"] for x in chef.post("/api/banques/comptes", {"banqueId": bid, "compte": "56010001", "numeroBancaire": "R-USD-1", "devise": "USD", "journalId": j,
+                                                                 "contactNom": "Mutombo"}, **H).json()["comptes"])
+    cusd = C("0412-000318-01")
+    base = {"date": "2026-11-05", "compteBancaireId": usd, "compteDepotId": cusd, "libelle": "Ordre", "montant": 30000, "ordreClient": "Ordre écrit du 05/11/2026",
+            "donneurOrdre": {"nom": "Entreprise Lukaku SARL", "compte": "RAW-0001-USD", "identification": "Gombe, avenue du Port 4", "institution": "Rawbank"},
+            "beneficiaire": {"nom": "Tshibangu Ilunga Marc", "compte": "TMB-778-USD"}}
+    p = compta.post("/api/banque/virements", {"cle": cle(), **base, "type": "prelevement_client"}, **H).json()
+    assert p["statut"] == "saisie" and p["avertissement"] == ""                                  # (4) bénéficiaire hors de la liste
+    p = compta.post("/api/banque/virements", {"cle": cle(), **base, "type": "prelevement_client", "beneficiaire": {"nom": "Pierre Lukaku Mbala", "compte": "BIC-9"}},
+                    **H).json()
+    assert p["statut"] == "suspendue" and "bénéficiaire Pierre Lukaku Mbala, personne désignée LUKAKU Mbala Pierre" in p["avertissement"], p
+    assert ident("select montant from blocage where compte_id = %s and fin is null", (cusd,)) == 30000
+    from noyau.services import solde_contrat
+    solde = solde_contrat(f"depot:{cusd}", "USD", "C")
+    v = compta.post("/api/banque/virements", {"cle": cle(), **base, "type": "virement_client", "donneurOrdre": {**base["donneurOrdre"], "nom": "Entreprise Ngoma SARL"}},
+                    **H).json()
+    assert v["statut"] == "suspendue" and v["avertissement"].endswith("Informer sans délai le requérant et la CENAREF."), v
+    assert ident("select count(*) from blocage where compte_id = %s and fin is null", (cusd,)) == 1        # l'ordre reçu ne bloque rien chez le client
+    assert "Rien à valider" in chef.post(f"/api/banque/visas/{v['id']}/validation", {}, **H).json()["message"]
+    assert solde_contrat(f"depot:{cusd}", "USD", "C") == solde                                          # le compte du client n'est pas crédité
+    l = conf.get("/api/conformite/virements-suspendus", **H).json()
+    assert [(x["source"], x["id"], x["statut"]) for x in l] == [("banque", p["id"], "suspendue"), ("banque", v["id"], "suspendue"),
+                                                                ("compta", avant["id"], "suspendue"), ("compta", o["id"], "visee")]
+    assert [x["informer"] for x in l if x["source"] == "banque"] == ["le CONASAFIC", "le requérant et la CENAREF"]

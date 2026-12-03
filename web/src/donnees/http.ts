@@ -525,6 +525,9 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       informerGel: (id: number, d: object) => post(`/conformite/gels/${id}/information`, d),
       leverGel: (id: number, d: object) => post(`/conformite/gels/${id}/levee`, d),
       autoriserGel: (id: number, d: object) => post(`/conformite/gels/${id}/autorisations`, d),
+      virementsSuspendus: () => get("/conformite/virements-suspendus"),
+      informerSuspension: (source: string, id: number, d: object) => post(`/conformite/virements-suspendus/${source}/${id}/information`, d),
+      executerSuspension: (source: string, id: number, d: object) => post(`/conformite/virements-suspendus/${source}/${id}/execution`, d),
       listesGel: () => get("/conformite/listes-gel"),
       reportingMensuel: (annee: number, mois: number) => get(`/conformite/reporting-mensuel?annee=${annee}&mois=${mois}`),
       enregistrerReportingMensuel: (d: object) => post("/conformite/reporting-mensuel", d),
@@ -599,6 +602,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       refuser: (d: object) => post("/attente/refus", d),
       nombre: () => get("/attente/nombre"),
       differees: (etape: string) => get(`/attente/differees?etape=${etape}`),   // plan d'allègement, point 7.2
+      suspendues: () => get("/attente/suspendues"),   // loi 22/068, art. 163 (registre T309)
       suivre: (id: number, etape: string) => post(`/attente/differees/${id}/${etape}`),
     },
     emprunts: {

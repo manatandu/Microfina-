@@ -178,6 +178,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "conformite.examinerCorrespondance": [
 "SC01"
 ],
+"conformite.executerSuspension": [
+"SC01"
+],
 "conformite.fixerCriteresAtypiques": [
 "SC01"
 ],
@@ -191,6 +194,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "SC01"
 ],
 "conformite.informerPpe": [
+"SC01"
+],
+"conformite.informerSuspension": [
 "SC01"
 ],
 "conformite.leverAttente": [
@@ -899,6 +905,11 @@ export const DROITS_LECTURES: Record<string, string[]> = {
 "S85",
 "S86"
 ],
+"attente.suspendues": [
+"S57",
+"S113",
+"S114"
+],
 "banqueOperations.apercuAdhesion": [
 "S56"
 ],
@@ -1053,6 +1064,9 @@ export const DROITS_LECTURES: Record<string, string[]> = {
 "SC01"
 ],
 "conformite.systematiques": [
+"SC01"
+],
+"conformite.virementsSuspendus": [
 "SC01"
 ],
 "connexions.lire": [

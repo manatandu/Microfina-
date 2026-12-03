@@ -2130,6 +2130,74 @@ describe("journée de guichet", () => {
     expect(await soldeCdfGrandLivre()).toBe(0);
   });
 
+  it("virement suspendu (loi 22/068, art. 163 ; registre T309) : au profit d'une personne gelée ou reçu d'elle, fonds bloqués, information, exécution sur décision judiciaire, comme le serveur", async () => {
+    await journeeOuverte();
+    const E = _etat(), compte = (num: string, dev: string) => E.comptes.filter((x) => x.tiersId === E.tiers.find((t) => t.numero === num)!.id && x.devise === dev && !x.closLe)
+      .sort((a, b) => a.numero.localeCompare(b.numero))[0]!;
+    const k = compte("0412-000318", "CDF"), r = compte("0412-000319", "CDF"), cusd = compte("0412-000318", "USD");
+    const guichet = async () => (await api.tiers.comptes(k.tiersId)).find((x) => x.id === k.id)!;
+    const c = { onglet: "dav", emetteurId: k.id, recepteurId: r.id, montant: 20000, ordreClient: "Ordre de virement du 05/11/2026" };
+    // (4) sans correspondance : la chaîne habituelle
+    await connecter("plumbala");
+    const avant = await api.operationsCompta.enregistrerCompteACompte({ cle: cle(), ...c });
+    expect([avant.statut, "avertissement" in avant]).toEqual(["saisie", false]);
+    // (1) le récepteur est gelé : l'ordre saisi est suspendu, le montant bloqué sur l'émetteur
+    await connecter("rngoy");
+    await api.conformite.geler({ membre: "0412-000319", source: "conasafic", decisionReference: "CONASAFIC/2026/050", decisionLe: "2026-11-05", motif: "Inscription sur la liste nationale" });
+    await connecter("plumbala");
+    const d0 = (await guichet()).disponible;
+    const o = await api.operationsCompta.enregistrerCompteACompte({ cle: cle(), ...c });
+    expect(o.statut).toBe("suspendue");
+    expect(o.avertissement).toMatch(/^Virement suspendu : récepteur 0412-000319 .*\(loi 22\/068, art\. 163\)\. Informer sans délai le CONASAFIC\.$/);
+    expect([(await guichet()).disponible, (await guichet()).bloque]).toEqual([d0 - 20000, 20000]);
+    // l'ordre saisi avant le gel est suspendu au visa ; un ordre suspendu n'est ni visé ni validé
+    await connecter("jpmukendi");
+    expect((await api.operationsCompta.viser(avant.id)).statut).toBe("suspendue");
+    await expect(api.operationsCompta.viser(o.id)).rejects.toThrow("Rien à viser");
+    expect((await api.attente.suspendues()).map((x) => [x.id, x.raison])).toEqual([[avant.id, ""], [o.id, ""]]);
+    // information du CONASAFIC, puis exécution sur décision judiciaire seulement
+    await connecter("bkasongo");
+    await expect(api.conformite.informerSuspension("compta", o.id, { date: "2026-11-05", reference: "X" })).rejects.toThrow("Droit manquant");
+    await connecter("rngoy");
+    await expect(api.conformite.informerSuspension("compta", o.id, { date: "2026-11-05", reference: "" })).rejects.toThrow("À remplir");
+    const v = await api.conformite.informerSuspension("compta", o.id, { date: "2026-11-05", reference: "CONASAFIC/INFO/2026/011" });
+    expect([v.informeLe, v.informer, v.operation, v.raison.startsWith("récepteur 0412-000319")]).toEqual(["2026-11-05", "le CONASAFIC", "Compte DAV vers un Autre Compte", true]);
+    await expect(api.conformite.informerSuspension("compta", o.id, { date: "2026-11-05", reference: "Y" })).rejects.toThrow("déjà notée");
+    await expect(api.conformite.executerSuspension("compta", o.id, { decisionJudiciaire: "" })).rejects.toThrow("art. 163, al. 4");
+    const x = await api.conformite.executerSuspension("compta", o.id, { decisionJudiciaire: "Tripaix Gombe, ordonnance RR 412/2026" });
+    expect([x.statut, x.executePar]).toEqual(["saisie", "Ruth Ngoy"]);
+    expect(E.blocages.filter((b) => b.compteId === k.id && !b.fin).length).toBe(1);   // reste l'ordre « avant »
+    await connecter("jpmukendi");
+    expect((await api.operationsCompta.viser(o.id)).statut).toBe("visee");
+    // (2) et (3) : liste de gel importée ; prélèvement vers une banque au profit d'une personne désignée, virement reçu d'une personne désignée
+    await connecter("rngoy");
+    await api.conformite.importerListeGel({ source: "conasafic", reference: "CONASAFIC/LN/2026/05", publieLe: "2026-11-02",
+      contenu: "Nom;Autres noms;Date de naissance;N° de pièce;Référence de désignation;Date de désignation\nLUKAKU Mbala Pierre;;;;CDi.021;01/11/2026\nEntreprise Ngoma SARL;;;;CDi.022;01/11/2026\n" });
+    await connecter("jpmukendi");
+    const l = await api.banques.enregistrerBanque({ code: "RAW", libelle: "Rawbank", compteLiaison: "56010000", adresse: "" });
+    await api.banques.enregistrerCompte({ banqueId: l.banques[0]!.id, journalId: l.journaux[0]!.id, contactNom: "Mutombo", contactNomComplet: "", contactTelephone: "",
+      compte: "56010001", numeroBancaire: "R-USD-1", devise: "USD" });
+    await connecter("plumbala");
+    const usd = (await api.banqueOperations.lire()).comptes[0]!.id;
+    const base = { date: "2026-11-05", compteBancaireId: usd, compteDepotId: cusd.id, libelle: "Ordre", montant: 30000, ordreClient: "Ordre écrit du 05/11/2026", ...PARTIES,
+      beneficiaire: { nom: "Tshibangu Ilunga Marc", compte: "TMB-778-USD" } };
+    expect((await api.banqueOperations.enregistrerVirement({ ...base, cle: cle(), type: "prelevement_client" })).statut).toBe("saisie");
+    const p = await api.banqueOperations.enregistrerVirement({ ...base, cle: cle(), type: "prelevement_client", beneficiaire: { nom: "Pierre Lukaku Mbala", compte: "BIC-9" } });
+    expect([p.statut, p.avertissement?.includes("bénéficiaire Pierre Lukaku Mbala, personne désignée LUKAKU Mbala Pierre")]).toEqual(["suspendue", true]);
+    expect(E.blocages.filter((b) => b.compteId === cusd.id && !b.fin).map((b) => b.montant)).toEqual([30000]);
+    const soldeDe = (id: number) => E.ecritures.flatMap((e) => e.lignes).filter((y) => y.contrat === `depot:${id}`).reduce((s, y) => s + (y.sens === "C" ? y.montant : -y.montant), 0);
+    const solde = soldeDe(cusd.id);
+    const recu = await api.banqueOperations.enregistrerVirement({ ...base, cle: cle(), type: "virement_client", donneurOrdre: { ...PARTIES.donneurOrdre, nom: "Entreprise Ngoma SARL" } });
+    expect([recu.statut, recu.avertissement?.endsWith("Informer sans délai le requérant et la CENAREF.")]).toEqual(["suspendue", true]);
+    expect(E.blocages.filter((b) => b.compteId === cusd.id && !b.fin).length).toBe(1);   // l'ordre reçu ne bloque rien chez le client
+    await connecter("jpmukendi");
+    await expect(api.banqueOperations.suivre(recu.id, "validation")).rejects.toThrow("Rien à valider");
+    expect(soldeDe(cusd.id)).toBe(solde);   // le compte du client n'est pas crédité
+    await connecter("rngoy");
+    expect((await api.conformite.virementsSuspendus()).map((y) => [y.source, y.id, y.statut, y.informer])).toEqual([["banque", p.id, "suspendue", "le CONASAFIC"],
+      ["banque", recu.id, "suspendue", "le requérant et la CENAREF"], ["compta", avant.id, "suspendue", "le CONASAFIC"], ["compta", o.id, "visee", "le CONASAFIC"]]);
+  });
+
   it("dépôt à terme (S65, S66) : mise en place, calculs, validation par une autre personne, écriture du compte émetteur au compte DAT (registre S65-1 à S65-8)", async () => {
     await journeeOuverte();
     await connecter("jpmukendi");

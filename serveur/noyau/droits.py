@@ -91,6 +91,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/conformite/profils/\d+(/approbation)?", ["SC01"]),
     (r"/conformite/atypiques/(criteres|analyses|declarations)", ["SC01"]),
     (r"/conformite/gels(/\d+/(information|levee|autorisations))?", ["SC01"]),
+    (r"/conformite/virements-suspendus/\w+/\d+/(information|execution)", ["SC01"]),   # loi 22/068, art. 163 (registre T309)
     (r"/conformite/(listes-gel(/rapprochement)?|correspondances-gel/\d+)", ["SC01"]),
     (r"/conformite/reporting-mensuel", ["SC01"]),
     (r"/conformite/systematiques/declarations", ["SC01"]),
@@ -276,7 +277,7 @@ LECTURES_ADMIN = [(re.compile(m), e) for m, e in [
     (r"/droits", ["S04"]),
     (r"/paie/.*", ["S132", "S133", "S134", "S135"]),
     (r"/immobilisations/.*", ["S137", "S138", "S139", "S140"]),         # données personnelles des employés : lecture avec le droit de l'écran (registre T27)
-    (r"/conformite/(examens|ppe|profils|atypiques|gels|systematiques|soupcons|attentes|listes-gel|correspondances-gel|reporting-mensuel).*", ["SC01"]),    # confidentiel : Instr. BCC 15, art. 62
+    (r"/conformite/(examens|ppe|profils|atypiques|gels|systematiques|soupcons|attentes|listes-gel|correspondances-gel|reporting-mensuel|virements-suspendus).*", ["SC01"]),    # confidentiel : Instr. BCC 15, art. 62
     (r"/conformite/cip.*", ["SC02"]),
     (r"/conformite/centrale-risques.*", ["SC02"]),
     (r"/epargne/inactifs.*", ["SE01"]),
@@ -412,6 +413,7 @@ LECTURES_ADMIN = [(re.compile(m), e) for m, e in [
     (r"/operations/\d+", ["S12", "S13"]),   # appelée par aucun écran (T130) : le droit des données qu'elle rend
     (r"/operations/\d+/recu", ["S52", "S54", "S55", "S73", "S74", "S75", "S76", "S77", "S78", "S81", "S95", "S105", "S106"]),
     (r"/visas/retraits-plafond", ["S57", "S113", "S114"]),
+    (r"/attente/suspendues", ["S57", "S113", "S114"]),   # loi 22/068, art. 163 : les ordres suspendus, sans leur raison (registre T309)
     (r"/comptabilite/comptabilisation/\d+", ["S111"]),
     (r"/etats/balance", ["S121"]),   # appelée par aucun écran (T130) : le droit des données qu'elle rend
     (r"/etats/journal", ["S115"]),   # appelée par aucun écran (T130) : le droit des données qu'elle rend

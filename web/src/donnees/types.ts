@@ -247,9 +247,12 @@ export interface ReglementFournisseur {
 /** S109, S116, S117 : opération saisie en comptabilité, visée (S113), validée (S114), puis comptabilisée (S111) ou payée en caisse (S82) */
 export interface LigneOc { rang?: number; compte?: string; intitule?: string; libelle?: string; sens?: "D" | "C"; montant: number; auxiliaireId?: number | null;
   typeBudgetId?: number | null; ligneBudgetId?: number | null; compteDepotId?: number; numero?: string; client?: string; autorisation?: string }
-export interface OperationCompta {
+/** Loi 22/068, art. 163 : ordre de virement suspendu au profit d'une personne gelée, ou reçu d'elle (registre T309) */
+export interface SuspensionGel { gelMotif?: string; gelInformeLe?: string; gelReferenceInformation?: string; gelDecisionJudiciaire?: string; gelBlocageId?: number | null;
+  gelExecuteLe?: string; gelExecutePar?: number | null }
+export interface OperationCompta extends SuspensionGel {
   id: number; cle: string; type: "ecriture" | "virement" | "prelevement" | "compte_a_compte" | "tontine_dav" | "diverse" | "deplacee" | "domiciliation" | "prelevement_auto" | "salaire_personnel";
-  statut: "brouillon" | "saisie" | "visee" | "validee" | "comptabilisee" | "payee" | "refusee"; date: string; journalId: number | null; periode: string; reference: string; libelle: string;
+  statut: "brouillon" | "saisie" | "visee" | "validee" | "comptabilisee" | "payee" | "refusee" | "suspendue"; date: string; journalId: number | null; periode: string; reference: string; libelle: string;
   montant: number; devise: Devise; sens: "" | "ENCAISSEMENT" | "DECAISSEMENT" | "DEPOT" | "RETRAIT"; lignes: LigneOc[];
   compteDepotId: number | null; compteDepotDestId: number | null; agenceClientId: number | null; numeroClient: string; nomClient: string;
   donneurOrdre?: DonneurOrdre | null; beneficiaire?: BeneficiaireVirement | null;   // A12
@@ -257,11 +260,12 @@ export interface OperationCompta {
   typeBudgetId: number | null; ligneBudgetId: number | null; saisiPar: number; visePar?: number; viseLe?: string; validePar?: number; dateValidation?: string;
   piece: string; ecritureId?: number; operationId?: number; refletEcritureId?: number;
 }
-export interface OperationBanque {
+export interface OperationBanque extends SuspensionGel {
   id: number; cle: string; type: TypeOperationBanque; date: string; compteBancaireId: number; compteBancaireDestId: number | null; guichetId: number | null;
   compte: string; libelle: string; montant: number; devise: Devise; cheque: string; typeBudgetId: number | null; ligneBudgetId: number | null;
-  statut: "saisie" | "visee" | "validee" | "comptabilisee" | "refusee"; piece: string; saisiPar: number;
+  statut: "saisie" | "visee" | "validee" | "comptabilisee" | "refusee" | "suspendue"; piece: string; saisiPar: number;
   visePar?: number; validePar?: number; dateValidation?: string;   // S57
+  avertissement?: string;   // loi 22/068, art. 163 (registre T309)
   donneurOrdre?: DonneurOrdre | null; beneficiaire?: BeneficiaireVirement | null;   // A12 : loi 22/068, art. 57 et 61
   compteDepotId?: number | null;   // S53 : compte du client
   recuOperationId?: number | null;   // plan d'allègement, point 7.5 : banque vers caisse, reçu par le caissier

@@ -12,7 +12,7 @@ import { BonCommande, FicheImputation } from "./Factures";
 type Source = "banque" | "compta" | "facture" | "reglement" | "commande" | "retrait" | "differee";
 type Etape = "visa" | "validation";
 type Ligne = { cle: string; source: Source; id: number; type: string; origine: string; date: string; piece: string; libelle: string; montant: number; devise: Devise;
-  saisiPar: string; visePar: string; etape: Etape; cheque: boolean; ecriture?: LigneOperationCompta };
+  saisiPar: string; visePar: string; etape: Etape | "suspendue"; cheque: boolean; ecriture?: LigneOperationCompta };
 const LISTES_BANQUE = ["enc_dec", "banque_caisse", "banque_banque", "virement"] as const;
 const LISTES_COMPTA: Record<Etape, readonly string[]> = { visa: ["virement", "ecriture", "compte_a_compte", "diverse", "deplacee"], validation: ["virement", "ecriture", "compte_a_compte"] };
 const ETAPES: Etape[] = ["visa", "validation"];
@@ -45,6 +45,10 @@ async function charger(): Promise<Ligne[]> {
   if (droits.has("S114")) for (const x of await sur(() => api.facturesFournisseurs.commandes("saisie")))
     l.push({ cle: `commande-${x.id}`, source: "commande", id: x.id, type: "Commande fournisseur", origine: "Factures", date: x.date, piece: x.numero, libelle: x.fournisseur,
       montant: x.ttc, devise: "CDF", saisiPar: x.saisiPar, visePar: "", etape: "validation", cheque: false });
+  // Loi 22/068, art. 163 : l'ordre de virement suspendu (personne gelée) reste dans la file, sans visa ni validation (registre T309)
+  for (const x of await sur(() => api.attente.suspendues()))
+    l.push({ cle: `${x.source}-${x.id}`, source: x.source, id: x.id, type: x.operation, origine: x.source === "banque" ? "Banque" : "Comptabilité", date: x.date, piece: x.transaction,
+      libelle: x.libelle, montant: x.montant, devise: x.devise as Devise, saisiPar: "", visePar: "", etape: "suspendue", cheque: false });
   for (const x of await sur(() => api.operations.retraitsPlafond()))
     l.push({ cle: `retrait-${x.id}`, source: "retrait", id: x.id, type: "Retrait au-delà du plafond du guichet", origine: "Guichet", date: x.date, piece: x.compte,
       libelle: `${x.libelle}, ${x.membre}`, montant: x.montant, devise: x.devise as Devise, saisiPar: x.saisiParNom ?? "", visePar: "", etape: "visa", cheque: false });
@@ -112,13 +116,13 @@ export default function OperationsEnAttente() {
           <tbody>{lignes.length === 0 && <tr><td colSpan={10}>Aucune opération en attente.</td></tr>}
             {v.map((x) => <tr key={x.cle}>
               <td>{x.type}</td><td>{x.origine}</td><td className="chiffres">{x.date ? fr(x.date) : ""}</td><td className="code">{x.piece}</td><td>{x.libelle}</td>
-              <td className="num chiffres">{montant(x.montant, x.devise)}</td><td>{x.saisiPar}</td><td>{x.visePar}</td><td>{x.etape === "visa" ? "À viser" : "À valider"}</td>
-              <td className="actions-ligne">
+              <td className="num chiffres">{montant(x.montant, x.devise)}</td><td>{x.saisiPar}</td><td>{x.visePar}</td><td>{x.etape === "suspendue" ? "Suspendue" : x.etape === "visa" ? "À viser" : "À valider"}</td>
+              <td className="actions-ligne">{x.etape !== "suspendue" && <>
                 {(x.ecriture || x.source === "commande") && <button className="bouton secondaire petit" type="button" aria-label={`Détail ${x.type} ${x.piece} ${x.libelle}`}
                   onClick={() => (x.source === "commande" ? setFiche({ quoi: "commande", id: x.id }) : setDetail(x))}>Détail</button>}
                 <button className="bouton petit" type="button" aria-label={`${x.etape === "visa" ? "Viser" : "Valider"} ${x.type} ${x.piece} ${x.libelle}`} onClick={() => agir(x)}>{x.etape === "visa" ? "Viser" : "Valider"}</button>
                 <button className="bouton secondaire petit" type="button" aria-label={`Refuser ${x.type} ${x.piece} ${x.libelle}`} onClick={() => setRefus({ x, motif: "" })}>Refuser</button>
-              </td></tr>)}</tbody>
+              </>}</td></tr>)}</tbody>
         </table></div>)}</Paginee>
         <Textes sources={["Plan d'allègement 7.1 : une file au lieu des listes de Banque > Visa ; Validation (S57, manuel p. 65 à 67) et de Comptabilité > Visa et Validation (S113, S114, p. 130 à 133)",
           "Instr. BCC 008, art. 66 : séparation des tâches ; registre T138 : celui qui enregistre ne vise ni ne valide ; celui qui a visé ne valide pas",

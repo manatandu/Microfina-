@@ -1133,6 +1133,11 @@ def attente_differee_suivre(request, oid: int, etape: str):
     return differees.faire_suivre(u(request), oid, etape)
 
 
+@api.get("/attente/suspendues")
+def attente_suspendues(request):
+    return gel.suspendus(u(request), en_cours=True)     # loi 22/068, art. 163 : ordres suspendus, sans visa ni validation (registre T309)
+
+
 @api.get("/attente/nombre")
 def attente_nombre(request):
     from . import attente
@@ -3212,6 +3217,21 @@ def gels_lever(request, gid: int, corps: dict = Body(...)):
 @api.post("/conformite/gels/{gid}/autorisations")
 def gels_autoriser(request, gid: int, corps: dict = Body(...)):
     return gel.autoriser(u(request), gid, corps)
+
+
+@api.get("/conformite/virements-suspendus")
+def virements_suspendus(request):
+    return gel.suspendus(u(request))
+
+
+@api.post("/conformite/virements-suspendus/{source}/{oid}/information")
+def virement_suspendu_informer(request, source: str, oid: int, corps: dict = Body(...)):
+    return gel.informer_suspension(u(request), source, oid, corps)
+
+
+@api.post("/conformite/virements-suspendus/{source}/{oid}/execution")
+def virement_suspendu_executer(request, source: str, oid: int, corps: dict = Body(...)):
+    return gel.executer_suspension(u(request), source, oid, corps)
 
 
 @api.get("/epargne/inactifs")

@@ -368,3 +368,140 @@ def exiger_correspondances_examinees(tid: int) -> None:
     if valeur("select 1 from correspondance_gel where tiers_id = %s and statut = 'a_examiner' limit 1", (tid,)):
         raise ErreurMetier("Correspondance avec une liste de gel à examiner d'abord (Conformité > Lutte anti-blanchiment, onglet Gel des avoirs ; "
                            "loi 22/068, art. 158 bis).")
+
+
+# ---------- Loi 22/068, art. 163 (non modifié par la loi 25/048) : virement au profit d'une personne gelée, ou reçu d'elle (registre T309) ----------
+TABLES_163 = {"compta": "operation_comptable", "banque": "operation_banque"}
+RECUS_163 = ("virement", "virement_client")         # al. 3 : l'ordre reçu d'une personne gelée au profit d'un client
+
+
+def _designe(institution_id: int, nom: str) -> str | None:
+    """Nom rapproché de la liste de gel en vigueur, comme les clients (art. 158 bis ; art. 168 bis pour l'homonyme)"""
+    if not (nom or "").strip():
+        return None
+    return next((e["nom"] for e in lignes("select * from liste_gel where institution_id = %s and actif", (institution_id,)) if _correspond(nom, "", e)), None)
+
+
+def personne_gelee_du_virement(table: str, o: dict) -> str | None:
+    """La raison de suspendre l'ordre, ou None. Compte à compte et tontine vers DAV : récepteur gelé ; domiciliation : un compte de la liste dont le
+    titulaire est gelé ; prélèvement vers une banque : bénéficiaire sur la liste de gel ; virement reçu par la banque : donneur d'ordre sur la liste.
+    Une décision de l'autorité judiciaire déjà notée fait exécuter l'ordre (al. 4)."""
+    from .services import json_lu, titulaire
+    if o.get("gel_decision_judiciaire"):
+        return None
+    t = o["type"]
+    depot = lambda cid: une("select c.numero, c.tiers_id, t.numero as client from compte_depot c join tiers t on t.id = c.tiers_id where c.id = %s", (cid,)) if cid else None
+    if table == "operation_comptable" and t in ("compte_a_compte", "tontine_dav"):
+        e, r = depot(o["compte_depot_id"]), depot(o["compte_depot_dest_id"])
+        if r and r["tiers_id"] != (e or {}).get("tiers_id") and gel_actif(r["tiers_id"]):
+            return f"récepteur {r['client']} {titulaire(r['tiers_id'])}, avoirs gelés"
+        return None
+    if table == "operation_comptable" and t == "domiciliation":
+        for x in json_lu(o["lignes"]) or []:
+            c = depot(x.get("compteDepotId"))
+            if c and gel_actif(c["tiers_id"]):
+                return f"compte {c['numero']} de {c['client']} {titulaire(c['tiers_id'])}, avoirs gelés"
+        return None
+    bancaire = table == "operation_banque" or any(str(x.get("compte", "")).startswith("56") for x in json_lu(o.get("lignes")) or [])
+    if not bancaire:
+        return None
+    if t in ("prelevement", "prelevement_client"):
+        nom = (json_lu(o.get("beneficiaire")) or {}).get("nom", "")
+        d = _designe(o["institution_id"], nom)
+        return f"bénéficiaire {nom}, personne désignée {d}" if d else None
+    if t in RECUS_163:
+        nom = (json_lu(o.get("donneur_ordre")) or {}).get("nom", "")
+        d = _designe(o["institution_id"], nom)
+        return f"donneur d'ordre {nom}, personne désignée {d}" if d else None
+    return None
+
+
+def message_suspension(o: dict) -> str:
+    if o["type"] in RECUS_163:
+        return f"Virement suspendu : {o['gel_motif']} (loi 22/068, art. 163). Informer sans délai le requérant et la CENAREF."
+    return f"Virement suspendu : {o['gel_motif']} (loi 22/068, art. 163). Informer sans délai le CONASAFIC."
+
+
+def controler_virement(u: dict, table: str, oid: int) -> str | None:
+    """À la saisie, au visa et à la validation : l'ordre qui correspond est gardé au statut « suspendue » (ni visé, ni validé, ni comptabilisé), sans erreur.
+    L'ordre d'un client (al. 1 et 2) : le montant est bloqué sur le compte émetteur, les fonds sont gelés. Rend l'avertissement, ou None."""
+    o = une(f"select * from {table} where id = %s", (oid,))
+    raison = personne_gelee_du_virement(table, o) if o and o["statut"] in ("saisie", "visee") else None
+    if not raison:
+        return None
+    bid = None
+    if o["type"] not in RECUS_163 and o["compte_depot_id"]:
+        bid = valeur("insert into blocage (compte_id, montant, motif, pose_par) values (%s, %s, %s, %s) returning id",
+                     (o["compte_depot_id"], o["montant"], f"Loi 22/068, art. 163, al. 2 : virement n° {o['id']:06d} suspendu", u["id"]))
+    executer(f"update {table} set statut = 'suspendue', gel_motif = %s, gel_blocage_id = %s where id = %s", (raison, bid, oid))
+    return message_suspension({**o, "gel_motif": raison})
+
+
+def vue_suspension(table: str, o: dict) -> dict:
+    from .services import nom_utilisateur, titulaire
+    from .operations_compta import TYPES as TYPES_OC
+    from .banque_operations import TYPES as TYPES_BQ
+    c = une("select c.numero, c.tiers_id, t.numero as client from compte_depot c join tiers t on t.id = c.tiers_id where c.id = %s", (o["compte_depot_id"],)) \
+        if o["compte_depot_id"] else None
+    source = next(k for k, v in TABLES_163.items() if v == table)
+    return {"source": source, "id": o["id"], "transaction": f"{o['id']:06d}", "operation": (TYPES_OC if source == "compta" else TYPES_BQ)[o["type"]],
+            "recu": o["type"] in RECUS_163, "date": o["date_operation"].isoformat(), "libelle": o["libelle"] or "", "montant": o["montant"], "devise": o["devise"].strip(),
+            "compte": c["numero"] if c else "", "client": f"{c['client']} {titulaire(c['tiers_id'])}" if c else "", "raison": o["gel_motif"] or "",
+            "statut": o["statut"], "informer": "le requérant et la CENAREF" if o["type"] in RECUS_163 else "le CONASAFIC",
+            "informeLe": o["gel_informe_le"].isoformat() if o["gel_informe_le"] else "", "referenceInformation": o["gel_reference_information"] or "",
+            "decisionJudiciaire": o["gel_decision_judiciaire"] or "", "executeLe": o["gel_execute_le"].isoformat() if o["gel_execute_le"] else "",
+            "executePar": nom_utilisateur(o["gel_execute_par"]) if o["gel_execute_par"] else ""}
+
+
+def suspendus(u: dict, en_cours: bool = False) -> list[dict]:
+    """Les ordres suspendus (art. 163), en cours d'abord ; en_cours : seulement ceux qui attendent encore (file des opérations en attente)"""
+    from .services import exiger
+    exiger(u)
+    res = []
+    for table in TABLES_163.values():
+        cond = "statut = 'suspendue'" if en_cours else "gel_motif is not null"
+        res += [vue_suspension(table, o) for o in lignes(f"select * from {table} where institution_id = %s and {cond}", (u["institution_id"],))]
+    if en_cours:                                    # la file des opérations en attente ne montre pas la raison (Instr. BCC 15, art. 62)
+        res = [{**x, "raison": ""} for x in res]
+    return sorted(res, key=lambda x: (x["statut"] != "suspendue", x["date"], x["source"], x["id"]))
+
+
+def _suspendu(u: dict, source: str, oid: int) -> tuple[str, dict]:
+    table = TABLES_163.get(source)
+    o = une(f"select * from {table} where id = %s and institution_id = %s for update", (oid, u["institution_id"])) if table else None
+    if not o or o["statut"] != "suspendue":
+        raise ErreurMetier("Virement suspendu introuvable.")
+    return table, o
+
+
+def informer_suspension(u: dict, source: str, oid: int, d: dict) -> dict:
+    """Al. 1 : information sans délai du CONASAFIC ; al. 3 : du requérant et de la CENAREF"""
+    from .services import exiger
+    exiger(u)
+    d = d if isinstance(d, dict) else {}
+    table, o = _suspendu(u, source, oid)
+    if o["gel_informe_le"]:
+        raise ErreurMetier("Information déjà notée.")
+    date_, ref = str(d.get("date") or "").strip(), str(d.get("reference") or "").strip()
+    if not DATE.match(date_) or not ref:
+        raise ErreurMetier("À remplir : date et référence de l'information.")
+    executer(f"update {table} set gel_informe_le = %s, gel_reference_information = %s where id = %s", (date_, ref, oid))
+    return vue_suspension(table, une(f"select * from {table} where id = %s", (oid,)))
+
+
+def executer_suspension(u: dict, source: str, oid: int, d: dict) -> dict:
+    """L'ordre reprend la chaîne habituelle (saisie, visa, validation) sur la décision de l'autorité judiciaire compétente (al. 4), ou quand plus rien ne
+    correspond (gel levé, personne radiée de la liste) ; le blocage prend fin"""
+    from .services import exiger
+    from .conformite import _jour
+    exiger(u)
+    d = d if isinstance(d, dict) else {}
+    table, o = _suspendu(u, source, oid)
+    decision = str(d.get("decisionJudiciaire") or "").strip()
+    if not decision and personne_gelee_du_virement(table, o):
+        raise ErreurMetier("Exécution : la référence de la décision de l'autorité judiciaire compétente (loi 22/068, art. 163, al. 4), tant que la personne reste gelée.")
+    executer(f"""update {table} set statut = 'saisie', vise_par = null, vise_le = null, gel_decision_judiciaire = %s, gel_execute_le = %s, gel_execute_par = %s
+                 where id = %s""", (decision or None, _jour(u), u["id"], oid))
+    if o["gel_blocage_id"]:
+        executer("update blocage set fin = now(), leve_par = %s, motif_levee = 'Virement exécuté (loi 22/068, art. 163)' where id = %s", (u["id"], o["gel_blocage_id"]))
+    return vue_suspension(table, une(f"select * from {table} where id = %s", (oid,)))

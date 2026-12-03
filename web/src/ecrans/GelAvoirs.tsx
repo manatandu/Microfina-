@@ -1,5 +1,5 @@
 // Écart E10 (docs/reglementaire/ECARTS-2026-11-15.md) : onglet « Gel des avoirs » de Client > Conformité > Examen renforcé.
-// Loi 22/068 modifiée par la loi 25/048, art. 121, 158, 158 bis, 162, 169 et 170 ; loi 22/069, art. 71 à 77 ; Instr. BCC 15, art. 42.
+// Loi 22/068 modifiée par la loi 25/048, art. 121, 158, 158 bis, 162, 163, 169 et 170 ; loi 22/069, art. 71 à 77 ; Instr. BCC 15, art. 42.
 import { useState } from "react";
 import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
@@ -126,9 +126,64 @@ export default function GelAvoirs({ jour }: { jour: string }) {
           </div>
         </div>}
       </Fiche>
+      <VirementsSuspendus jour={jour} relu={relu} />
       <ListesDesignation jour={jour} gelChange={() => setRelu((v) => v + 1)} />
       <Dialogue boite={boite} fermer={() => setBoite(null)} />
     </section>
+  );
+}
+
+type Suspendu = Awaited<ReturnType<typeof api.conformite.virementsSuspendus>>[number];
+
+/** Loi 22/068, art. 163 : ordres de virement suspendus au profit d'une personne gelée, ou reçus d'elle ; information sans délai, puis exécution
+ * sur décision de l'autorité judiciaire compétente (al. 4), ou quand plus rien ne correspond (registre T309) */
+function VirementsSuspendus({ jour, relu: reluGel }: { jour: string; relu: number }) {
+  const [relu, setRelu] = useState(0);
+  const { donnees } = useDonnees(() => api.conformite.virementsSuspendus(), [relu, reluGel]);
+  const [choisi, setChoisi] = useState<Suspendu | null>(null);
+  const [info, setInfo] = useState({ date: "", reference: "" });
+  const [decision, setDecision] = useState("");
+  const [boite, setBoite] = useState<Boite | null>(null);
+  if (!donnees) return <Chargement />;
+  const ouvrir = (x: Suspendu) => { setChoisi(x); setInfo({ date: "", reference: "" }); setDecision(""); };
+  const agir = (msg: string, appel: () => Promise<Suspendu>) => setBoite({ type: "confirmation", message: msg, oui: async () => {
+    try { const v = await appel(); setChoisi(v.statut === "suspendue" ? v : null); setRelu((n) => n + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+    catch (x) { setBoite({ type: "erreur", message: message(x) }); }
+  } });
+  return (
+    <>
+      <h2>Virements suspendus</h2>
+      <Paginee lignes={donnees}>{(visibles) => (<div className="defile-x"><table className="grille" aria-label="Virements suspendus">
+        <thead><tr><th scope="col">Date</th><th scope="col">Transaction</th><th scope="col">Opération</th><th scope="col">Client</th><th scope="col" className="num">Montant</th>
+          <th scope="col">Raison</th><th scope="col">Information</th><th scope="col">État</th></tr></thead>
+        <tbody>
+          {visibles.length === 0 && <tr><td colSpan={8}>Aucune ligne.</td></tr>}
+          {visibles.map((x) => <tr key={`${x.source}-${x.id}`} className="ligne-choix" tabIndex={0} aria-selected={choisi?.source === x.source && choisi.id === x.id} onClick={() => ouvrir(x)}
+            onKeyDown={(e) => { if (e.key === "Enter") ouvrir(x); }}>
+            <td className="chiffres">{fr(x.date)}</td><td className="chiffres">{x.transaction}</td><td>{x.operation}</td><td>{x.client}</td>
+            <td className="num chiffres">{montant(x.montant, x.devise)}</td><td>{x.raison}</td><td>{x.informeLe ? fr(x.informeLe) : "À faire"}</td>
+            <td>{x.statut === "suspendue" ? "Suspendu" : "Exécuté"}</td></tr>)}
+        </tbody>
+      </table></div>)}</Paginee>
+      {choisi && choisi.statut === "suspendue" && <fieldset className="pile cadre-champs">
+        <legend>Information des autorités</legend>
+        <dl className="info-ligne-liste"><div className="info-ligne"><dt>À informer</dt><dd>{choisi.informer}</dd></div></dl>
+        {choisi.informeLe ? <p>Informées le <strong className="chiffres">{fr(choisi.informeLe)}</strong>, référence <strong className="chiffres">{choisi.referenceInformation}</strong>.</p>
+          : <div className="grille-deux">
+              <ChampDate libelle="Date : *" valeur={info.date || jour} onChange={(v) => setInfo({ ...info, date: v })} />
+              <Champ libelle="Référence : *">{(p) => <input {...p} className="saisie code" value={info.reference} onChange={(e) => setInfo({ ...info, reference: e.target.value })} />}</Champ>
+            </div>}
+        <Champ libelle="Décision de l'autorité judiciaire :">{(p) => <input {...p} className="saisie code" value={decision} onChange={(e) => setDecision(e.target.value)} />}</Champ>
+        <div className="actions-onglets">
+          {!choisi.informeLe && <button className="bouton" type="button" onClick={() => agir("Voulez-vous vraiment noter cette information ?",
+            () => api.conformite.informerSuspension(choisi.source, choisi.id, { date: info.date || jour, reference: info.reference }))}>Noter l'information</button>}
+          <button className="bouton secondaire" type="button" onClick={() => agir("Voulez-vous vraiment exécuter ce virement ?",
+            () => api.conformite.executerSuspension(choisi.source, choisi.id, { decisionJudiciaire: decision }))}>Exécuter</button>
+          <button className="bouton secondaire" type="button" onClick={() => setChoisi(null)}>Fermer</button>
+        </div>
+      </fieldset>}
+      <Dialogue boite={boite} fermer={() => setBoite(null)} />
+    </>
   );
 }
 

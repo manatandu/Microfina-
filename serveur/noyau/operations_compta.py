@@ -320,6 +320,12 @@ def inserer(u, cle, type_, date_op, libelle, montant, devise, **k) -> dict:
     return vue(une("select * from operation_comptable where id = %s", (oid,)))
 
 
+def art163(u, v: dict) -> dict:
+    """Loi 22/068, art. 163 : l'ordre au profit d'une personne gelée, ou reçu d'elle, est gardé au statut « suspendue » (registre T309)"""
+    from .gel import controler_virement
+    return vue(une("select * from operation_comptable where id = %s", (v["id"],))) if controler_virement(u, "operation_comptable", v["id"]) else v
+
+
 def enregistrer_virement(u, d) -> dict:
     """Onglet Virement/Prélèvement (p. 134 ; texte p. 161) : le compte du client contre un compte du plan. Virement : le compte du client est crédité ;
     prélèvement : il est débité, dans la limite du disponible (registre S116-2)."""
@@ -345,8 +351,8 @@ def enregistrer_virement(u, d) -> dict:
     # bénéficiaire des fonds qui partent (loi 22/068, art. 57 et 61). Une contrepartie interne (intérêts, commissions) n'en demande pas.
     bancaire = any(str(x["compte"]).startswith("56") for x in l)
     donneur, beneficiaire = virements.controler(d, type_ == "virement" and bancaire, type_ == "prelevement" and bancaire)
-    return inserer(u, cle, type_, date_op, l[0]["libelle"], total, c["devise"], compte_depot_id=c["id"], lignes=Jsonb(l),
-                   donneur_ordre=Jsonb(donneur) if donneur else None, beneficiaire=Jsonb(beneficiaire) if beneficiaire else None, ordre_client=ordre)
+    return art163(u, inserer(u, cle, type_, date_op, l[0]["libelle"], total, c["devise"], compte_depot_id=c["id"], lignes=Jsonb(l),
+                             donneur_ordre=Jsonb(donneur) if donneur else None, beneficiaire=Jsonb(beneficiaire) if beneficiaire else None, ordre_client=ordre))
 
 
 def enregistrer_compte_a_compte(u, d) -> dict:
@@ -378,8 +384,8 @@ def enregistrer_compte_a_compte(u, d) -> dict:
     ordre = virements.ordre_du_client(d, virements.PAYEUR)          # loi 18/019, art. 42 : l'ordre de virement du titulaire du compte débité
     interdictions.refuser(u, e["tiers_id"])                          # art. 91 : pas d'ordre de virement d'un interdit judiciaire
     libelle = f"Virement du compte {e['numero']} au compte {r['numero']}"
-    return inserer(u, cle, "tontine_dav" if tontine else "compte_a_compte", date_op, libelle, m, e["devise"], compte_depot_id=e["id"], compte_depot_dest_id=r["id"],
-                   ordre_client=ordre)
+    return art163(u, inserer(u, cle, "tontine_dav" if tontine else "compte_a_compte", date_op, libelle, m, e["devise"], compte_depot_id=e["id"],
+                             compte_depot_dest_id=r["id"], ordre_client=ordre))
 
 
 def enregistrer_diverse(u, d) -> dict:
@@ -491,7 +497,7 @@ def enregistrer_mensuel(u, d) -> dict:
             raise ErreurMetier("Solde disponible insuffisant sur le compte de l'institution.")
     nom = titulaire(inst["tiers_id"])
     libelle = (f"Virement de salaire {nom}" if type_ == "domiciliation" else f"Prélèvement automatique {nom}") + f" ({len(l)} comptes)"
-    return inserer(u, cle, type_, jour_ouvert(u), libelle, total, inst["devise"], compte_depot_id=inst["id"], lignes=Jsonb(l), ordre_client=ordre)
+    return art163(u, inserer(u, cle, type_, jour_ouvert(u), libelle, total, inst["devise"], compte_depot_id=inst["id"], lignes=Jsonb(l), ordre_client=ordre))
 
 
 def salaire_personnel(u, d: dict, cle) -> dict:
@@ -540,6 +546,9 @@ def vue(o: dict) -> dict:
          "numeroClient": o["numero_client"] or "", "nomClient": o["nom_client"] or "",
          "donneurOrdre": json_lu(o.get("donneur_ordre")) or None, "beneficiaire": json_lu(o.get("beneficiaire")) or None,   # A12
          "agenceClient": valeur("select nom from agence where id = %s", (o["agence_client_id"],)) or "" if o["agence_client_id"] else ""}
+    if o["statut"] == "suspendue":                     # loi 22/068, art. 163 (registre T309)
+        from .gel import message_suspension
+        v["avertissement"] = message_suspension(o)
     # colonnes Debit et Crédit des listes : le sens du compte du client (virement : crédit ; prélèvement : débit), ou de l'opération diverse
     debit = t in ("prelevement", "domiciliation") or o["sens"] in ("DECAISSEMENT", "RETRAIT")
     credit = t in ("virement", "prelevement_auto", "salaire_personnel") or o["sens"] in ("ENCAISSEMENT", "DEPOT")
@@ -574,6 +583,9 @@ def faire_suivre(u, oid: int, etape: str, d=None) -> dict:
         raise ErreurMetier("Rien à viser." if etape == "visa" else "Rien à valider.")
     if o["saisi_par"] == u["id"]:
         raise ErreurMetier("Quatre yeux : " + ("pas de visa sur sa propre saisie." if etape == "visa" else "pas de validation sur sa propre saisie."))
+    from .gel import controler_virement
+    if controler_virement(u, "operation_comptable", oid):            # loi 22/068, art. 163 : une correspondance apparue depuis la saisie (registre T309)
+        return vue(une("select * from operation_comptable where id = %s", (oid,)))
     if etape == "visa":
         executer("update operation_comptable set statut = 'visee', vise_par = %s, vise_le = now() where id = %s", (u["id"], oid))
     else:
