@@ -7196,7 +7196,8 @@ const litigieux = {
   noterCriseEst(cid: number) {
     const u = exiger(), c = creditLitigieux(cid), d = jourDeblocage().date;
     if (c.criseEstLe) throw new ErreurMetier("Ce crédit est déjà noté : activités du client touchées par la crise sécuritaire à l'Est.");
-    if (etatCredit(c, d).joursRetard < 1) throw new ErreurMetier("Ce crédit n'est pas en souffrance : les mesures de l'Instr. BCC 44 portent sur les créances en souffrance (art. 3 et 4).");
+    if (etatCredit(c, d).joursRetard < 1 && !E.prorogations.some((x) => x.creditId === cid && x.date <= d) && !E.contentieux.some((x) => x.creditId === cid && !x.closLe))   // litigieux : impayé, prorogé ou contentieux (Instr. BCC 003, art. 4)
+      throw new ErreurMetier("Ce crédit n'est pas en souffrance : ni impayé, ni prorogé, ni contentieux ; les mesures de l'Instr. BCC 44 portent sur les créances en souffrance (art. 3 et 4).");
     c.criseEstLe = d; c.criseEstPar = u.id;
     enregistrer(); return litigieux.situation(cid);
   },

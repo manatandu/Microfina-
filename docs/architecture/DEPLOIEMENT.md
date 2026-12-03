@@ -92,7 +92,7 @@ python manage.py migrate
 ```
 
 ```bash
-python manage.py installer --nom "Dénomination de l'agrément" --sigle "SIGLE" --type coopec --agence-code 01 --agence-nom "Siège" --exercice 2027 --admin-login identifiant --admin-nom "Nom et prénoms"
+python manage.py installer --nom "Dénomination de l'agrément" --sigle "SIGLE" --type coopec --agence-code 01 --agence-nom "Siège" --exercice 2027 --province "Province du siège" --ville "Ville" --commune "Commune" --quartier "Quartier" --avenue "Avenue" --numero "N°" --admin-login identifiant --admin-nom "Nom et prénoms"
 ```
 
 ```bash

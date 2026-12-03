@@ -6837,6 +6837,27 @@ def test_crise_est(clients, journee):
     assert lignes_bd("select classe, jours_retard from balance_agee_ligne where credit_id = %s", (cid,)) == [("proroge", 40)]   # échéancier initial
 
 
+def test_crise_est_apres_prorogation(clients, journee):
+    """Instr. BCC 003, art. 4 : le crédit prorogé reste litigieux, même sans retard sur son échéancier reporté ; Instr. BCC 44, art. 4 (registre T373) :
+    la note « crise sécuritaire à l'Est » lui est permise, puis une seconde prorogation. La garde en base verrouille le crédit (prorogations simultanées)"""
+    from django.db import connection
+    agent = clients["agent"]
+    cid = credit_debloque(clients, journee)
+    with connection.cursor() as cur:                                     # première échéance en retard de 40 jours
+        cur.execute("update echeance set date_due = (date_due - %s * interval '1 day')::date where credit_id = %s",
+                    (ident("select (min(date_due) - date '2026-11-05') + 40 from echeance where credit_id = %s", (cid,)), cid))
+    pro = lambda mois: agent.post(f"/api/credit/litigieux/{cid}/prorogation", {"mois": mois, "motif": "Stock pillé", "demandeLe": "2026-11-04"}, **H)
+    s = pro(2).json()                                                    # 26/09 reporté au 26/11 : plus de retard sur l'échéancier reporté
+    assert s["joursRetard"] == 0 and s["echeances"][0]["date"] == "2026-11-26"
+    assert "une seule fois" in pro(1).json()["message"]
+    r = agent.post(f"/api/credit/litigieux/{cid}/crise-est", {}, **H)
+    assert r.status_code == 200, r.content
+    r = pro(1)                                                           # client touché : seconde prorogation acceptée
+    assert r.status_code == 200, r.content
+    assert [x["mois"] for x in r.json()["prorogations"]] == [2, 1]
+    assert "for update" in ident("select pg_get_functiondef('credit_prorogation_unique'::regproc)")
+
+
 def test_creances_restructurees(clients, journee):
     """Instr. BCC 44 (modification n°2), art. 6 (registre S93-5) : le portefeuille, Etat « Prorogé » à une date fixe, donne la liste des créances
     restructurées avec leur encours, même avec un dossier contentieux ouvert ; ni une prorogation postérieure à la date, ni un crédit passé en perte"""

@@ -11,6 +11,7 @@ from tests.test_tranche import FICHE, H, profiler, vider_journal_securite
 
 pytestmark = pytest.mark.django_db(transaction=False)
 INSTALLATION = {"nom": "Institution d'essai", "sigle": "IE", "type": "coopec", "agence_code": "01", "agence_nom": "Siège", "exercice": 2026,
+                "province": "Kinshasa", "ville": "Kinshasa", "commune": "Matete", "quartier": "Quartier du siège", "avenue": "Avenue d'essai", "numero": "1",
                 "admin_login": "admin.essai", "admin_nom": "Administrateur Essai"}
 
 
@@ -29,8 +30,20 @@ def test_installation_une_seule_fois_et_sans_donnees_fictives():
         call_command("installer", **{**INSTALLATION, "admin_login": " "})
     with pytest.raises(CommandError, match="sans espace"):
         call_command("installer", **{**INSTALLATION, "admin_login": "admin essai"})
+    # COOPEC : province du siège et adresse de l'agence jusqu'au quartier (Instr. BCC 41, art. 66 ; registre T375)
+    with pytest.raises(CommandError, match="À remplir : province du siège"):
+        call_command("installer", **{**INSTALLATION, "province": ""})
+    with pytest.raises(CommandError, match="quartier ou groupement de l'agence"):
+        call_command("installer", **{**INSTALLATION, "quartier": ""})
+    with pytest.raises(CommandError, match="inconnu"):
+        call_command("installer", **{**INSTALLATION, "province": "Kongo central"})
+    from noyau.installation import controler
+    sans = {"nom": "IMF d'essai", "profil": "societe_microfinance", "agenceCode": "01", "agenceNom": "Siège", "annee": 2026, "adminLogin": "a", "adminNom": "A"}
+    assert controler(sans)["province"] == ""                                 # une IMF : adresse facultative
     assert val("select count(*) from institution") == 0                       # un refus ne laisse rien
     call_command("installer", **INSTALLATION)
+    assert val("select province from institution") == "Kinshasa"
+    assert val("select concat_ws('|', province, ville, commune, quartier, rue, numero_rue) from agence") == "Kinshasa|Kinshasa|Matete|Quartier du siège|Avenue d'essai|1"
     assert val("select nom || '|' || profil || '|' || demonstration || '|' || mot_de_passe_jours from institution") == "Institution d'essai|coopec|false|90"
     with pytest.raises(CommandError, match="une installation par institution"):
         call_command("installer", **{**INSTALLATION, "nom": "Seconde"})

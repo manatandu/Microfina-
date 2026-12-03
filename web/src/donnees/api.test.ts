@@ -21,6 +21,7 @@ import { aujourdhui } from "../lib/dates";
 import { liasseClasseur } from "../lib/liasse";
 import { graine } from "./graine";
 import { fraisDuCout } from "../ecrans/ContratPret";
+import { mentionAgrement } from "../composants/Documents";
 import { enClair } from "../lib/enclair";
 import type { DepotTerme, Representant, Tiers } from "./types";
 import { totalComptage, type Comptage, type Devise } from "@design/montant.js";
@@ -3014,7 +3015,14 @@ describe("journée de guichet", () => {
     await connecter("jpmukendi");
     let i = (await api.societe.lire()).institution;
     expect([i.enDissolution, (await api.impressions.entete()).dissolution]).toEqual([false, false]);
-    i = (await api.societe.enregistrer({ ...i, agrement: "A-77" })).institution;
+    // Sans N° Agrément, la mention figure seule sur les documents (Instr. BCC 41, art. 61, al. 2)
+    i = (await api.societe.enregistrer({ ...i, agrement: "", enDissolution: true, ...autorisationBcc(92) })).institution;
+    const sans = await api.impressions.entete();
+    expect([sans.agrement, sans.dissolution, mentionAgrement(sans)]).toEqual(["", true, "En phase de dissolution"]);
+    expect([mentionAgrement({ agrement: "A-77", dissolution: true }), mentionAgrement({ agrement: "A-77" }), mentionAgrement({ agrement: "" })])
+      .toEqual(["Agrément BCC n° A-77, en phase de dissolution", "Agrément BCC n° A-77", ""]);
+    _etat().institution.enDissolution = false;
+    i = (await api.societe.enregistrer({ ...i, enDissolution: false, agrement: "A-77" })).institution;
     await expect(api.societe.enregistrer({ ...i, enDissolution: true })).rejects.toThrow("Dissolution volontaire : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5, 31 et 61).");
     expect((await api.societe.lire()).institution.enDissolution).toBe(false);
     expect((await api.societe.enregistrer({ ...i, enDissolution: true, ...autorisationBcc(93) })).institution.enDissolution).toBe(true);
@@ -4833,6 +4841,20 @@ describe("journée de guichet", () => {
     await api.balanceAgee.lancer({ date: j });
     const l = _etat().balancesAgees.find((x) => x.date === j)!.lignes.find((x) => x.creditId === cid)!;
     expect([l.classe, l.joursRetard, initiale < j]).toEqual(["proroge", 40, true]);   // retard compté sur l'échéancier d'avant la première prorogation
+  });
+
+  it("crise sécuritaire à l'Est : le crédit prorogé reste litigieux sans retard sur l'échéancier reporté, la note lui est permise puis une seconde prorogation (Instr. BCC 003, art. 4 ; Instr. BCC 44, art. 4 ; registre T373), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const j = (await api.journees.courante())!.date;
+    const c = _etat().credits.find((x) => x.id === cid)!;
+    const ecart = Math.round((Date.parse(`${c.echeancier[0]!.date}T00:00:00Z`) - Date.parse(`${j}T00:00:00Z`)) / 86400000) + 40;   // première échéance en retard de 40 jours
+    for (const e of c.echeancier) e.date = new Date(Date.parse(`${e.date}T00:00:00Z`) - ecart * 86400000).toISOString().slice(0, 10);
+    await connecter("bkasongo");
+    const s = await api.litigieux.proroger(cid, { mois: 2, motif: "Stock pillé", demandeLe: j });   // le report solde le retard
+    expect(s.joursRetard).toBe(0);
+    await expect(api.litigieux.proroger(cid, { mois: 1, motif: "x", demandeLe: j })).rejects.toThrow("une seule fois");
+    expect((await api.litigieux.noterCriseEst(cid)).criseEstLe).toBe(j);
+    expect((await api.litigieux.proroger(cid, { mois: 1, motif: "Stock pillé", demandeLe: j })).prorogations.map((x) => x.mois)).toEqual([2, 1]);
   });
 
   it("créances restructurées (Instr. BCC 44, art. 6 ; registre S93-5) : Etat « Prorogé » à une date fixe, avec l'encours, même avec un contentieux ouvert ; ni prorogation postérieure ni crédit soldé, comme le serveur", async () => {

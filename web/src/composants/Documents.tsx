@@ -15,6 +15,10 @@ export type Exemplaire = { exemplaire: number; duplicata: number; le: string; pa
 export type DocumentImprime = "recu" | "contrat_pret" | "reconnaissance_dette" | "convention" | "contrat_dat" | "avis_rupture" | "acte_engagement"
   | "lettre_inactivite" | "accuse_plainte" | "releve" | "demande_adhesion" | "bordereau_cheque" | "bordereau_encaissement" | "bordereau_banque" | "bordereau_virement";
 
+/** Le numéro d'agrément et, pendant la liquidation, la mention « en phase de dissolution », même sans numéro (Instr. BCC 41, art. 61, al. 2 ; registre T376) */
+export const mentionAgrement = (e: Pick<EnteteDoc, "agrement" | "dissolution">) =>
+  e.agrement ? (e.dissolution ? `Agrément BCC n° ${e.agrement}, en phase de dissolution` : `Agrément BCC n° ${e.agrement}`) : e.dissolution ? "En phase de dissolution" : "";
+
 /** L'institution qui remet le document : logo, nom, agence, adresse, agrément de la BCC */
 export function EnTeteDocument({ e, agence }: { e: EnteteDoc; agence?: string }) {
   return (
@@ -24,7 +28,7 @@ export function EnTeteDocument({ e, agence }: { e: EnteteDoc; agence?: string })
       {agence ? <span>Agence de {agence}</span> : null}
       <span>{[e.adresse, e.commune, e.ville].filter(Boolean).join(", ")}</span>
       <span>{[e.bp && `B.P. ${e.bp}`, e.telephone && `Tél. ${e.telephone}`].filter(Boolean).join(" · ")}</span>
-      {e.agrement ? <span>{e.dissolution ? `Agrément BCC n° ${e.agrement}, en phase de dissolution` : `Agrément BCC n° ${e.agrement}`}</span> : null}
+      {mentionAgrement(e) ? <span>{mentionAgrement(e)}</span> : null}
     </header>
   );
 }
@@ -48,7 +52,7 @@ export function PiedDocument({ e, children }: { e: EnteteDoc; children?: ReactNo
       <strong>{e.nom.toUpperCase()}</strong>
       <span>{[e.adresse, e.commune, e.ville, e.pays].filter(Boolean).join(", ")}</span>
       {contacts ? <span>{contacts}</span> : null}
-      <span>{[e.agrement && (e.dissolution ? `Agrément BCC n° ${e.agrement}, en phase de dissolution` : `Agrément BCC n° ${e.agrement}`), e.ifu && `N° impôt : ${e.ifu}`,
+      <span>{[mentionAgrement(e), e.ifu && `N° impôt : ${e.ifu}`,
         e.bp && `B.P. ${e.bp}`].filter(Boolean).join(" · ")}</span>
       {children}
     </footer>

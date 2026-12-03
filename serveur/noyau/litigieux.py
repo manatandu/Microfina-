@@ -136,8 +136,9 @@ def noter_crise_est(u, cid: int) -> dict:
     d = jour(u)
     if c["crise_est_le"]:
         raise ErreurMetier("Ce crédit est déjà noté : activités du client touchées par la crise sécuritaire à l'Est.")
-    if etat(c, d)["joursRetard"] < 1:
-        raise ErreurMetier("Ce crédit n'est pas en souffrance : les mesures de l'Instr. BCC 44 portent sur les créances en souffrance (art. 3 et 4).")
+    if (etat(c, d)["joursRetard"] < 1 and not valeur("select 1 from credit_prorogation where credit_id = %s and date_prorogation <= %s", (cid, d))
+            and not valeur("select 1 from credit_contentieux where credit_id = %s and clos_le is null", (cid,))):   # litigieux : impayé, prorogé ou contentieux (Instr. BCC 003, art. 4)
+        raise ErreurMetier("Ce crédit n'est pas en souffrance : ni impayé, ni prorogé, ni contentieux ; les mesures de l'Instr. BCC 44 portent sur les créances en souffrance (art. 3 et 4).")
     executer("update credit set crise_est_le = %s, crise_est_par = %s where id = %s", (d, u["id"], cid))
     return situation(u, cid)
 
@@ -147,7 +148,9 @@ def proroger(u, cid: int, p) -> dict:
     Une seule fois (Instr. BCC 003, art. 5, al. 2), sauf pour le crédit noté « crise sécuritaire à l'Est » (Instr. BCC 44, art. 4, 5 et 14)"""
     exiger(u)
     p = p if isinstance(p, dict) else {}
-    c = credit(u, cid)
+    c = une("select * from credit where id = %s and institution_id = %s for update", (cid, u["institution_id"]))   # deux prorogations simultanées : la seconde attend
+    if not c or c["statut"] != "debloque":
+        raise ErreurMetier("Choisir un crédit débloqué, en cours de remboursement.")
     d = jour(u)
     if not c["crise_est_le"] and valeur("select 1 from credit_prorogation where credit_id = %s", (cid,)):
         raise ErreurMetier("Ce crédit a déjà été prorogé : la prorogation n'est autorisée qu'une seule fois (Instr. BCC 003, art. 5, al. 2).")

@@ -18,11 +18,14 @@ LOGIN_SYSTEME = "installation"      # compte technique sans aucun droit (ARCHITE
 
 def controler(d: dict) -> dict:
     t = lambda k: d.get(k).strip() if isinstance(d.get(k), str) else ""
-    v = {k: t(k) for k in ("nom", "sigle", "profil", "agenceCode", "agenceNom", "fuseau", "adminLogin", "adminNom")}
+    v = {k: t(k) for k in ("nom", "sigle", "profil", "agenceCode", "agenceNom", "fuseau", "adminLogin", "adminNom",
+                           "province", "ville", "commune", "quartier", "rue", "numeroRue")}
     v["fuseau"] = v["fuseau"] or PAR_DEFAUT
-    manque = [n for n, k in (("nom de l'institution", "nom"), ("type d'institution", "profil"), ("code de l'agence", "agenceCode"),
-                             ("nom de l'agence", "agenceNom"), ("identifiant de l'administrateur", "adminLogin"),
-                             ("nom et prénoms de l'administrateur", "adminNom")) if not v[k]]
+    champs = [("nom de l'institution", "nom"), ("type d'institution", "profil"), ("code de l'agence", "agenceCode"), ("nom de l'agence", "agenceNom")]
+    if v["profil"] in ("coopec", "faitiere"):      # Instr. BCC 41, art. 66 : la province du siège borne la zone d'intervention (registre T375)
+        champs += [("province du siège", "province"), ("ville ou territoire de l'agence", "ville"), ("commune, secteur ou chefferie de l'agence", "commune"),
+                   ("quartier ou groupement de l'agence", "quartier")]
+    manque = [n for n, k in (*champs, ("identifiant de l'administrateur", "adminLogin"), ("nom et prénoms de l'administrateur", "adminNom")) if not v[k]]
     if manque:
         raise ErreurMetier("À remplir : " + ", ".join(manque) + ".")
     if v["profil"] not in PROFILS:
@@ -66,10 +69,21 @@ def installer(d: dict) -> dict:
                     types[x] = valeur("insert into type_monnaie (libelle) values (%s) returning id", (f"Billet de {x}",))
                 executer("insert into coupure (devise, valeur, nature, type_id) values (%s, %s, 'billet', %s)", (dev, x * 100, types[x]))
 
-    ins = valeur("insert into institution (nom, sigle, profil, pays) values (%s, %s, %s, 'République démocratique du Congo') returning id",
-                 (v["nom"], v["sigle"] or None, v["profil"]))
-    ag = valeur("insert into agence (institution_id, code, nom, fuseau, jours_travail) values (%s, %s, %s, %s, '{t,t,t,t,t,t,t}') returning id",
-                (ins, v["agenceCode"], v["agenceNom"], v["fuseau"]))
+    # Adresse de la première agence, la même que partout (registre T41) ; COOPEC et faîtière : province du siège, et agence jusqu'au quartier
+    # (Instr. BCC 41, art. 66 ; registre T375). Un quartier absent de la Localisation la rejoint, comme depuis la fiche du membre
+    from .adresse import PAYS_DEFAUT, controler as controler_adresse, ids_lieu
+    adr = {"pays": PAYS_DEFAUT if any(v[k] for k in ("province", "ville", "commune", "quartier")) else "", **{k: v[k] for k in ("province", "ville", "commune", "quartier", "rue", "numeroRue")}}
+    parents = ids_lieu(PAYS_DEFAUT, v["province"], v["ville"], v["commune"]) if v["province"] and v["ville"] and v["commune"] else []
+    if v["quartier"] and parents and not valeur("select 1 from localite where niveau = 'quartier' and parent_id = any(%s) and lower(nom) = lower(%s) and actif", (parents, v["quartier"])):
+        executer("insert into localite (parent_id, niveau, nom, nature) values (%s, 'quartier', %s, '')",
+                 (valeur("select id from localite where id = any(%s) order by case nature when 'Commune' then 0 else 1 end, id limit 1", (parents,)), v["quartier"]))
+    controler_adresse(lambda k: adr.get(k, ""), requis=v["profil"] in ("coopec", "faitiere"), quoi="Adresse de l'agence")
+
+    ins = valeur("insert into institution (nom, sigle, profil, pays, province) values (%s, %s, %s, 'République démocratique du Congo', %s) returning id",
+                 (v["nom"], v["sigle"] or None, v["profil"], v["province"]))
+    ag = valeur("""insert into agence (institution_id, code, nom, fuseau, jours_travail, pays, province, ville, commune, quartier, rue, numero_rue)
+                   values (%s, %s, %s, %s, '{t,t,t,t,t,t,t}', %s, %s, %s, %s, %s, %s, %s) returning id""",
+                (ins, v["agenceCode"], v["agenceNom"], v["fuseau"], *adr.values()))
 
     # Listes de la fiche du membre
     liste = lambda nom, valeurs: [executer("insert into liste_reference (institution_id, liste, code, libelle) values (%s, %s, %s, %s)", (ins, nom, c, l))
