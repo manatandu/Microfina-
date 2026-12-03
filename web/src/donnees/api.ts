@@ -2792,7 +2792,7 @@ const blocages = {
     if (!c) throw new ErreurMetier("À remplir : compte.");
     if (c.closLe) throw new ErreurMetier("Ce compte n'est pas ouvert.");
     const motif = (d.motif ?? "").trim(), tout = !!d.bloquerCompte, montant = !!d.bloquerMontant, saisie = !!d.saisieArret, reference = (d.reference ?? "").trim();
-    if (Number(tout) + Number(montant) + Number(saisie) !== 1) throw new ErreurMetier("Choisir Tout le compte, Un montant ou Saisie-arrêt.");
+    if (Number(tout) + Number(montant) + Number(saisie) !== 1) throw new ErreurMetier("Choisir Tout le compte, Un montant ou Saisie-arrêt ou avis à tiers détenteur.");
     if (saisie && !reference) throw new ErreurMetier("À remplir : Référence de la décision.");
     if (!motif) throw new ErreurMetier("À remplir : Motif.");
     const e = blocages.etat(c.id);
@@ -6190,7 +6190,10 @@ const atypiques = {
   rapport(du: string, au: string) { return { entete: enteteDocument(), du, au, operations: atypiques.alertes(du, au, "atypique") }; },
 };
 // Écart E06 : Centrale des incidents de paiement (Instr. BCC 52, art. 10 à 15). Mêmes règles que noyau/cip.py.
-const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de compte", cloture_compte: "Clôture de compte", nouveau_client: "Nouveau client", modification_client: "Client modifié" };
+const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de compte", cloture_compte: "Clôture de compte", nouveau_client: "Nouveau client", modification_client: "Client modifié",
+  saisie_blocage: "Saisie, blocage ou avis à tiers détenteur" };
+/** Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur ; les blocages en garantie d'un crédit ou d'un engagement par signature n'entrent pas (comme cip.HORS_GARANTIE) */
+const horsGarantie = (b: Blocage) => b.garantieDe == null && !(E.engagementsSignature ?? []).some((e) => e.blocageId === b.id || (e.compteGarantiId === b.compteId && b.motif === `Garantie de l'engagement par signature ${e.reference}`));
 /** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) */
 function echeanceCip(iso: string) {
   const feries = new Set((E.feries ?? []).map((x) => x.date)), d = new Date(`${iso}T00:00:00Z`); let n = 0;
@@ -6198,8 +6201,11 @@ function echeanceCip(iso: string) {
   return d.toISOString().slice(0, 10);
 }
 function evenementsCip() {
-  const ev: { type: string; objetId: number; date: string; tiersId: number; compte: string; produit: string; devise: string }[] = [];
+  const ev: { type: string; objetId: number; date: string; tiersId: number; compte: string; produit: string; devise: string; mesure?: string }[] = [];
   for (const c of E.comptes) if (c.ouvertLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "ouverture_compte", objetId: c.id, date: c.ouvertLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise }); }
+  for (const c of E.comptes) if (c.closLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "cloture_compte", objetId: c.id, date: c.closLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise }); }
+  for (const b of E.blocages) if (horsGarantie(b)) { const c = E.comptes.find((x) => x.id === b.compteId)!; const p = E.produits.find((x) => x.id === c.produitId);
+    ev.push({ type: "saisie_blocage", objetId: b.id, date: b.debut.slice(0, 10), tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise, mesure: b.saisieReference ? `${b.saisieReference} : ${b.motif}` : b.motif }); }
   for (const t of E.tiers) if (t.dateVisa) ev.push({ type: "nouveau_client", objetId: t.id, date: t.dateVisa, tiersId: t.id, compte: "", produit: "", devise: "" });
   for (const m of E.modifications) if (m.valideLe) ev.push({ type: "modification_client", objetId: m.id, date: m.valideLe, tiersId: m.tiersId, compte: "", produit: "", devise: "" });
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
@@ -6214,9 +6220,9 @@ const cip = {
     return evenementsCip().filter((e) => e.date >= du && e.date <= au).flatMap((e) => {
       const dc = E.declarationsCip.find((x) => x.type === e.type && x.objetId === e.objetId);
       if ((statut === "declare" && !dc) || (statut === "a_declarer" && dc)) return [];
-      const t = E.tiers.find((x) => x.id === e.tiersId)!; const ech = echeanceCip(e.date);
+      const t = E.tiers.find((x) => x.id === e.tiersId)!; const ech = e.type === "saisie_blocage" ? e.date : echeanceCip(e.date);   // « immédiatement » (loi 18/019, art. 78, al. 3)
       return [{ type: e.type, typeLibelle: TYPES_CIP[e.type]!, objetId: e.objetId, date: e.date, echeance: ech, enRetard: !dc && jour > ech, tiersId: t.id, membre: t.numero,
-        client: titulaire(t), categorie: CATEGORIES_CIP[t.type]!, compte: e.compte, produit: e.produit, devise: e.devise, icu: t.icu ?? "", declareLe: dc?.declareLe ?? "", reference: dc?.reference ?? "",
+        client: titulaire(t), categorie: CATEGORIES_CIP[t.type]!, compte: e.compte, produit: e.produit, devise: e.devise, mesure: e.mesure ?? "", icu: t.icu ?? "", declareLe: dc?.declareLe ?? "", reference: dc?.reference ?? "",
         ...(() => { const cs = e.type === "ouverture_compte" ? (E.consultationsSrcc ?? []).find((x) => x.compteId === e.objetId) : undefined; return { consulteLe: cs?.consulteLe ?? "", reponseSrcc: cs?.reponse ?? "" }; })() }];
     });
   },

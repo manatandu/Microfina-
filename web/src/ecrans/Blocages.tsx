@@ -76,7 +76,7 @@ export default function BlocageCompte() {
             <div className="ligne-champ" role="radiogroup" aria-label="Bloquer">
               <label className="case"><input type="radio" name="bloquer" checked={f.tout} onChange={() => setF({ ...f, tout: true, montantCoche: false, saisie: false })} /><span>Tout le compte</span></label>
               <label className="case"><input type="radio" name="bloquer" checked={f.montantCoche} onChange={() => setF({ ...f, montantCoche: true, tout: false, saisie: false })} /><span>Un montant</span></label>
-              <label className="case"><input type="radio" name="bloquer" checked={f.saisie} onChange={() => setF({ ...f, saisie: true, tout: false, montantCoche: false })} /><span>Saisie-arrêt</span></label>
+              <label className="case"><input type="radio" name="bloquer" checked={f.saisie} onChange={() => setF({ ...f, saisie: true, tout: false, montantCoche: false })} /><span>Saisie-arrêt ou avis à tiers détenteur</span></label>
             </div>
             {(f.montantCoche || f.saisie) && <Champ libelle={f.saisie ? "Montant saisi : *" : "Montant à bloquer :"}>{(pp) => <input {...pp} className="saisie montant" inputMode="decimal" autoComplete="off" value={f.montant} onChange={(ev) => setF({ ...f, montant: ev.target.value })} />}</Champ>}
             {f.saisie && <Champ libelle="Référence de la décision : *">{(pp) => <input {...pp} className="saisie" value={f.reference} onChange={(ev) => setF({ ...f, reference: ev.target.value })} />}</Champ>}

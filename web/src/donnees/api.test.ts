@@ -1620,6 +1620,12 @@ describe("journée de guichet", () => {
     expect((await api.tiers.comptes(1)).find((c) => c.id === usd.id)!.disponible).toBe(solde - 100000);
     e = await api.blocages.bloquer({ compteId: usd.id, bloquerCompte: true, motif: "Décision de justice" });
     expect([e.compteBloque, e.montantBloque, e.epargneLibre]).toEqual([true, solde, 0]);
+    // Loi 18/019, art. 78, al. 3, 2° : les blocages se déclarent immédiatement à la BCC (CIP) ; en retard dès le lendemain sans déclaration
+    const ids = Object.fromEntries(e.historique.map((b) => [b.action, b.id]));
+    _etat().blocages.find((b) => b.id === ids["Bloqué Montant"])!.debut = "2026-11-04";
+    const cipB = (await api.conformite.cip("2026-11-01", "2026-11-30")).filter((x) => x.type === "saisie_blocage");
+    expect([ids["Bloqué Montant"], ids["Bloquer compte"]].map((i) => { const x = cipB.find((y) => y.objetId === i)!; return [x.date, x.echeance, x.enRetard, x.mesure, x.compte]; }))
+      .toEqual([["2026-11-04", "2026-11-04", true, "Litige", "0412-000318-01"], ["2026-11-05", "2026-11-05", false, "Décision de justice", "0412-000318-01"]]);
     await connecter("engalula");
     await expect(api.guichet.retrait({ cle: cle(), compteId: usd.id, montant: 100, coupures: { 1: 1 } })).rejects.toThrow("disponible");
     await connecter("jpmukendi");
@@ -1642,6 +1648,14 @@ describe("journée de guichet", () => {
     expect([e.solde, e.montantBloque, e.epargneLibre, au361()]).toEqual([solde - 50000, 0, solde - 50000, 50000]);
     const s = e.historique.find((b) => b.action === "Saisie-arrêt")!;
     expect([s.reference, s.saisie, s.enCours]).toEqual(["RC 1234", true, true]);
+    // Loi 18/019, art. 78, al. 3, 2° et 3° : saisie ou avis à tiers détenteur déclaré immédiatement à la BCC (CIP)
+    const x = (await api.conformite.cip("2026-11-01", "2026-11-30")).find((y) => y.type === "saisie_blocage" && y.objetId === s.id)!;
+    expect([x.typeLibelle, x.date, x.echeance, x.enRetard, x.mesure]).toEqual(["Saisie, blocage ou avis à tiers détenteur", "2026-11-05", "2026-11-05", false, "RC 1234 : Créance civile"]);
+    const ev = [{ type: "saisie_blocage", objetId: s.id }];
+    await expect(api.conformite.declarerCip({ evenements: ev, date: "2026-11-04", reference: "CIP-S1" })).rejects.toThrow("précède");
+    await api.conformite.declarerCip({ evenements: ev, date: "2026-11-05", reference: "CIP-S1" });
+    expect((await api.conformite.cip("2026-11-01", "2026-11-30", "declare")).filter((y) => y.type === "saisie_blocage").map((y) => y.reference)).toEqual(["CIP-S1"]);
+    await expect(api.blocages.bloquer({ compteId: usd.id, motif: "x" })).rejects.toThrow("Choisir Tout le compte, Un montant ou Saisie-arrêt ou avis à tiers détenteur.");
     e = await api.blocages.debloquer(s.id, { motif: "Mainlevée du tribunal" });
     expect([e.solde, e.epargneLibre, au361()]).toEqual([solde, solde, 0]);
   });
@@ -2790,6 +2804,10 @@ describe("journée de guichet", () => {
     const net = (await api.deblocage.detail(cid)).retenues.net, s = (await api.caisses.duCaissier())!;
     await api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: billets(await api.caisses.theorique(s.id, "CDF"), net) });
     expect(await cr("blocage_garantie")).toEqual([["Épargne bloquée en garantie", "2026-11-05", 10000000]]);
+    await connecter("jpmukendi");   // une sûreté n'est pas une mesure conservatoire (loi 18/019, art. 78) : pas de déclaration à la CIP
+    expect((await api.conformite.cip("2000-01-01", "2099-12-31")).filter((x) => x.type === "saisie_blocage")).toEqual([]);
+    const gar = E.blocages.find((b) => b.garantieDe === cid)!;
+    await expect(api.conformite.declarerCip({ evenements: [{ type: "saisie_blocage", objetId: gar.id }], date: "2026-11-05", reference: "X" })).rejects.toThrow("Événement inconnu.");
     await connecter("bkasongo");
     await api.garanties.liberer(E.garanties[0]!.id, { montant: 400000 });
     expect(await cr("liberation_garantie")).toEqual([["Garantie libérée", "2026-11-05", 400000]]);

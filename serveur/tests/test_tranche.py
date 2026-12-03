@@ -2453,6 +2453,11 @@ def test_garanties(clients, journee):
     assert (l[0]["numeroMembre"], l[0]["numeroCredit"], l[0]["ajoute"], l[0]["libere"], l[0]["reste"]) == ("0412-000319", "0412/L001/00001", 1000000, 1000000, 0)
     assert balance_equilibree(agent)
     assert clients["caisse"].post(f"/api/credit/garanties/{cid}/ajout", base, **H).status_code == 403
+    # Une sûreté n'est pas une mesure conservatoire (loi 18/019, art. 78) : les blocages en garantie du crédit ne vont pas à la CIP
+    garantis = {r[0] for r in lignes_bd("select id from blocage where garantie_de = %s", (cid,))}
+    assert garantis and not garantis & {x["objetId"] for x in clients["chef"].get("/api/conformite/cip?du=2000-01-01&au=2099-12-31", **H).json() if x["type"] == "saisie_blocage"}
+    r = clients["chef"].post("/api/conformite/cip/declarations", {"evenements": [{"type": "saisie_blocage", "objetId": min(garantis)}], "date": "2026-11-05", "reference": "X"}, **H)
+    assert r.status_code == 422 and r.json()["message"] == "Événement inconnu."
 
 
 def test_nantissement_materiel(clients, journee):
@@ -4011,6 +4016,14 @@ def test_blocage_compte_et_montant(clients, journee):
     assert next(c for c in caisse.get(f"/api/tiers/{T('0412-000318')}/comptes").json() if c["id"] == usd)["disponible"] == solde - 100000
     e = chef.post("/api/epargne/blocages", {"compteId": usd, "bloquerCompte": True, "motif": "Décision de justice"}, **H).json()
     assert (e["compteBloque"], e["montantBloque"], e["epargneLibre"]) == (True, solde, 0)
+    # Loi 18/019, art. 78, al. 3, 2° : les blocages se déclarent immédiatement à la BCC (CIP) ; en retard dès le lendemain sans déclaration
+    from noyau.bd import executer
+    ids = {b["action"]: b["id"] for b in e["historique"]}
+    executer("update blocage set debut = '2026-11-04 10:00+01' where id = %s", (ids["Bloqué Montant"],))
+    executer("update blocage set debut = '2026-11-05 10:00+01' where id = %s", (ids["Bloquer compte"],))
+    cip = {x["objetId"]: x for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if x["type"] == "saisie_blocage"}
+    assert [(cip[i]["date"], cip[i]["echeance"], cip[i]["enRetard"], cip[i]["mesure"], cip[i]["compte"]) for i in (ids["Bloqué Montant"], ids["Bloquer compte"])] == \
+        [("2026-11-04", "2026-11-04", True, "Litige", "0412-000318-01"), ("2026-11-05", "2026-11-05", False, "Décision de justice", "0412-000318-01")]
     r = caisse.post("/api/guichet/retraits", {"cle": cle(), "compteId": usd, "montant": 100, "coupures": {"1": 1}}, **H)
     assert r.status_code == 422 and "disponible" in r.json()["message"]
     assert "déjà bloqué" in refus({"bloquerCompte": True, "motif": "x"})
@@ -4041,6 +4054,16 @@ def test_saisie_arret(clients, journee):
     assert (e["solde"], e["montantBloque"], e["epargneLibre"], au_361()) == (solde - 50000, 0, solde - 50000, 50000)
     s = next(b for b in e["historique"] if b["action"] == "Saisie-arrêt")
     assert (s["reference"], s["saisie"], s["enCours"], s["montant"]) == ("RC 1234", True, True, 50000)
+    # Loi 18/019, art. 78, al. 3, 2° et 3° : saisie ou avis à tiers détenteur déclaré immédiatement à la BCC (CIP)
+    from noyau.bd import executer
+    executer("update blocage set debut = '2026-11-05 10:00+01' where id = %s", (s["id"],))
+    x = next(x for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if x["type"] == "saisie_blocage" and x["objetId"] == s["id"])
+    assert (x["typeLibelle"], x["date"], x["echeance"], x["enRetard"], x["mesure"]) == ("Saisie, blocage ou avis à tiers détenteur", "2026-11-05", "2026-11-05", False, "RC 1234 : Créance civile")
+    ev = [{"type": "saisie_blocage", "objetId": s["id"]}]
+    assert "précède" in chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-04", "reference": "CIP-S1"}, **H).json()["message"]
+    assert chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-05", "reference": "CIP-S1"}, **H).status_code == 200
+    assert [x["reference"] for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30&statut=declare", **H).json() if x["type"] == "saisie_blocage"] == ["CIP-S1"]
+    assert chef.post("/api/epargne/blocages", {"compteId": usd, "motif": "x"}, **H).json()["message"] == "Choisir Tout le compte, Un montant ou Saisie-arrêt ou avis à tiers détenteur."
     assert next(c for c in caisse.get(f"/api/tiers/{T('0412-000318')}/comptes").json() if c["id"] == usd)["disponible"] == solde - 50000
     e = chef.post(f"/api/epargne/blocages/{s['id']}/deblocage", {"motif": "Mainlevée du tribunal"}, **H).json()
     assert (e["solde"], e["epargneLibre"], au_361()) == (solde, solde, 0)
@@ -4472,6 +4495,7 @@ def test_engagement_signature(clients, journee):
     assert "déjà utilisée" in refus(base)
     assert [(x["typeLibelle"], x["reference"], x["montant"]) for x in chef.get("/api/conformite/centrale-risques?du=2026-11-05&au=2026-11-05", **H).json()
             if x["type"] == "blocage_garantie"] == [("Épargne bloquée en garantie", "ES-001", 200000)]        # sûreté de l'engagement (registre T274)
+    assert [x for x in chef.get("/api/conformite/cip?du=2000-01-01&au=2099-12-31", **H).json() if x["type"] == "saisie_blocage"] == []   # pas une mesure conservatoire (loi 18/019, art. 78)
     assert [x["reference"] for x in agent.get("/api/credit/engagements", **H).json()] == ["ES-001"]
     from noyau.dossiers import encours
     assert encours({"institution_id": ident("select institution_id from tiers where id = %s", (k,)), "agence_id": ident("select id from agence limit 1")}, [k]) >= 50000000

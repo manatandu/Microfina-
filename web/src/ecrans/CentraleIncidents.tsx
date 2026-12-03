@@ -45,8 +45,8 @@ export default function CentraleIncidents() {
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
   }
-  const exporter = () => exporterExcel("declarations-cip", ["Événement", "Date", "Échéance", "N° client", "Client", "Catégorie", "ICU", "Compte", "Produit", "Devise", "SRCC consulté le", "Réponse du SRCC", "Déclaré le", "Référence"],
-    lignes.map((e) => [e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.categorie, e.icu, e.compte, e.produit, e.devise, fr(e.consulteLe), e.reponseSrcc, fr(e.declareLe), e.reference]));
+  const exporter = () => exporterExcel("declarations-cip", ["Événement", "Date", "Échéance", "N° client", "Client", "Catégorie", "ICU", "Compte", "Produit", "Devise", "Mesure", "SRCC consulté le", "Réponse du SRCC", "Déclaré le", "Référence"],
+    lignes.map((e) => [e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.categorie, e.icu, e.compte, e.produit, e.devise, e.mesure, fr(e.consulteLe), e.reponseSrcc, fr(e.declareLe), e.reference]));
   return (
     <>
       
@@ -57,11 +57,11 @@ export default function CentraleIncidents() {
           <ChampDate libelle="Du" valeur={debut} onChange={setDu} />
           <ChampDate libelle="Au" valeur={fin} onChange={setAu} />
         </div>
-        <Paginee lignes={lignes} colonnes={(e) => [null, e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.icu, e.compte, e.devise, e.consulteLe ? `${fr(e.consulteLe)} ${e.reponseSrcc}` : "", fr(e.declareLe), e.reference]}>{(visibles) => (<div className="defile-x"><table className="grille">
+        <Paginee lignes={lignes} colonnes={(e) => [null, e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.icu, e.compte, e.devise, e.mesure, e.consulteLe ? `${fr(e.consulteLe)} ${e.reponseSrcc}` : "", fr(e.declareLe), e.reference]}>{(visibles) => (<div className="defile-x"><table className="grille">
           <thead><tr><th scope="col"><span className="sr-only">Choisir</span></th><th scope="col">Événement</th><th scope="col">Date</th><th scope="col">Échéance</th><th scope="col">N° client</th>
-            <th scope="col">Client</th><th scope="col">ICU</th><th scope="col">Compte</th><th scope="col">Devise</th><th scope="col">SRCC consulté</th><th scope="col">Déclaré le</th><th scope="col">Référence</th></tr><LigneFiltres titres={[null, "Événement", "Date", "Échéance", "N° client", "Client", "ICU", "Compte", "Devise", "SRCC consulté", "Déclaré le", "Référence"]} /></thead>
+            <th scope="col">Client</th><th scope="col">ICU</th><th scope="col">Compte</th><th scope="col">Devise</th><th scope="col">Mesure</th><th scope="col">SRCC consulté</th><th scope="col">Déclaré le</th><th scope="col">Référence</th></tr><LigneFiltres titres={[null, "Événement", "Date", "Échéance", "N° client", "Client", "ICU", "Compte", "Devise", "Mesure", "SRCC consulté", "Déclaré le", "Référence"]} /></thead>
           <tbody>
-            {visibles.length === 0 && <tr><td colSpan={12}>Aucune ligne.</td></tr>}
+            {visibles.length === 0 && <tr><td colSpan={13}>Aucune ligne.</td></tr>}
             {visibles.map((e) => (
               <tr key={cleDe(e)}>
                 <td>{!e.declareLe && <input type="checkbox" aria-label={`Choisir : ${e.typeLibelle} ${e.compte || e.membre}`} checked={choisis.has(cleDe(e))} onChange={() => basculer(e)} />}</td>
@@ -69,7 +69,7 @@ export default function CentraleIncidents() {
                 <td className="chiffres">{fr(e.echeance)}{e.enRetard ? <strong> · en retard</strong> : ""}</td>
                 <td className="chiffres">{e.membre}</td><td>{e.client}</td>
                 <td className="chiffres">{e.icu}</td>
-                <td className="chiffres">{e.compte}</td><td>{e.devise}</td>
+                <td className="chiffres">{e.compte}</td><td>{e.devise}</td><td>{e.mesure}</td>
                 <td className="chiffres">{e.type !== "ouverture_compte" ? "" : e.consulteLe ? `${fr(e.consulteLe)} · ${e.reponseSrcc}`
                   : <button className="bouton secondaire petit" type="button" aria-label={`Noter la consultation : ${e.compte}`} onClick={() => setConsultation({ e, date: "", reference: "" })}>Noter</button>}</td>
                 <td className="chiffres">{fr(e.declareLe)}</td><td className="chiffres">{e.reference}</td>

@@ -1113,7 +1113,7 @@ const OUT = process.argv[2];
   await p.getByRole('button', { name: 'Voir historique des actions' }).click(); const hist = p.getByRole('dialog', { name: 'Historique des actions' });
   await hist.getByRole('cell', { name: 'Litige réglé' }).waitFor(); await etape('06c33-deblocage'); await hist.getByRole('button', { name: 'Fermer' }).click();
   // Saisie-arrêt (PCCI, compte 36 ; 361 Comptes bloqués (Saisie arrêt) ; registre T245) : la somme passe au 361 avec la référence ; la mainlevée la rend
-  await p.getByLabel('Saisie-arrêt').check(); await p.getByLabel('Montant saisi : *').fill('50'); await p.getByLabel('Référence de la décision : *').fill('RC 1234');
+  await p.getByLabel('Saisie-arrêt ou avis à tiers détenteur').check(); await p.getByLabel('Montant saisi : *').fill('50'); await p.getByLabel('Référence de la décision : *').fill('RC 1234');
   await p.getByLabel('Motif : *').fill('Créance civile'); await p.getByRole('button', { name: 'Enregistrer' }).click(); await oui();
   await p.getByRole('cell', { name: 'Saisie-arrêt RC 1234 : Créance civile' }).waitFor(); await etape('06c34-saisie-arret');
   await p.getByRole('button', { name: 'Débloquer : Créance civile' }).click();

@@ -56,7 +56,7 @@ def bloquer(u, d) -> dict:
     motif = texte(d, "motif")
     tout, montant, saisie = bool((d or {}).get("bloquerCompte")), bool((d or {}).get("bloquerMontant")), bool((d or {}).get("saisieArret"))
     if tout + montant + saisie != 1:
-        raise ErreurMetier("Choisir Tout le compte, Un montant ou Saisie-arrêt.")
+        raise ErreurMetier("Choisir Tout le compte, Un montant ou Saisie-arrêt ou avis à tiers détenteur.")
     reference = texte(d, "reference")
     if saisie and not reference:
         raise ErreurMetier("À remplir : Référence de la décision.")
