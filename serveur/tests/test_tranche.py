@@ -2071,6 +2071,12 @@ def test_deblocage_caisse(clients, journee):
         r = c.post(route, corps or {}, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
     assert "billetage" in refus(caisse, f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": {}})   # plus d'étape « Encaisser frais » au guichet (plan 4.7)
     assert "Droit manquant" in refus(agent, f"/api/credit/deblocage/{cid}/frais")
+    # Mise à l'index après le visa : ni frais ni déblocage (Instr. BCC 13, art. 7 a ; registre CR-9)
+    k318 = T("0412-000318")
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": k318, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/11"}, **H).status_code == 200
+    assert "liste rouge" in refus(caisse, f"/api/credit/deblocage/{cid}/frais")
+    assert "liste rouge" in refus(caisse, f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": {"500": 1}})
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": k318, "motif": "Levée"}, **H).status_code == 200
     assert caisse.post(f"/api/credit/deblocage/{cid}/frais", **H).json()["fraisEncaisses"] is True
     stock = caisse.get(f"/api/caisses/{s['id']}/theorique?devise=CDF", **H).json()
     cp, reste = {}, 990000                                              # coupures en unités, montants en centimes
@@ -2115,6 +2121,13 @@ def test_deblocage_banque(clients, journee):
     cid = credit_vise(clients)
     def refus(corps):
         r = compta.post(f"/api/banque/deblocage/{cid}", corps, **H); assert r.status_code in (403, 422), r.content; return r.json()["message"]
+    # Dirigeant ou associé d'une société mise à l'index, reconnu par sa pièce : pas de déblocage (Instr. BCC 13, art. 7 b ; registre S97-4)
+    agent, soc = clients["agent"], T("0412-000320")
+    piece = ident("select piece_numero from tiers_personne where tiers_id = %s", (T("0412-000318"),))
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": soc, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/12",
+                                                         "personnesVisees": [{"nom": "Kalala", "piece": piece}]}, **H).status_code == 200
+    assert "dirigeant ou associé" in refus({"cheque": "0000001"})
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": soc, "motif": "Levée"}, **H).status_code == 200
     assert "Banque et Compte" in refus({"cheque": "0000001"})          # plus d'étape « Prélever les frais » (plan d'allègement, point 6.7)
     assert "devise du crédit" in refus({"compteBancaireId": ids["R-USD-1"], "cheque": "0000001"})
     assert "N° chèque" in refus({"compteBancaireId": ids["R-CDF-1"], "cheque": " "})
@@ -2222,6 +2235,11 @@ def test_deblocage_epargne(clients, journee):
     solde = lambda: next(x for x in compta.get(f"/api/credit/remboursement/comptes/{tid}", **H).json() if x["numero"] == d["comptePositionnement"])
     k, avant = solde()["id"], solde()["solde"]
     assert caisse.post(f"/api/comptabilite/deblocage/{cid}", {}, **H).status_code == 403
+    agent = clients["agent"]                                            # mise à l'index : pas de déblocage (Instr. BCC 13, art. 7 a ; registre CR-9)
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": tid, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/13"}, **H).status_code == 200
+    r = compta.post(f"/api/comptabilite/deblocage/{cid}", {}, **H)
+    assert r.status_code == 422 and "liste rouge" in r.json()["message"], r.content
+    assert agent.post("/api/credit/liste-rouge/retrait", {"tiersId": tid, "motif": "Levée"}, **H).status_code == 200
     x = par_la_file(clients, compta.post(f"/api/comptabilite/deblocage/{cid}", {}, **H))        # un seul Débloquer (plan 6.7)
     assert (x["statut"], x["compteCredite"], "OD" in x["piece"]) == ("debloque", d["comptePositionnement"], True)
     assert ident("select mode_deblocage from credit where id = %s", (cid,)) == "epargne"

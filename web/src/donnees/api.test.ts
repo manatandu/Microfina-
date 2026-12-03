@@ -2481,6 +2481,20 @@ describe("journée de guichet", () => {
     expect([d.fraisEncaisses, d.retenues.net, d.retenues.epargneObligatoire]).toEqual([false, 99000000, 10000000]);   // comme le serveur
     expect(d.echeancierDeblocage[0]!.date > "2026-11-05").toBe(true);
     await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: {} })).rejects.toThrow("billetage");   // plus d'étape « Encaisser frais » (plan 4.7)
+    // Mise à l'index après le visa, du client ou d'une société dont il est associé : pas de déblocage (Instr. BCC 13, art. 7 a et b ; CR-9), comme le serveur
+    await connecter("bkasongo");
+    await api.listeRouge.ajouter({ tiersId: 1, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/11" });
+    await connecter("engalula");
+    await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: { 500: 1 } })).rejects.toThrow("liste rouge");
+    await expect(api.deblocage.detail(cid)).rejects.toThrow("liste rouge");
+    await connecter("bkasongo");
+    await api.listeRouge.retirer({ tiersId: 1, motif: "Levée" });
+    await api.listeRouge.ajouter({ tiersId: 3, motif: "Mise à l'index", referenceBcc: "BCC/MI/2026/12", personnesVisees: [{ nom: "Kalala", piece: _etat().tiers.find((t) => t.id === 1)!.pieceNumero! }] });
+    await connecter("engalula");
+    await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: { 500: 1 } })).rejects.toThrow("dirigeant ou associé");
+    await connecter("bkasongo");
+    await api.listeRouge.retirer({ tiersId: 3, motif: "Levée" });
+    await connecter("engalula");
     const s = (await api.caisses.duCaissier())!, stock = await api.caisses.theorique(s.id, "CDF");
     const cp: Comptage = {}; let reste = 990000;
     for (const v of Object.keys(stock).map(Number).sort((a, b) => b - a)) { const n = Math.min(stock[v] ?? 0, Math.floor(reste / v)); if (n) { cp[v] = n; reste -= n * v; } }

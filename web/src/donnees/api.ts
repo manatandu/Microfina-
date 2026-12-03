@@ -4097,7 +4097,7 @@ const garanties = {
 };
 
 // ---------- S97 : Crédit > Liste rouge (manuel p. 119 et 120). Mêmes règles que serveur/noyau/liste_rouge.py.
-// Un inscrit n'obtient ni demande, ni approbation, ni mise en place (CR-9) ; mise à l'index BCC : ses dirigeants aussi (Instr. BCC 13, art. 7). Registre S97. ----------
+// Un inscrit n'obtient ni demande, ni approbation, ni mise en place, ni déblocage (CR-9, T282) ; mise à l'index BCC : ses dirigeants aussi (Instr. BCC 13, art. 7). Registre S97. ----------
 const inscriptionRouge = (tid: number) => E.listeRouge.find((x) => x.tiersId === tid && !x.retireLe);
 function bloquantRouge(tid: number) {
   const i = inscriptionRouge(tid); if (i) return i;
@@ -4287,6 +4287,7 @@ function creditVise(id: number, agir = false) {
   const c = E.credits.find((x) => x.id === id);
   if (!c) throw new ErreurMetier("À remplir : N° crédit.");
   if (c.statut !== "vise") throw new ErreurMetier("Ce crédit n'est pas prêt au déblocage : il faut les trois visas (Crédit > Visas).");
+  controlerListeRouge(c.tiersId);   // registre CR-9 ; Instr. BCC 13, art. 7 a et b
   if (agir) separerCredit(exiger().id, "manipulation", c.demandeId, c);   // frais et déblocage : manipulation des valeurs (Instr. BCC 008, art. 66 ; registre CR-28)
   return c;
 }

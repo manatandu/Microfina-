@@ -160,7 +160,7 @@ Note : l'art. 14 associe les pondérations à des niveaux de risque dans l'ordre
 | Instr. 007, art. 32 et 33 ; loi 002/2002, art. 41 à 43 | Commission de crédit COOPEC : trois membres, unanimité, recours au Conseil | Visas | registre CR-4 | lu |
 | Instr. 007, art. 33 | La commission vérifie le niveau des crédits en retard et s'assure du déclenchement des démarches de recouvrement | Prorogation et contentieux (SL01) | Crédits en retard avec la dernière démarche ; démarches notées sur le crédit (registre T206) | en place |
 | Instr. 13, art. 2 a ; Instr. 003, art. 7 | Déclarer à la BCC tout crédit en souffrance au recouvrement incertain : douteux dès le 31e jour de retard | Centrale des risques (E26) | Événement « Crédit douteux », une fois par crédit (registre T281) | en place |
-| Instr. 13, art. 7 | Mise à l'index : plus de crédit, dirigeants et associés compris | Liste rouge, approbation | registre CR-9, CR-25 | lu |
+| Instr. 13, art. 7 ; loi 22/069, art. 77 | Mise à l'index : plus de crédit, dirigeants et associés compris | Liste rouge, approbation, déblocage | registre CR-9, CR-25, T282 | lu |
 | Instr. 51 | Apparentés : accord préalable du Conseil, conditions de marché, plafond 20 % | Fiche client, approbation | registre CR-3 | lu |
 | Loi 002/2002, art. 24 | Pas de démission d'un membre emprunteur ou caution | Résiliation de membre | registre CR-23 | lu |
 | Loi 11/020, art. 43 à 48 | Sûretés : solidarité, rétention, nantissement ; compensation du dépôt nanti | Groupes, cautions et dépôts de garantie | registre CR-8, CR-21 | lu |

@@ -2,7 +2,7 @@
 (listeRouge). Registre S97-1 à S97-4, CR-9.
 
 « Rechercher le numéro du client, renseigner le motif ensuite cliquer sur [Ajouter] » ; « … sur [Retirer] pour confirmer l'opération ».
-Effet (CR-9) : un client inscrit ne peut ni déposer une demande, ni être approuvé, ni recevoir une mise en place. Une mise à l'index de la BCC s'inscrit
+Effet (CR-9) : un client inscrit ne peut ni déposer une demande, ni être approuvé, ni recevoir une mise en place ni un déblocage. Une mise à l'index de la BCC s'inscrit
 avec la référence de la décision ; pour une personne morale, ses dirigeants sont touchés aussi (Instr. BCC 13, art. 7 a et b)."""
 from datetime import date
 
@@ -56,7 +56,7 @@ def controler_ouverture(tid: int) -> None:
 
 
 def controler(tid: int) -> None:
-    """CR-9 : refus de la demande, de l'approbation et de la mise en place"""
+    """CR-9 : refus de la demande, de l'approbation, de la mise en place et du déblocage (T282)"""
     i = bloquant(tid)
     if i:
         quoi = f"mise à l'index, décision BCC {i['reference_bcc']} (Instr. BCC 13, art. 7)" if i["reference_bcc"] else f"motif : {i['motif']}"
