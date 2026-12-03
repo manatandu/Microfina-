@@ -155,7 +155,8 @@ function Agences() {
       {/* Adresse de l'agence, la même que partout (décision du porteur du 21/11/2026, registre T41) */}
       <fieldset className="pile cadre-champs champs-a-gauche">
         <legend>Adresse de l'agence</legend>
-        <BlocAdresse valeur={f} maj={(x) => { const { adresse: _a, ...r } = x; setF({ ...f, ...r }); }} arbre={donnees.arbreLieux} ajouterQuartier={api.adresse.ajouterQuartier} />
+        <BlocAdresse valeur={f} maj={(x) => { const { adresse: _a, ...r } = x; setF({ ...f, ...r }); }} arbre={donnees.arbreLieux}
+          requis={donnees.institution.typeBase === "coopec" || donnees.institution.typeBase === "faitiere"} ajouterQuartier={api.adresse.ajouterQuartier} />
       </fieldset>
       <div className="actions-onglets">
         <button className="bouton" type="submit">Enregistrer</button>

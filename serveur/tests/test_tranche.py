@@ -9,6 +9,7 @@ from django.test import Client as ClientHttp
 
 pytestmark = pytest.mark.django_db(transaction=False)
 H = {"HTTP_X_LIKELEMBA": "1", "content_type": "application/json"}
+ADRESSE_KIN = {"province": "Kinshasa", "ville": "Kinshasa", "commune": "Matete", "quartier": "Kinsaku"}   # adresse d'une agence de la graine (registre T375)
 
 
 @pytest.fixture(autouse=True)
@@ -3226,14 +3227,15 @@ def test_info_societe(clients):
     ag = l["agences"][0]
     assert "ne change plus" in refus({"code": "0413", "nom": "Matete"}, f"/api/societe/agences/{ag['id']}")
     assert "existe déjà" in refus({"code": "0412", "nom": "Autre"}, "/api/societe/agences")
-    # A3 et B19 : autorisation préalable de la BCC (Instr. BCC 41, art. 35) ; une COOPEC reste dans la province de son siège (art. 66)
-    assert "Autorisation préalable" in refus({"code": "0413", "nom": "Lemba"}, "/api/societe/agences")
-    from noyau.bd import executer
-    executer("update institution set province = 'Kinshasa'")
+    # A3 et B19 : autorisation préalable de la BCC (Instr. BCC 41, art. 35) ; une COOPEC reste dans la province de son siège (art. 66) :
+    # l'adresse de son agence va jusqu'au quartier (registre T375)
+    assert "Autorisation préalable" in refus({"code": "0413", "nom": "Lemba", **ADRESSE_KIN}, "/api/societe/agences")
+    matadi = {"province": "Kongo central", "ville": "Matadi", "commune": "Mvuzi", "quartier": "Quartier 1"}
+    assert chef.post("/api/adresse/quartiers", {**matadi, "nom": "Quartier 1"}, **H).status_code == 200
     assert "province du siège" in refus({"code": "0413", "nom": "Lemba", "autorisationReference": "BCC/DSIF/2026/41", "autorisationLe": "2026-10-01",
-                                         "province": "Kongo central"}, "/api/societe/agences")
+                                         **matadi}, "/api/societe/agences")
     # Fuseau horaire de l'agence (plan d'allègement, point 11.4 ; registre T153) : Kinshasa ou Lubumbashi, le jour s'y calcule
-    lemba = {"code": "0413", "nom": "Lemba", "autorisationReference": "BCC/DSIF/2026/41", "autorisationLe": "2026-10-01"}
+    lemba = {"code": "0413", "nom": "Lemba", "autorisationReference": "BCC/DSIF/2026/41", "autorisationLe": "2026-10-01", **ADRESSE_KIN}
     assert "fuseau horaire" in refus({**lemba, "fuseau": "Europe/Paris"}, "/api/societe/agences")
     n = next(a for a in chef.post("/api/societe/agences", {**lemba, "fuseau": "Africa/Lubumbashi"}, **H).json()["agences"] if a["code"] == "0413")
     assert (n["autorisationReference"], n["fuseau"]) == ("BCC/DSIF/2026/41", "Africa/Lubumbashi")
@@ -3245,6 +3247,28 @@ def test_info_societe(clients):
     assert "des clients" in refus({}, f"/api/societe/agences/{ag['id']}/suppression")
     assert "Fermeture de l'agence" in refus({}, f"/api/societe/agences/{n['id']}/suppression")              # Instr. BCC 41, art. 35 (T273)
     assert chef.post(f"/api/societe/agences/{n['id']}/suppression", {"autorisationReference": "BCC/DSIF/2026/77", "autorisationLe": "2026-11-05"}, **H).status_code == 200
+
+
+def test_province_coopec(clients):
+    """Instr. BCC 41, art. 66 : la zone d'intervention d'une COOPEC est la province de son siège. La province du siège et l'adresse de l'agence,
+    jusqu'au quartier, sont donc à remplir pour une COOPEC ou une faîtière ; une société de microfinance n'y est pas tenue (registre T375)"""
+    chef = clients["chef"]; connecter(chef, "jpmukendi")
+    from noyau.bd import executer
+    i = chef.get("/api/societe", **H).json()["institution"]
+    assert i["province"] == "Kinshasa"
+    def refus(corps, route="/api/societe"):
+        r = chef.post(route, corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
+    assert refus({**i, "province": ""}) == "À remplir : Province."
+    agence = {"code": "0414", "nom": "Limete", "autorisationReference": "BCC/DSIF/2026/42", "autorisationLe": "2026-10-01", "fuseau": "Africa/Kinshasa"}
+    assert refus(agence, "/api/societe/agences") == ("Adresse de l'agence : à remplir : province, ville ou territoire, commune, secteur ou chefferie, "
+                                                      "quartier ou groupement.")
+    assert refus({**agence, "province": "Kinshasa", "ville": "Kinshasa"}, "/api/societe/agences") == \
+        "Adresse de l'agence : à remplir : commune, secteur ou chefferie, quartier ou groupement."
+    r = chef.post("/api/societe/agences", {**agence, **ADRESSE_KIN}, **H)
+    assert r.status_code == 200 and next(a for a in r.json()["agences"] if a["code"] == "0414")["province"] == "Kinshasa", r.content
+    executer("update institution set profil = 'societe_microfinance'")
+    r = chef.post("/api/societe/agences", {**agence, "code": "0415", "nom": "Ngaba"}, **H)
+    assert r.status_code == 200 and next(a for a in r.json()["agences"] if a["code"] == "0415")["province"] == "", r.content
 
 
 def test_agents_agence(clients):
@@ -4976,7 +5000,7 @@ def test_coordonnees_bancaires(clients, journee):
     r = chef.post(f"/api/societe/agences/{a['id']}", {**a, "codeRib": "00412"}, **H)
     assert r.status_code == 200, r.content
     assert next(x for x in r.json()["agences"] if x["id"] == a["id"])["codeRib"] == "00412"
-    lemba = {"code": "0413", "nom": "Lemba", "autorisationReference": "BCC/DSIF/2026/41", "autorisationLe": "2026-10-01", "fuseau": "Africa/Kinshasa"}
+    lemba = {"code": "0413", "nom": "Lemba", "autorisationReference": "BCC/DSIF/2026/41", "autorisationLe": "2026-10-01", "fuseau": "Africa/Kinshasa", **ADRESSE_KIN}
     r = chef.post("/api/societe/agences", {**lemba, "codeRib": "00412"}, **H)
     assert r.status_code == 422 and r.json()["message"] == "Ce Code agence (RIB) existe déjà."
     assert chef.post("/api/societe/agences", {**lemba, "codeRib": ""}, **H).status_code == 200

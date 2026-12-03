@@ -4,7 +4,7 @@ web/src/donnees/api.ts (societe)."""
 import re
 
 from .bd import ErreurMetier, executer, lignes, une, valeur
-from .services import compte_institution, exiger, localites
+from .services import compte_institution, est_coopec, exiger, localites
 from .fuseau import FUSEAUX
 
 PROFILS = {"coopec": "COOPEC", "societe_microfinance": "Société de microfinance", "entreprise_microcredit": "Entreprise de micro-crédit",
@@ -57,7 +57,10 @@ def enregistrer(u, d) -> dict:
     t = lambda k: d.get(k).strip() if isinstance(d.get(k), str) else ""
     v = {k: t(k) for k in CHAMPS if k not in ("journeeMax", "logo")}
     jm = d.get("journeeMax")
-    manque = [n for n, k in (("Code Institution", "code"), ("Dénomination", "denomination"), ("Type base", "typeBase"), ("Quartier", "quartier")) if not v[k]]
+    champs = [("Code Institution", "code"), ("Dénomination", "denomination"), ("Type base", "typeBase")]
+    if v["typeBase"] in ("coopec", "faitiere"):
+        champs.append(("Province", "province"))   # Instr. BCC 41, art. 66 : la province du siège borne la zone d'intervention d'une COOPEC (registre T375)
+    manque = [n for n, k in (*champs, ("Quartier", "quartier")) if not v[k]]
     if jm in (None, ""):
         manque.append("Journée Maxi ouvert")
     if manque:
@@ -162,7 +165,7 @@ def enregistrer_agence(u, d, aid: int | None = None) -> dict:
     # Adresse de l'agence, la même que partout (décision du porteur du 21/11/2026, registre T41)
     from .adresse import controler
     adr = {k: (d.get(k).strip() if isinstance(d.get(k), str) else "") for k in ADRESSE}
-    controler(lambda k: adr.get(k, ""), quoi="Adresse de l'agence")
+    controler(lambda k: adr.get(k, ""), requis=est_coopec(u), quoi="Adresse de l'agence")      # COOPEC : province jusqu'au quartier (Instr. BCC 41, art. 66 ; registre T375)
     # A3 et B19 : autorisation préalable de la BCC pour une nouvelle agence (Instr. BCC 41, art. 35) ; COOPEC : dans la province du siège (art. 66)
     ref = d.get("autorisationReference").strip() if isinstance(d.get("autorisationReference"), str) else ""
     le = d.get("autorisationLe").strip() if isinstance(d.get("autorisationLe"), str) else ""

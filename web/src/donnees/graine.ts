@@ -13,6 +13,8 @@ const VALEURS = [...new Set([...BILLETS.CDF, ...BILLETS.USD])];
 // Cours et valeur de la part : exemples, à remplacer par le cours du jour et les statuts.
 /** Registre S08-7 : comptes du PCCI d'un guichet (570, 579, 7790, 671) */
 const COMPTES_GUICHET = { compteGuichet: "570", compteLiaison: "579", compteSurplus: "7790", compteManquant: "671" };
+// Agence de démonstration d'une COOPEC : adresse jusqu'au quartier (Instr. BCC 41, art. 66 ; registre T375)
+const ADRESSE_MATETE = { pays: "République démocratique du Congo", province: "Kinshasa", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku" };
 
 export const COURS_EXEMPLE = 2850;            // CDF pour 1 USD, fictif
 export const VALEUR_PART_EXEMPLE = 400000;    // 4 000 CDF : exemple du manuel Microfina++ ; la vraie valeur vient des statuts (loi 002/2002, art. 20)
@@ -80,9 +82,9 @@ export function graine(): Etat {
     type: "physique" as const, formeJuridique: "", registre: "", centreActivite: "", activite: "", dirigeant: null, signataires: [], nbHommes: 0, nbFemmes: 0, membres: [], intitule: "", dateVisa: "2026-01-15", profession: "", pays: "", ville: "", quartier: "", rue: "", email: "", bp: "", telephoneFixe: "", motifDepart: "", resilieLe: "", creeLe: "2026-01-15", creePar: 4, visePar: 2, statut: "actif" as const };
   return {
     version: 89,
-    institution: { nom: "COOPEC Tujenge", sigle: "CTJ", profil: "coopec", delegationAdmission: "Décision du Conseil d'Administration n° 01/2026 du 05/01/2026", pays: "République démocratique du Congo", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku", journeeMax: 1 },   // sigle fictif : élément Institution du numéro client (S15-11)
-    agence: { id: 1, code: "0412", nom: "Matete" },
-    agences: [{ id: 1, code: "0412", nom: "Matete", supprime: false, jours: Array(7).fill(true) }],   // les sept jours actifs d'emblée (plan d'allègement, point 2.22)
+    institution: { nom: "COOPEC Tujenge", sigle: "CTJ", profil: "coopec", delegationAdmission: "Décision du Conseil d'Administration n° 01/2026 du 05/01/2026", pays: "République démocratique du Congo", province: "Kinshasa", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku", journeeMax: 1 },   // sigle fictif : élément Institution du numéro client (S15-11)
+    agence: { id: 1, code: "0412", nom: "Matete", ...ADRESSE_MATETE },
+    agences: [{ id: 1, code: "0412", nom: "Matete", ...ADRESSE_MATETE, supprime: false, jours: Array(7).fill(true) }],   // les sept jours actifs d'emblée (plan d'allègement, point 2.22)
     guichets: [{ id: 1, code: "G1", nom: "Caisse 1", typeGuichet: "PRINCIPALE", journalId: 1, ...COMPTES_GUICHET }, { id: 2, code: "G2", nom: "Caisse 2", typeGuichet: "SECONDAIRE", journalId: 1, ...COMPTES_GUICHET }],   // type et journal fictifs (S08)
     // numero : S17-2 ; famille et options : S27 (valeurs par défaut de la migration 0039)
     produits: ([["EAV-CDF", "CDF", 2], ["EAV-USD", "USD", 1]] as const).map(([code, devise, numero], i) => ({ id: i + 1, code, libelle: "Épargne à vue", devise, numero,

@@ -12327,7 +12327,9 @@ const societe = {
     const t = (x: unknown) => (typeof x === "string" ? x.trim() : "");
     const v = { code: t(d.code), denomination: t(d.denomination), typeBase: t(d.typeBase), quartier: t(d.quartier), pays: t(d.pays), province: t(d.province), ville: t(d.ville), commune: t(d.commune),
       compteHorsBilan1: t(d.compteHorsBilan1), compteHorsBilan2: t(d.compteHorsBilan2), email: t(d.email) };
-    const manque = manquants([["Code Institution", v.code], ["Dénomination", v.denomination], ["Type base", v.typeBase], ["Quartier", v.quartier]]);
+    // Instr. BCC 41, art. 66 : la province du siège borne la zone d'intervention d'une COOPEC (registre T375). Comme le serveur.
+    const coop = v.typeBase === "coopec" || v.typeBase === "faitiere";
+    const manque = manquants([["Code Institution", v.code], ["Dénomination", v.denomination], ["Type base", v.typeBase], ...(coop ? [["Province", v.province] as [string, string]] : []), ["Quartier", v.quartier]]);
     if (d.journeeMax === undefined || d.journeeMax === null) manque.push("Journée Maxi ouvert");
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
     if (!(v.typeBase in PROFILS_INSTITUTION)) throw new ErreurMetier("Type base inconnu.");
@@ -12391,7 +12393,7 @@ const societe = {
     if (codeRib && E.agences.some((a) => a.codeRib === codeRib && !a.supprime && a.id !== id)) throw new ErreurMetier("Ce Code agence (RIB) existe déjà.");
     // Adresse de l'agence, la même que partout (décision du porteur du 21/11/2026, registre T41)
     const adr = Object.fromEntries(CHAMPS_ADRESSE.map((k) => [k, (d[k] ?? "").trim()])) as Required<Adresse>;
-    controlerAdresse(adr, false, "Adresse de l'agence");
+    controlerAdresse(adr, estCoopec(), "Adresse de l'agence");   // COOPEC : province jusqu'au quartier (Instr. BCC 41, art. 66 ; registre T375)
     // A3 et B19 : autorisation préalable de la BCC (Instr. BCC 41, art. 35) ; COOPEC dans la province du siège (art. 66). Comme le serveur.
     const ref = d.autorisationReference?.trim() ?? "", le = d.autorisationLe?.trim() ?? "";
     if (!actuel && (!ref || !DATE.test(le))) throw new ErreurMetier("Autorisation préalable de la BCC : référence et date (Instr. BCC 41, art. 35).");

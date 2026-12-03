@@ -6,6 +6,7 @@ import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, c
 const IDENTITE = { prenom: "Marie", naissance: "1990-01-15", lieuNaissance: "Kinshasa", adresse: "Matete, avenue Kinsaku 12", pieceDelivreeLe: "2024-01-10",
   pieceLieu: "Kinshasa", pieceAutorite: "DGM", pieceExpire: "2030-01-10", objetRelation: "Épargne et crédit", origineFonds: "Revenus du commerce" };   // A8
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
+const ADRESSE_KIN = { province: "Kinshasa", ville: "Kinshasa", commune: "Matete", quartier: "Kinsaku" };   // adresse d'une agence de la graine (registre T375)
 // mentions d'un représentant, comme pour le client (loi 22/068, art. 33 ; Instr. BCC 15, art. 13 et 16 ; confrontation du 21/11/2026, E1),
 // avec la copie de sa pièce et de son pouvoir (Instr. BCC 15, art. 12, al. 2 et 29 ; loi 22/068, art. 33, al. 2)
 const REP = { naissance: "1980-05-02", lieuNaissance: "Kinshasa", pieceDelivreeLe: "2024-01-10", pieceLieu: "Kinshasa", pieceAutorite: "DGM", pieceExpire: "2030-01-10",
@@ -901,7 +902,7 @@ describe("journée de guichet", () => {
     expect(a.codeRib).toBe("");
     await expect(api.societe.enregistrerAgence({ ...a, codeRib: "412" }, a.id)).rejects.toThrow("Code agence (RIB) : cinq chiffres (Instr. BCC 28, annexe).");
     expect((await api.societe.enregistrerAgence({ ...a, codeRib: "00412" }, a.id)).agences.find((x) => x.id === a.id)!.codeRib).toBe("00412");
-    const lemba = { code: "0413", nom: "Lemba", autorisationReference: "BCC/DSIF/2026/41", autorisationLe: "2026-10-01", fuseau: "Africa/Kinshasa" };
+    const lemba = { code: "0413", nom: "Lemba", autorisationReference: "BCC/DSIF/2026/41", autorisationLe: "2026-10-01", fuseau: "Africa/Kinshasa", ...ADRESSE_KIN };
     await expect(api.societe.enregistrerAgence({ ...lemba, codeRib: "00412" })).rejects.toThrow("Ce Code agence (RIB) existe déjà.");
     await api.societe.enregistrerAgence({ ...lemba, codeRib: "" });
     const lu = async (type: string) => (await api.conformite.cip("2000-01-01", "2026-11-30")).filter((e) => e.type === type);
@@ -1597,7 +1598,7 @@ describe("journée de guichet", () => {
   it("fonds entre agences (PCCI, compte 45 ; registre T233) : envoi par 451, reprise, puis 450 avec le siège", async () => {
     const { s } = await journeeOuverte();
     await connecter("jpmukendi");
-    const soc = await api.societe.enregistrerAgence({ code: "0413", nom: "Limete", autorisationReference: "BCC/D.143/2", autorisationLe: "2026-10-01", fuseau: "Africa/Kinshasa" });
+    const soc = await api.societe.enregistrerAgence({ code: "0413", nom: "Limete", autorisationReference: "BCC/D.143/2", autorisationLe: "2026-10-01", fuseau: "Africa/Kinshasa", ...ADRESSE_KIN });
     const [ici, la] = [soc.agences.find((a) => a.code === "0412")!, soc.agences.find((a) => a.code === "0413")!];
     expect(soc.agences.map((a) => a.siege)).toEqual([false, false]);
     await connecter("engalula");
@@ -2845,15 +2846,28 @@ describe("journée de guichet", () => {
     const ci = (await api.referentiel.contexte()).institution;
     expect([ci.nom, ci.sigle, ci.numeroAgrement, ci.nrc]).toEqual([i.denomination, i.code, "A-77", "KIN/1234"]);
     await expect(api.societe.enregistrerAgence({ code: "0412", nom: "Autre" })).rejects.toThrow("existe déjà");
-    await expect(api.societe.enregistrerAgence({ code: "0413", nom: "Lemba" })).rejects.toThrow("Autorisation préalable");   // A3 : Instr. BCC 41, art. 35
+    await expect(api.societe.enregistrerAgence({ code: "0413", nom: "Lemba", ...ADRESSE_KIN })).rejects.toThrow("Autorisation préalable");   // A3 : Instr. BCC 41, art. 35
     // Fuseau horaire de l'agence (plan d'allègement, point 11.4 ; registre T153) : Kinshasa ou Lubumbashi
-    const lemba = { code: "0413", nom: "Lemba", autorisationReference: "BCC/DSIF/2026/41", autorisationLe: "2026-10-01" };
+    const lemba = { code: "0413", nom: "Lemba", autorisationReference: "BCC/DSIF/2026/41", autorisationLe: "2026-10-01", ...ADRESSE_KIN };
     await expect(api.societe.enregistrerAgence({ ...lemba, fuseau: "Europe/Paris" })).rejects.toThrow("fuseau horaire");
     const n = (await api.societe.enregistrerAgence({ ...lemba, fuseau: "Africa/Lubumbashi" })).agences.find((a) => a.code === "0413")!;
     expect(n.fuseau).toBe("Africa/Lubumbashi");
     await expect(api.societe.supprimerAgence(1)).rejects.toThrow("clients");
     await expect(api.societe.supprimerAgence(n.id)).rejects.toThrow("Fermeture de l'agence");   // Instr. BCC 41, art. 35 (T273)
     expect((await api.societe.supprimerAgence(n.id, { autorisationReference: "BCC/D.150/0413", autorisationLe: "2026-11-05" })).agences.some((a) => a.code === "0413")).toBe(false);
+  });
+
+  it("COOPEC : province du siège et adresse de l'agence jusqu'au quartier ; une société de microfinance n'y est pas tenue (Instr. BCC 41, art. 66 ; registre T375), comme le serveur", async () => {
+    await connecter("jpmukendi");
+    const i = (await api.societe.lire()).institution;
+    expect(i.province).toBe("Kinshasa");
+    await expect(api.societe.enregistrer({ ...i, province: "" })).rejects.toThrow("À remplir : Province.");
+    const agence = { code: "0414", nom: "Limete", autorisationReference: "BCC/DSIF/2026/42", autorisationLe: "2026-10-01", fuseau: "Africa/Kinshasa" };
+    await expect(api.societe.enregistrerAgence(agence)).rejects.toThrow("Adresse de l'agence : à remplir : province, ville ou territoire, commune, secteur ou chefferie, quartier ou groupement.");
+    await expect(api.societe.enregistrerAgence({ ...agence, province: "Kinshasa", ville: "Kinshasa" })).rejects.toThrow("Adresse de l'agence : à remplir : commune, secteur ou chefferie, quartier ou groupement.");
+    expect((await api.societe.enregistrerAgence({ ...agence, ...ADRESSE_KIN })).agences.find((a) => a.code === "0414")!.province).toBe("Kinshasa");
+    _etat().institution.profil = "societe_microfinance";
+    expect((await api.societe.enregistrerAgence({ ...agence, code: "0415", nom: "Ngaba" })).agences.find((a) => a.code === "0415")!.province).toBe("");
   });
 
   it("opérations diverses (S31, p. 42) : obligatoires, compte du plan ouvert et saisissable hors caisse, INACTIF au lieu de supprimer", async () => {
