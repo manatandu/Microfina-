@@ -21,7 +21,7 @@ export default function Localisation() {
   const [quartier, setQuartier] = useState<Lieu | null>(null);
   const [nomQuartier, setNomQuartier] = useState("");
   const [nouveau, setNouveau] = useState("");
-  const [pays, setPays] = useState<{ nom: string; nationalite: string; code: string; zone: string } | null>(null);
+  const [pays, setPays] = useState<{ id?: number; modifier?: boolean; nom: string; nationalite: string; code: string; zone: string; obstacleLbc: boolean } | null>(null);
   const [boite, setBoite] = useState<Boite | null>(null);
   if (!donnees) return <Chargement />;
 
@@ -116,18 +116,28 @@ export default function Localisation() {
         </table>
 
         <div className="actions-onglets">
-          <button className="bouton secondaire" type="button" aria-expanded={pays !== null}
-            onClick={() => setPays(pays ? null : { nom: "", nationalite: "", code: "", zone: "" })}>Ajouter un pays (nationalités)</button>
+          <button className="bouton secondaire" type="button" aria-expanded={pays !== null && !pays.modifier}
+            onClick={() => setPays(pays && !pays.modifier ? null : { nom: "", nationalite: "", code: "", zone: "", obstacleLbc: false })}>Ajouter un pays (nationalités)</button>
+          <button className="bouton secondaire" type="button" aria-expanded={pays?.modifier === true}
+            onClick={() => setPays(pays?.modifier ? null : { modifier: true, nom: "", nationalite: "", code: "", zone: "", obstacleLbc: false })}>Modifier un pays</button>
         </div>
-        {pays && <Formulaire envoyer={() => executer( () => api.localisation.enregistrer("pays", pays), () => setPays(null))}><fieldset className="pile cadre-champs champs-a-gauche">
-          <legend>Ajouter un pays</legend>
-          <Champ libelle="Pays *">{(p) => <input {...p} className="saisie" value={pays.nom} onChange={(e) => setPays({ ...pays, nom: e.target.value })} />}</Champ>
+        {pays && <Formulaire envoyer={() => executer(() => api.localisation.enregistrer("pays", pays, pays.id), () => setPays(null))}><fieldset className="pile cadre-champs champs-a-gauche">
+          <legend>{pays.modifier ? "Modifier un pays" : "Ajouter un pays"}</legend>
+          {pays.modifier
+            ? <Champ libelle="Pays *">{(p) => <select {...p} className="saisie" value={pays.id ?? ""} onChange={(e) => {
+                const l = lieux.find((x) => x.id === Number(e.target.value));
+                setPays(l ? { modifier: true, id: l.id, nom: l.nom, nationalite: l.nationalite, code: l.code, zone: l.zone, obstacleLbc: l.obstacleLbc === true }
+                  : { modifier: true, nom: "", nationalite: "", code: "", zone: "", obstacleLbc: false });
+              }}><option value=""></option>{sous(undefined, "pays").map((x) => <option key={x.id} value={x.id}>{x.nom}</option>)}</select>}</Champ>
+            : <Champ libelle="Pays *">{(p) => <input {...p} className="saisie" value={pays.nom} onChange={(e) => setPays({ ...pays, nom: e.target.value })} />}</Champ>}
           <Champ libelle="Nationalite *">{(p) => <input {...p} className="saisie" value={pays.nationalite} onChange={(e) => setPays({ ...pays, nationalite: e.target.value })} />}</Champ>
           <Champ libelle="Code *">{(p) => <input {...p} className="saisie code" value={pays.code} onChange={(e) => setPays({ ...pays, code: e.target.value })} />}</Champ>
           <Champ libelle="Zone *">{(p) => <select {...p} className="saisie" value={pays.zone} onChange={(e) => setPays({ ...pays, zone: e.target.value })}>
             <option value=""></option>{donnees.zones.map((z) => <option key={z} value={z}>{enClair(z)}</option>)}</select>}</Champ>
+          <label className="case"><input type="checkbox" checked={pays.obstacleLbc} onChange={(e) => setPays({ ...pays, obstacleLbc: e.target.checked })} />
+            <span>Législation faisant obstacle à la LBC/FT (loi 22/068, art. 52, 4°)</span></label>
           <div className="actions-onglets">
-            <button className="bouton" type="submit">Enregistrer</button>
+            <button className="bouton" type="submit">{pays.modifier ? "Modifier" : "Enregistrer"}</button>
           </div>
         </fieldset></Formulaire>}
       </section>

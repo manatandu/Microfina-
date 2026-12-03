@@ -7718,3 +7718,34 @@ def test_especes_art24(clients, journee):
     assert r.status_code == 422 and "art. 24" in r.json()["message"], r.content
     assert rg(fh, "VIREMENT").json()["statut"] == "saisie"
     assert rg(ff, "ESPECE").json()["statut"] == "saisie"
+
+
+def test_pays_obstacle_lbc(clients, journee):
+    """Loi 22/068, art. 52, 4° : le pays dont la législation ou les pratiques font obstacle à la LBC/FT se marque dans Localisation ; le client domicilié
+    dans ce pays porte le signal au profil de risque (fiche et liste). Registre T306."""
+    from noyau.bd import executer
+    chef, agent, conf = clients["chef"], clients["agent"], clients["conf"]; connecter(chef, "jpmukendi"); connecter(agent, "bkasongo")
+    L = "/api/localisation"
+    mm = next(x for x in chef.get(f"{L}/pays", **H).json()["lignes"] if x["nom"] == "Myanmar")
+    assert mm["obstacleLbc"] is False
+    # la case ne vaut que sur un pays
+    matete = next(x for x in chef.get(f"{L}/commune", **H).json()["lignes"] if x["nom"] == "Matete")
+    r = chef.post(f"{L}/quartier", {"parentId": matete["id"], "nom": "Essai", "obstacleLbc": True}, **H)
+    assert r.status_code == 422 and "pays seulement" in r.json()["message"], r.content
+    # Modifier un pays du monde : nationalité, code et zone se remplissent, puis la case
+    assert "Nationalite, Code, Zone" in chef.post(f"{L}/pays/{mm['id']}", {"nom": "Myanmar", "obstacleLbc": True}, **H).json()["message"]
+    pays = {"nom": "Myanmar", "nationalite": "Birmane", "code": "MM", "zone": "Asie"}
+    r = chef.post(f"{L}/pays/{mm['id']}", {**pays, "obstacleLbc": True}, **H)
+    assert r.status_code == 200 and next(x for x in r.json()["lignes"] if x["id"] == mm["id"])["obstacleLbc"] is True, r.content
+    # client domicilié au Myanmar : le signal figure au profil (fiche et liste) ; les autres clients ne l'ont pas
+    t = agent.post("/api/tiers", {**FICHE, "nom": "Obstacle", "pieceType": "Passeport", "pieceNumero": "OB-1"}, **H).json()
+    executer("update tiers_personne set pays = 'Myanmar' where tiers_id = %s", (t["id"],))
+    S = "Domicilié ou établi dans un État dont la législation ou les pratiques font obstacle à la lutte contre le blanchiment (loi 22/068, art. 52, 4°)"
+    v = conf.post(f"/api/conformite/profils/{t['id']}", {"niveau": "eleve", "motif": "Pays", "donneesRevues": True}, **H).json()
+    assert S in v["signaux"], v
+    signaux = lambda: {x["tiersId"]: x["signaux"] for x in conf.get("/api/conformite/profils?filtre=tous", **H).json()}
+    s = signaux()
+    assert S in s[t["id"]] and not any(S in x for k, x in s.items() if k != t["id"])
+    # la marque retirée : plus de signal
+    assert chef.post(f"{L}/pays/{mm['id']}", {**pays, "obstacleLbc": False}, **H).status_code == 200
+    assert S not in signaux()[t["id"]]

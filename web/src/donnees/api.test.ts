@@ -437,6 +437,32 @@ describe("journée de guichet", () => {
     await expect(api.conformite.evaluerProfil(k.tiersId, { niveau: "faible", motif: "x", donneesRevues: true })).rejects.toThrow("Droit manquant");
   });
 
+  it("pays dont la législation fait obstacle à la LBC/FT (loi 22/068, art. 52, 4° ; registre T306) : marque sur le pays, signal au profil de risque, comme le serveur", async () => {
+    await journeeOuverte(); await connecter("jpmukendi");
+    const mm = (await api.localisation.lire("pays")).lignes.find((x) => x.nom === "Myanmar")!;
+    expect(mm.obstacleLbc ?? false).toBe(false);
+    // la case ne vaut que sur un pays ; un pays du monde se complète (nationalité, code, zone) avant d'être marqué
+    const matete = (await api.localisation.lire("commune")).lignes.find((x) => x.nom === "Matete")!;
+    await expect(api.localisation.enregistrer("quartier", { parentId: matete.id, nom: "Essai", obstacleLbc: true })).rejects.toThrow("pays seulement");
+    await expect(api.localisation.enregistrer("pays", { nom: "Myanmar", obstacleLbc: true }, mm.id)).rejects.toThrow("Nationalite, Code, Zone");
+    const pays = { nom: "Myanmar", nationalite: "Birmane", code: "MM", zone: "Asie" };
+    expect((await api.localisation.enregistrer("pays", { ...pays, obstacleLbc: true }, mm.id)).lignes.find((x) => x.id === mm.id)!.obstacleLbc).toBe(true);
+    // client domicilié au Myanmar : le signal figure au profil (fiche et liste) ; les autres clients ne l'ont pas
+    const t = _etat().tiers.find((x) => x.numero === "0412-000318")!;
+    t.pays = "Myanmar";
+    const S = "Domicilié ou établi dans un État dont la législation ou les pratiques font obstacle à la lutte contre le blanchiment (loi 22/068, art. 52, 4°)";
+    await connecter("rngoy");
+    const liste = await api.conformite.profils("tous");
+    expect(liste.find((x) => x.tiersId === t.id)!.signaux).toContain(S);
+    expect(liste.filter((x) => x.tiersId !== t.id && x.signaux.includes(S))).toEqual([]);
+    expect((await api.conformite.evaluerProfil(t.id, { niveau: "eleve", motif: "Pays", donneesRevues: true })).signaux).toContain(S);
+    // la marque retirée : plus de signal
+    await connecter("jpmukendi");
+    await api.localisation.enregistrer("pays", { ...pays, obstacleLbc: false }, mm.id);
+    await connecter("rngoy");
+    expect((await api.conformite.profils("tous")).find((x) => x.tiersId === t.id)!.signaux).not.toContain(S);
+  });
+
   it("profil de risque avant le visa ; client à risque élevé admis sur approbation (Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1)", async () => {
     await journeeOuverte(); await connecter("bkasongo");
     const nouveau = async (nom: string, numero: string, x = {}) => (await api.tiers.creer({ ...enrolementVide("2026-11-05"), ...IDENTITE, produitCode: "EAV-CDF", nom,

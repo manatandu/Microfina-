@@ -5927,11 +5927,14 @@ function exigerProfilAdmission(tid: number) {
     throw new ErreurMetier("Risque élevé : l'admission attend l'approbation (Conformité > Lutte anti-blanchiment, onglet Vigilance, Profils de risque, bouton Approuver l'admission ; Instr. BCC 15, art. 33, al. 2).");
 }
 /** A10 : vigilance renforcée (Instr. BCC 15, art. 39) : boîte postale, courrier chez un tiers ou aux guichets d'un établissement de crédit ; adresse changée
- *  plusieurs fois en douze mois. Comme le serveur (signaux_profil). */
+ *  plusieurs fois en douze mois ; pays de l'adresse marqué dans Localisation (loi 22/068, art. 52, 4° ; registre T306). Comme le serveur (signaux_profil). */
 function signauxProfil(t: Tiers, jour: string) {
   const s: string[] = [];
   if (t.bp?.trim()) s.push("Courrier domicilié dans une boîte postale (Instr. BCC 15, art. 39)");
   if (t.courrierDomicilie) s.push(COURRIER_DOMICILIE[t.courrierDomicilie] ?? "");
+  const pays = (t.pays ?? "").trim().toLowerCase();
+  if (pays && E.lieux.some((l) => l.actif && l.niveau === "pays" && l.obstacleLbc && l.nom.toLowerCase() === pays))
+    s.push("Domicilié ou établi dans un État dont la législation ou les pratiques font obstacle à la lutte contre le blanchiment (loi 22/068, art. 52, 4°)");
   const debut = ajouterMois(jour, -12), cles = ["adresse", "province", "ville", "commune", "quartier", "rue", "numeroRue"] as const;
   const n = E.modifications.filter((m) => m.tiersId === t.id && jourDe(m.modifieLe) >= debut && cles.some((k) => (m.avant[k] ?? "") !== (m.apres[k] ?? ""))).length;
   if (n >= 2) s.push(`Adresse changée ${n} fois en douze mois (Instr. BCC 15, art. 39)`);
@@ -12394,7 +12397,7 @@ const localisation = {
   },
   /** Enregistrer (sans id) ou Modifier (id). Tous les parents obligatoires ; un nom une seule fois sous le même parent (registre S20-2), et sur l'onglet
    * Ville / Territoire une fois par nature : une ville et un territoire peuvent porter le même nom (registre S20-8) */
-  enregistrer(niveau: string, d: { parentId?: number | null; nom: string; nature?: string; nationalite?: string; code?: string; zone?: string }, id?: number) {
+  enregistrer(niveau: string, d: { parentId?: number | null; nom: string; nature?: string; nationalite?: string; code?: string; zone?: string; obstacleLbc?: boolean }, id?: number) {
     exiger("chef_agence");   // profil habilité : registre T07, en attendant S03 à S06
     officiel(niveau);
     const o = ongletLieu(niveau); const rang = NIVEAUX.indexOf(o.niveau);
@@ -12408,6 +12411,9 @@ const localisation = {
     const nature = natures ? t(d.nature) : "";
     if (natures && !nature) manque.push("Nature");
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
+    // Loi 22/068, art. 52, 4° : l'État ou le territoire dont la législation ou les pratiques font obstacle à la LBC/FT se marque sur le pays (registre T306)
+    const obstacleLbc = d.obstacleLbc === true;
+    if (obstacleLbc && niveau !== "pays") throw new ErreurMetier("Législation faisant obstacle à la LBC/FT : se coche sur un pays seulement.");
     const actuel = id === undefined ? undefined : E.lieux.find((l) => l.id === id && l.niveau === niveau && l.actif);
     if (id !== undefined && !actuel) throw new ErreurMetier("Ligne introuvable.");
     if (rang && !E.lieux.some((l) => l.id === parentId && l.niveau === NIVEAUX[rang - 1] && l.actif)) throw new ErreurMetier(`${ONGLETS_LIEUX[rang - 1]!.libelle} inconnu.`);
@@ -12416,7 +12422,8 @@ const localisation = {
     if (E.lieux.some((l) => l.actif && l.niveau === niveau && l.parentId === parentId && l.nom.toLowerCase() === nom.toLowerCase() && (l.nature ?? "") === nature && l.id !== id))
       throw new ErreurMetier(`${o.libelle} : existe déjà.`);
     if (niveau === "pays" && E.lieux.some((l) => l.actif && l.niveau === "pays" && l.code.toUpperCase() === t(d.code).toUpperCase() && l.id !== id)) throw new ErreurMetier("Ce code existe déjà.");
-    const v = { parentId, nom, nature, nationalite: niveau === "pays" ? t(d.nationalite) : "", code: niveau === "pays" ? t(d.code).toUpperCase() : "", zone: niveau === "pays" ? t(d.zone) : "" };
+    const v = { parentId, nom, nature, nationalite: niveau === "pays" ? t(d.nationalite) : "", code: niveau === "pays" ? t(d.code).toUpperCase() : "", zone: niveau === "pays" ? t(d.zone) : "",
+      obstacleLbc };
     if (actuel) Object.assign(actuel, v); else E.lieux.push({ id: prochain(E.lieux), niveau: o.niveau, actif: true, ...v });
     enregistrer(); return localisation.lire(niveau);
   },

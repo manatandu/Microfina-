@@ -37,7 +37,7 @@ def niveau_de(n: str) -> str:
 
 
 def actifs() -> list[dict]:
-    return lignes("""select id, parent_id as "parentId", niveau, nom, nature, nationalite, code, zone from localite where actif order by id""")
+    return lignes("""select id, parent_id as "parentId", niveau, nom, nature, nationalite, code, zone, obstacle_lbc as "obstacleLbc" from localite where actif order by id""")
 
 
 def lire(u, niveau: str) -> dict:
@@ -80,6 +80,10 @@ def enregistrer(u, niveau: str, d, lid: int | None = None) -> dict:
         manque.append("Nature")
     if manque:
         raise ErreurMetier("À remplir : " + ", ".join(manque) + ".")
+    # Loi 22/068, art. 52, 4° : l'État ou le territoire dont la législation ou les pratiques font obstacle à la LBC/FT se marque sur le pays (registre T306)
+    obstacle = d.get("obstacleLbc") is True
+    if obstacle and niveau != "pays":
+        raise ErreurMetier("Législation faisant obstacle à la LBC/FT : se coche sur un pays seulement.")
     if lid is not None and not une("select 1 from localite where id = %s and niveau = %s and actif for update", (lid, niveau)):
         raise ErreurMetier("Ligne introuvable.")
     if rang and not une("select 1 from localite where id = %s and niveau = %s and actif", (parent, NIVEAUX[rang - 1])):
@@ -95,9 +99,11 @@ def enregistrer(u, niveau: str, d, lid: int | None = None) -> dict:
         raise ErreurMetier("Ce code existe déjà.")
     extra = (texte("nationalite"), texte("code").upper(), texte("zone")) if niveau == "pays" else ("", "", "")
     if lid is None:
-        executer("insert into localite (parent_id, niveau, nom, nature, nationalite, code, zone) values (%s, %s, %s, %s, %s, %s, %s)", (parent, niveau, nom, nature, *extra))
+        executer("insert into localite (parent_id, niveau, nom, nature, nationalite, code, zone, obstacle_lbc) values (%s, %s, %s, %s, %s, %s, %s, %s)",
+                 (parent, niveau, nom, nature, *extra, obstacle))
     else:
-        executer("update localite set parent_id = %s, nom = %s, nature = %s, nationalite = %s, code = %s, zone = %s where id = %s", (parent, nom, nature, *extra, lid))
+        executer("update localite set parent_id = %s, nom = %s, nature = %s, nationalite = %s, code = %s, zone = %s, obstacle_lbc = %s where id = %s",
+                 (parent, nom, nature, *extra, obstacle, lid))
     return lire(u, niveau)
 
 

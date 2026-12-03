@@ -311,16 +311,24 @@ def vue_profil(t: dict, jour: str) -> dict:
             "admissionApprouveeLe": p["admission_approuvee_le"].isoformat() if p.get("admission_approuvee_le") else ""}
 
 
+# Loi 22/068, art. 52, 4° : client domicilié, enregistré ou établi dans un État ou un territoire marqué dans Info de base > Localisation (registre T306)
+SIGNAL_PAYS_OBSTACLE = "Domicilié ou établi dans un État dont la législation ou les pratiques font obstacle à la lutte contre le blanchiment (loi 22/068, art. 52, 4°)"
+PAYS_OBSTACLE = """exists (select 1 from localite l where l.niveau = 'pays' and l.actif and l.obstacle_lbc
+                             and lower(l.nom) = lower(trim(coalesce(nullif(p.pays, ''), m.pays, ''))))"""
+
+
 def signaux_profil(tid: int, jour: str) -> list[str]:
     """A10 : vigilance renforcée (Instr. BCC 15, art. 39) : courrier domicilié dans une boîte postale, chez un tiers ou aux guichets d'un établissement de crédit ;
-    adresse changée plusieurs fois en douze mois"""
+    adresse changée plusieurs fois en douze mois ; pays de l'adresse marqué (loi 22/068, art. 52, 4°)"""
     s = []
-    r = une("""select coalesce(p.bp, m.bp, '') <> '' as bp, t.courrier_domicilie from tiers t left join tiers_personne p on p.tiers_id = t.id
-               left join tiers_morale m on m.tiers_id = t.id where t.id = %s""", (tid,)) or {}
+    r = une(f"""select coalesce(p.bp, m.bp, '') <> '' as bp, t.courrier_domicilie, {PAYS_OBSTACLE} as pays_obstacle
+                from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id where t.id = %s""", (tid,)) or {}
     if r.get("bp"):
         s.append("Courrier domicilié dans une boîte postale (Instr. BCC 15, art. 39)")
     if r.get("courrier_domicilie"):
         s.append(COURRIER_DOMICILIE[r["courrier_domicilie"]])
+    if r.get("pays_obstacle"):
+        s.append(SIGNAL_PAYS_OBSTACLE)
     cles = ("adresse", "province", "ville", "commune", "quartier", "rue", "numeroRue")
     n = sum(1 for r in lignes("select avant, apres from tiers_modification where tiers_id = %s and modifie_le >= %s::date - interval '12 months'", (tid, jour))
             if any(((json_lu(r["avant"]) or {}).get(k) or "") != ((json_lu(r["apres"]) or {}).get(k) or "") for k in cles))
@@ -339,7 +347,7 @@ def profils_lister(u: dict, filtre: str = "echues") -> list[dict]:
     membres = f"t.institution_id = %s and t.statut in ('a_viser', 'actif', 'modifie_a_revalider'){ag}"
     params = (u["institution_id"], *pa)
     tous = lignes(f"""select t.id, t.numero, t.statut, t.personne_exposee, t.courrier_domicilie, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom, coalesce(p.bp, m.bp, '') <> '' as bp,
-                             (select d.fin_fonction from dossier_ppe d where d.tiers_id = t.id limit 1) as fin_fonction
+                             (select d.fin_fonction from dossier_ppe d where d.tiers_id = t.id limit 1) as fin_fonction, {PAYS_OBSTACLE} as pays_obstacle
                       from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id where {membres} order by t.numero""", params)
     dernier = {r["tiers_id"]: r for r in lignes(f"""select distinct on (r.tiers_id) r.*, (r.evalue_le + interval '6 months')::date::text as prochaine, x.nom as evaluateur,
                                                           y.nom as approbateur
@@ -366,7 +374,8 @@ def profils_lister(u: dict, filtre: str = "echues") -> list[dict]:
         pr = dernier.get(t["id"])
         signaux = (["Courrier domicilié dans une boîte postale (Instr. BCC 15, art. 39)"] if t["bp"] else []) + \
             ([COURRIER_DOMICILIE[t["courrier_domicilie"]]] if t["courrier_domicilie"] else []) + \
-            ([f"Adresse changée {changements[t['id']]} fois en douze mois (Instr. BCC 15, art. 39)"] if changements.get(t["id"], 0) >= 2 else [])
+            ([f"Adresse changée {changements[t['id']]} fois en douze mois (Instr. BCC 15, art. 39)"] if changements.get(t["id"], 0) >= 2 else []) + \
+            ([SIGNAL_PAYS_OBSTACLE] if t["pays_obstacle"] else [])
         vues.append({"tiersId": t["id"], "membre": t["numero"], "client": " ".join(x for x in (t["nom"], t["postnom"], t["prenom"]) if x),
                      "exposee": t["id"] in exposes or t["id"] in lies, "niveau": pr["niveau"] if pr else "", "niveauLibelle": NIVEAUX.get(pr["niveau"], "") if pr else "",
                      "motif": (pr["motif"] or "") if pr else "", "evalueLe": pr["evalue_le"].isoformat() if pr else "", "evaluePar": (pr["evaluateur"] or "") if pr else "",
