@@ -79,7 +79,7 @@ Les normes se calculent sur la balance dans l'écran Normes prudentielles (SN01,
 | Art. 28 | IMF : un client ≤ 5 % des FPP, au-delà accord préalable BCC ; al. 4 : de même pour les avoirs chez un correspondant | Crédit ; Prudentiel (avoirs additionnés par correspondant, T97, T318) | Contrôle avant déblocage | lu |
 | Art. 29 | COOPEC : un membre ≤ 10 % des FPP ; al. 2 : de même pour les avoirs chez un correspondant | Crédit ; Prudentiel (avoirs additionnés par correspondant, T97, T318) | Contrôle avant déblocage | lu |
 | Art. 31 à 33 | Ressources stables / emplois stables ≥ 100 % ; en réseau, non consolidé (art. 31, al. 2) | Prudentiel (SN01 ; hors normes consolidées, T322) | lu |
-| Art. 34 à 36 ; Instr. 005, art. 2 à 4 | Immobilisations retenues ≤ 50 % des FPP ; en réseau, non consolidé (art. 36, al. 3 ; Instr. 005, art. 4, al. 3) | Prudentiel (SN01 ; hors normes consolidées, T322) | lu |
+| Art. 34 à 36 ; Instr. 005, art. 2 à 4 | Immobilisations retenues ≤ 50 % des FPP, jugé sur les montants (FPP nuls ou négatifs : non respectée) ; en réseau, non consolidé (art. 36, al. 3 ; Instr. 005, art. 4, al. 3) | Prudentiel (SN01, T323 ; hors normes consolidées, T322) | en place |
 | Art. 39 | Produits connexes ≤ 20 % des produits N-1 | Prudentiel | lu |
 | Art. 40 à 43 | Position de change par devise entre -5 % et 5 % des FPP (15 % pour les devises principales), globale ≤ 15 % | Prudentiel, Cours et change | lu |
 

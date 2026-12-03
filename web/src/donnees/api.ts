@@ -10218,8 +10218,10 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
   out.push(ligneNorme("participations", "Participations / fonds propres prudentiels", "Instr. BCC 002, art. 30", debitNormes(s, ["25"]) - (coopec ? debitNormes(s, ["252"]) : 0), fpp, 25, "max"));
   out.push(ligneNorme("ressources", "Ressources stables / emplois stables", `Instr. BCC 002, art. 31 à 33${coopec ? " ; loi 002/2002, art. 59, 2°" : ""}`,
     fpp + creditNormes(s, ["34"]) + creditNormes(s, ["35"]) + creditNormes(s, ["16"]) - creditNormes(s, ["1622"]), debitNormes(s, ["2"]) + debitNormes(s, ["30", "31"]) + debitNormes(s, ["39", "38"]), 100, "min"));
-  out.push(ligneNorme("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36",
-    debitNormes(s, ["2"]) - debitNormes(s, ["251"]) - debitNormes(s, ["255"]) - debitNormes(s, ["20"]), fpp, 50, "max"));
+  const immobilisations = debitNormes(s, ["2"]) - debitNormes(s, ["251"]) - debitNormes(s, ["255"]) - debitNormes(s, ["20"]);
+  const im = ligneNorme("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36", immobilisations, fpp, 50, "max");
+  im.respect = immobilisations * 100 <= 50 * fpp;   // jugé sur les montants : des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 005, art. 3 et 4 ; T323)
+  out.push(im);
   out.push(ligneNorme("connexes", "Produits des opérations connexes / produits de l'année précédente", "Instr. BCC 002, art. 39", connexesN, produitsN1, 20, "max"));
   const devises = Object.keys(positions).sort(), plusUtilisee = devises.reduce<string | null>((m, x) => (m === null || positions[x]!.volume > positions[m]!.volume ? x : m), null);
   for (const dv of devises) out.push(ligneNorme(`change_${dv}`, `Position de change en ${dv} / fonds propres prudentiels`, "Instr. BCC 002, art. 40 à 43", positions[dv]!.position, fpp, dv === plusUtilisee ? 15 : 5, "bande"));

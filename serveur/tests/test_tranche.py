@@ -6662,6 +6662,15 @@ def test_normes_prudentielles_calcul():
     y = {n["code"]: n for n in calculer("coopec", {**s, "5620": -8_000_000, "5330": -12_000_000}, -1_000_000, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}
     assert (y["liquidite"]["numerateur"], y["risques"]["numerateur"]) == (40_000_000, 89_000_000)
     assert {n["code"]: n for n in calculer("coopec", {**s, "5300": 2_000_000}, -1_000_000, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}["risques"]["numerateur"] == 91_000_000
+    # Conformité C1 (V035-1, V035-2) : immobilisations retenues au plus 50 % des fonds propres prudentiels, jugé sur les montants ; des fonds propres
+    # négatifs ou nuls ne couvrent aucune immobilisation (Instr. BCC 005, art. 3 et 4 ; Instr. BCC 002, art. 35 et 36 ; registre T323)
+    for profil in ("coopec", "entreprise_microcredit"):
+        im = lambda s_, r: {n["code"]: n for n in calculer(profil, s_, r, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}["immobilisations"]
+        neg = im({"2410": 20_000_000, "1030": -5_000_000}, -30_000_000)
+        assert neg["denominateur"] < 0 and neg["respect"] is False
+        assert (im({"2410": 20_000_000, "1030": -5_000_000}, -5_000_000)["ratio"], im({"2410": 20_000_000, "1030": -5_000_000}, -5_000_000)["respect"]) == (None, False)
+        assert im({"1030": -5_000_000}, -5_000_000)["respect"] is True                       # sans immobilisations, rien à couvrir
+        assert im({"2410": 20_000_000, "1030": -40_000_000}, 0)["respect"] is True and im({"2410": 20_000_000, "1030": -39_000_000}, 0)["respect"] is False
 
 
 def test_normes_correspondants_par_banque(clients):

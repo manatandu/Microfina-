@@ -4749,6 +4749,18 @@ describe("journée de guichet", () => {
     const apres = await etat();
     expect([apres.liquidite!.numerateur - avant.liquidite!.numerateur, apres.risques!.numerateur - avant.risques!.numerateur]).toEqual([18_000_000, 10_000_000]);
   });
+  it("immobilisations retenues face à des fonds propres prudentiels négatifs : non respectée (Conformité C1, V035-1, V035-2 ; Instr. BCC 005, art. 3 et 4 ; T323), comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    await connecter("plumbala");
+    const etat = () => api.normes.etat({ date: "2026-11-05" });
+    const avant = await etat(), perte = Math.max(avant.fondsPropres.prudentiels, 0) + 10_000_000;
+    const ligne = (compte: string, sens: "D" | "C", m: number) => ({ compte, sens, devise: "CDF" as const, montant: m, montantCdf: m });
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Perte de l'exercice", piece: "ESSAI-323", saisiPar: 1, validePar: 2, lignes: [ligne("610", "D", perte), ligne("241", "D", 5_000_000), ligne("330", "C", perte + 5_000_000)] });
+    await comptabiliserJournee(j.id, s.id);
+    await connecter("plumbala");
+    const apres = await etat(), im = apres.normes.find((z) => z.code === "immobilisations")!;
+    expect([apres.fondsPropres.prudentiels < 0, im.numerateur > 0, im.ratio! < 0, im.respect]).toEqual([true, true, true, false]);
+  });
   it("avoirs chez un même correspondant additionnés ; banque non congolaise à 100 % (Conformité C1, V031-5, V031-11, V031-12 ; Instr. BCC 002, art. 15, 28 et 29 ; T318), comme le serveur", async () => {
     const { j, s } = await journeeOuverte();
     await connecter("plumbala");
