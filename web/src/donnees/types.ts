@@ -86,7 +86,7 @@ export interface Beneficiaire { nom: string; postnom: string; prenom: string; se
 export interface Tiers {
   id: number;
   type: "physique" | "morale" | "groupe";
-  apparente?: "actionnaire" | "administrateur" | "dirigeant" | "personnel" | "famille" | "societe_liee" | "contrat" | null;   // registre CR-3
+  apparente?: "actionnaire" | "administrateur" | "dirigeant" | "personnel" | "famille" | "societe_liee" | "contrat" | "filiale_ec" | null;   // registre CR-3 ; Instr. BCC 51, art. 13
   numero: string;
   statut: "prospect" | "a_viser" | "actif" | "modifie_a_revalider" | "resilie" | "refuse";   // refuse : A5, refus motivé
   refusMotif?: string; refuseLe?: string;

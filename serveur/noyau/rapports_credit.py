@@ -323,7 +323,8 @@ def indicateurs(u, p) -> dict:
 # ---------- Deux états du manuel de procédures d'une COOPEC, demandés par le porteur le 27/11/2026 (registre T248) ----------
 LIENS = {"actionnaire": "Actionnaire ou membre fondateur", "administrateur": "Administrateur", "dirigeant": "Dirigeant", "personnel": "Personnel",
          "famille": "Famille au premier degré d'une de ces personnes", "societe_liee": "Société liée à l'institution ou à une de ces personnes",
-         "contrat": "Lié par un contrat de garantie croisée ou d'affaires"}     # Instr. BCC 002, art. 27 ; mêmes libellés que l'écran des personnes apparentées (SC01)
+         "contrat": "Lié par un contrat de garantie croisée ou d'affaires",
+         "filiale_ec": "Filiale ou participation, établissement de crédit"}     # Instr. BCC 002, art. 27 ; Instr. BCC 51, art. 13 ; mêmes libellés que l'écran SC01
 
 
 def encours_par_membre(u, d: date) -> dict[int, int]:

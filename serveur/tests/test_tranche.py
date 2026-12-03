@@ -5106,6 +5106,48 @@ def test_engagement_apparente_conseil(clients, journee):
     assert eng("ES-S2").status_code == 200
 
 
+def test_apparentes_filiale_ec(clients, journee):
+    """Conformité C3 (V024-7, V024-8) : société de microfinance ou entreprise de microcrédit, une filiale ou une participation qui est un établissement de
+    crédit est hors du plafond de 20 % des apparentés et hors de la part déduite des fonds propres de base (Instr. BCC 51, art. 2 et 13, al. 2) ; l'accord
+    du Conseil reste exigé (art. 8) ; une COOPEC n'est pas visée par l'Instr. 51 (registre T334)"""
+    from datetime import date as D
+    from noyau.bd import executer
+    from noyau.normes import elements
+    agent, conf = clients["agent"], clients["conf"]
+    k = T("0412-000318")
+    assert conf.post(f"/api/conformite/apparentes/{k}", {"lien": "filiale"}, **H).json()["message"] == ("Lien : actionnaire ou fondateur, administrateur, dirigeant, "
+                                                                                                        "personnel, famille, société liée, contrat, ou filiale ou participation établissement de crédit.")
+    assert conf.post(f"/api/conformite/apparentes/{k}", {"lien": "filiale_ec"}, **H).status_code == 200
+    assert ident("select apparente from tiers where id = %s", (k,)) == "filiale_ec"
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    base = {"tiersId": k, "type": "caution", "description": "Caution de marché", "montant": 50000000, "duree": 6, "pourcentage": "0", "forfait": 0, "garantie": 0,
+            "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101", "consentementLe": "2026-11-03",
+            "accordBccRef": "BCC/2026/51"}
+    eng = lambda ref, **x: agent.post("/api/credit/engagements", {**base, "reference": ref, "consentementRef": f"CS-{ref}", **x}, **H)
+    arreter_fonds_propres("2026-10-31", 200000000)                      # 20 % = 400 000 CDF, sous l'engagement de 500 000 CDF
+    assert "art. 25" in eng("ES-F1").json()["message"]                 # COOPEC : la filiale compte
+    executer("update institution set profil = 'societe_microfinance'")
+    assert "Conseil d'administration" in eng("ES-F1").json()["message"]
+    r = eng("ES-F1", accordConseilRef="CA/2026/9")
+    assert r.status_code == 200, r.content                               # hors du plafond de 20 % (art. 13, al. 2)
+    conf.post(f"/api/conformite/apparentes/{k}", {"lien": "administrateur"}, **H)
+    assert "art. 25" in eng("ES-F2", accordConseilRef="CA/2026/9").json()["message"]
+    # les normes : la filiale ne compte pas dans les apparentés d'une société de microfinance ; elle compte pour une COOPEC
+    conf.post(f"/api/conformite/apparentes/{k}", {"lien": None}, **H)
+    executer("update institution set profil = 'coopec'")
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    cid = credit_debloque(clients, journee)
+    comptabiliser_journee(clients, journee)
+    u = {"institution_id": ident("select institution_id from credit where id = %s", (cid,))}
+    executer("update tiers set apparente = 'filiale_ec' where id = %s", (k,))
+    tout = elements(u, D(2026, 11, 5), {})["apparentes"]
+    assert tout > 0
+    executer("update institution set profil = 'societe_microfinance'")
+    assert elements(u, D(2026, 11, 5), {})["apparentes"] == 0
+    executer("update tiers set apparente = 'administrateur' where id = %s", (k,))
+    assert elements(u, D(2026, 11, 5), {})["apparentes"] == tout
+
+
 def test_rapports_credit(clients, journee):
     """S101 (p. 121, menu seul) : huit rapports (registre S101-1 à S101-10, CR-13) ; indicateur de gestion selon l'annexe de l'Instr. BCC 004 (CR-26)"""
     from django.db import connection
@@ -6880,6 +6922,19 @@ def test_normes_prudentielles_calcul():
         assert (im({"2410": 20_000_000, "1030": -5_000_000}, -5_000_000)["ratio"], im({"2410": 20_000_000, "1030": -5_000_000}, -5_000_000)["respect"]) == (None, False)
         assert im({"1030": -5_000_000}, -5_000_000)["respect"] is True                       # sans immobilisations, rien à couvrir
         assert im({"2410": 20_000_000, "1030": -40_000_000}, 0)["respect"] is True and im({"2410": 20_000_000, "1030": -39_000_000}, 0)["respect"] is False
+    # Conformité C3 (V024-7) : société de microfinance, entreprise de microcrédit, la part des apparentés au-delà de 20 % des fonds propres réglementaires
+    # se déduit des fonds propres de base (Instr. BCC 51, art. 2 et 13, al. 1 ; registre T334) ; une COOPEC n'est pas visée
+    avant = fonds_propres(s, -1_000_000)
+    exc = 25_000_000 - avant["prudentiels"] * 20 // 100
+    for profil in ("societe_microfinance", "entreprise_microcredit"):
+        smf = fonds_propres(s, -1_000_000, 0, profil, 25_000_000)
+        assert exc > 0 and (smf["deductionApparentes"], smf["base"], smf["prudentielsAvantDeduction"]) == (exc, avant["base"] - exc, avant["prudentiels"])
+        assert smf["complementaires"] == min(30_000_000, (avant["base"] - exc) // 2) + 5_000_000 and smf["prudentiels"] == smf["base"] + smf["retenus"]
+    assert fonds_propres(s, -1_000_000, 0, "coopec", 25_000_000) == {**avant, "deductionApparentes": 0, "prudentielsAvantDeduction": avant["prudentiels"]}
+    assert fonds_propres(s, -1_000_000, 0, "societe_microfinance", 18_000_000)["deductionApparentes"] == 0    # sous les 20 %
+    ap = {n["code"]: n for n in calculer("societe_microfinance", s, -1_000_000, 0, 0, {}, {}, 25_000_000, 2800.0, False)["normes"]}["apparentes"]
+    assert (ap["denominateur"], ap["reference"]) == (avant["prudentiels"], "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13")
+    assert {n["code"]: n for n in calculer("coopec", s, -1_000_000, 0, 0, {}, {}, 25_000_000, 2800.0, False)["normes"]}["apparentes"]["reference"] == "Instr. BCC 002, art. 25 et 27"
 
 
 def test_normes_correspondants_par_banque(clients):

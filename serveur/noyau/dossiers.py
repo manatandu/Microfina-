@@ -14,7 +14,7 @@ from .bd import ErreurMetier, executer, lignes, une, valeur, verrou_numero
 from .services import cours, est_coopec, exiger, journee_courante, json_lu, titulaire
 from .fuseau import jour_agence
 
-APPARENTES = ("actionnaire", "administrateur", "dirigeant", "personnel", "famille", "societe_liee", "contrat")
+APPARENTES = ("actionnaire", "administrateur", "dirigeant", "personnel", "famille", "societe_liee", "contrat", "filiale_ec")
 EN_COURS = ("mis_en_place", "vise", "debloque")                           # crédits qui comptent dans l'encours
 
 
@@ -97,7 +97,8 @@ def marquer_apparente(u, tid: int, d) -> list[dict]:
     exiger(u)
     lien = (d or {}).get("lien")
     if lien is not None and lien not in APPARENTES:
-        raise ErreurMetier("Lien : actionnaire ou fondateur, administrateur, dirigeant, personnel, famille, société liée ou contrat.")
+        raise ErreurMetier("Lien : actionnaire ou fondateur, administrateur, dirigeant, personnel, famille, société liée, contrat, ou filiale ou participation "
+                           "établissement de crédit.")
     if not une("select 1 from tiers where id = %s and institution_id = %s", (tid, u["institution_id"])):
         raise ErreurMetier("Client introuvable.")
     executer("update tiers set apparente = %s, apparente_par = %s, apparente_le = now() where id = %s", (lien, u["id"], tid))
@@ -371,8 +372,11 @@ def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, fait
     if faitiere_ref is not None and faitiere and (depasse or apparente) and not faitiere_ref:
         raise ErreurMetier(f"{'Personne apparentée' if apparente else 'Plafond par emprunteur dépassé'} : référence de l'autorisation de la faîtière ({faitiere}) "
                            "(Instr. BCC 0011, art. 8).")
-    if apparente:
-        ids = [r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null", (u["institution_id"],))]
+    # Société de microfinance, entreprise de microcrédit : le plafond de 20 % ne vise pas les filiales et participations qui sont des établissements
+    # de crédit (Instr. BCC 51, art. 2 et 13, al. 2) ; elles ne comptent pas dans le total des apparentés
+    hors = [] if coopec else ["filiale_ec"]
+    if apparente and apparente not in hors:
+        ids = [r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null and apparente <> all(%s::text[])", (u["institution_id"], hors))]
         tot = encours(u, ids) + m_cdf
         if tot * 5 > fp["montant"]:
             raise ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).")

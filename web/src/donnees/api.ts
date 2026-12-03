@@ -3623,7 +3623,7 @@ const analyses = {
 
 // ---------- S86 à S88 : Crédit > Dossier de crédit : demande, contrôle, approbation (manuel p. 113 et 114). Mêmes règles que serveur/noyau/dossiers.py.
 // Registre S86, S87, S88, CR-2, CR-3, CR-8, CR-14, CR-25. ----------
-const APPARENTES = ["actionnaire", "administrateur", "dirigeant", "personnel", "famille", "societe_liee", "contrat"] as const;
+const APPARENTES = ["actionnaire", "administrateur", "dirigeant", "personnel", "famille", "societe_liee", "contrat", "filiale_ec"] as const;
 const entierDossier = (d: Record<string, unknown> | undefined, k: string, nom: string, mini = 0) => {
   let v = d?.[k]; if (v === undefined || v === null || v === "") v = 0;
   if (typeof v !== "number" || !Number.isInteger(v) || v < mini) throw new ErreurMetier(`${nom} : un nombre entier, ${mini} ou plus.`);
@@ -3667,8 +3667,11 @@ function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: s
   const faitiere = coopec ? (E.institution.faitiereAffiliation ?? "").trim() : "";
   if (faitiereRef !== undefined && faitiere && (depasse.length || apparente) && !faitiereRef)
     throw new ErreurMetier(`${apparente ? "Personne apparentée" : "Plafond par emprunteur dépassé"} : référence de l'autorisation de la faîtière (${faitiere}) (Instr. BCC 0011, art. 8).`);
-  if (apparente) {
-    const tot = encoursDossier(E.tiers.filter((y) => y.apparente).map((y) => y.id)) + mCdf;
+  // Société de microfinance, entreprise de microcrédit : le plafond de 20 % ne vise pas les filiales et participations qui sont des établissements de crédit
+  // (Instr. BCC 51, art. 2 et 13, al. 2) ; elles ne comptent pas dans le total des apparentés. Comme le serveur.
+  const hors = (lien: Tiers["apparente"]) => !coopec && lien === "filiale_ec";
+  if (apparente && !hors(E.tiers.find((y) => y.id === tid)?.apparente)) {
+    const tot = encoursDossier(E.tiers.filter((y) => y.apparente && !hors(y.apparente)).map((y) => y.id)) + mCdf;
     if (tot * 5 > fp.montant) throw new ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).");
     if (coopec && tot * 5 > depotsMembres() && !bcc) throw new ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.");
   }
@@ -3736,7 +3739,8 @@ const dossiers = {
   /** Registre CR-3 : case « Personne apparentée » et lien (Instr. BCC 002, art. 27) */
   marquerApparente(tid: number, d: { lien: Tiers["apparente"] }) {
     exiger();
-    if (d.lien != null && !APPARENTES.includes(d.lien)) throw new ErreurMetier("Lien : actionnaire ou fondateur, administrateur, dirigeant, personnel, famille, société liée ou contrat.");
+    if (d.lien != null && !APPARENTES.includes(d.lien))
+      throw new ErreurMetier("Lien : actionnaire ou fondateur, administrateur, dirigeant, personnel, famille, société liée, contrat, ou filiale ou participation établissement de crédit.");
     const t = E.tiers.find((x) => x.id === tid);
     if (!t) throw new ErreurMetier("Client introuvable.");
     t.apparente = d.lien ?? null; enregistrer(); return dossiers.listeApparentes();
@@ -5119,7 +5123,7 @@ function portefeuilleRapport(d: string) {
 const veilleDe = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
 const LIENS_APPARENTES: Record<string, string> = { actionnaire: "Actionnaire ou membre fondateur", administrateur: "Administrateur", dirigeant: "Dirigeant", personnel: "Personnel",
   famille: "Famille au premier degré d'une de ces personnes", societe_liee: "Société liée à l'institution ou à une de ces personnes",
-  contrat: "Lié par un contrat de garantie croisée ou d'affaires" };     // Instr. BCC 002, art. 27 ; mêmes libellés que l'écran des personnes apparentées (SC01)
+  contrat: "Lié par un contrat de garantie croisée ou d'affaires", filiale_ec: "Filiale ou participation, établissement de crédit" };   // Instr. BCC 002, art. 27 ; Instr. BCC 51, art. 13 ; comme SC01
 /** Capital restant dû de chaque membre à la date, tous ses crédits en cours réunis, en CDF au cours du jour (comme rapports_credit.encours_par_membre) */
 function encoursParMembre(d: string) {
   const par = new Map<number, number>();
@@ -10229,18 +10233,24 @@ function ligneNorme(code: string, libelle: string, reference: string, num: numbe
   const respect = !applicable || ratio === null ? null : sens === "min" ? ratio >= norme : sens === "bande" ? Math.abs(ratio) <= norme : ratio <= norme;
   return { code, libelle, reference, numerateur: num, denominateur: den, ratio, norme, sens, applicable, respect };
 }
-/** Art. 8, 9 et 11 ; le résultat pas encore affecté se lit comme les sous-comptes 130 et 131 (comme normes.fonds_propres) */
-function fondsPropresNormes(s: Map<string, number>, resultat: number, decote = 0) {
-  const base = creditNormes(s, ["10", "110", "111", "12", "13", "144", "170", "171"]) + resultat - debitNormes(s, ["20", "252", "2510"]);
-  const complementaires = creditNormes(s, ["14"]) - creditNormes(s, ["144"]) + creditNormes(s, ["15"]) + Math.min(creditNormes(s, ["1622"]) - decote, Math.floor(Math.max(base, 0) / 2))
-    + creditNormes(s, ["172"]) + creditNormes(s, ["18"]) - debitNormes(s, ["255"]);
-  const retenus = Math.min(complementaires, Math.max(base, 0));
-  return { base, complementaires, retenus, prudentiels: base + retenus };
+/** Art. 8, 9 et 11 ; le résultat pas encore affecté se lit comme les sous-comptes 130 et 131. Société de microfinance, entreprise de microcrédit : la part
+ *  des apparentés au-delà de 20 % des fonds propres d'avant la déduction se déduit de la base (Instr. BCC 51, art. 13, al. 1). Comme normes.fonds_propres */
+const DEDUCTION_APPARENTES = ["societe_microfinance", "entreprise_microcredit"];
+function fondsPropresNormes(s: Map<string, number>, resultat: number, decote = 0, profil = "", apparentes = 0) {
+  const calcul = (base: number) => {
+    const complementaires = creditNormes(s, ["14"]) - creditNormes(s, ["144"]) + creditNormes(s, ["15"]) + Math.min(creditNormes(s, ["1622"]) - decote, Math.floor(Math.max(base, 0) / 2))
+      + creditNormes(s, ["172"]) + creditNormes(s, ["18"]) - debitNormes(s, ["255"]);
+    const retenus = Math.min(complementaires, Math.max(base, 0));
+    return { base, complementaires, retenus, prudentiels: base + retenus };
+  };
+  const avant = calcul(creditNormes(s, ["10", "110", "111", "12", "13", "144", "170", "171"]) + resultat - debitNormes(s, ["20", "252", "2510"]));
+  const excedent = DEDUCTION_APPARENTES.includes(profil) ? Math.max(0, apparentes - Math.floor(Math.max(avant.prudentiels, 0) * 20 / 100)) : 0;
+  return { ...(excedent ? calcul(avant.base - excedent) : avant), deductionApparentes: excedent, prudentielsAvantDeduction: avant.prudentiels };
 }
 function calculerNormes(profil: string, s: Map<string, number>, resultat: number, connexesN: number, produitsN1: number, positions: Record<string, { position: number; volume: number }>,
   encours: Map<number | string, number>, apparentes: number, usd: number, tresorerieAssuree: boolean, decote = 0, correspondant = 0, caisseCouverte = 0, fusion = 0, etrangers = 0) {
   const coopec = profil === "coopec" || profil === "faitiere", emc = profil === "entreprise_microcredit";
-  const fp = fondsPropresNormes(s, resultat, decote), fpp = fp.prudentiels, depots = creditNormes(s, ["33", "34", "35", "36", "373"]);
+  const fp = fondsPropresNormes(s, resultat, decote, profil, apparentes), fpp = fp.prudentiels, depots = creditNormes(s, ["33", "34", "35", "36", "373"]);
   const out: LigneNorme[] = [];
   if (!coopec) {
     const mini = Math.round((CAPITAL_MINIMUM_USD[profil] ?? 0) * usd * 100);
@@ -10257,7 +10267,9 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
   out.push(ligneNorme("liquidite", "Liquidité immédiate : disponibilités / dépôts à vue", "Instr. BCC 002, art. 16 à 18", debiteursNormes(s, ["56", "57"]), creditNormes(s, ["330", "331", "332"]), 20, "min", !emc));
   if (coopec) out.push(ligneNorme("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°",
     debitNormes(s, ["30", "31", "32", "39"]) + debitNormes(s, ["25"]) + debiteursNormes(s, ["53", "56"]) + debitNormes(s, ["00"]), depots, 200, "max"));
-  out.push(ligneNorme("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", "Instr. BCC 002, art. 25 et 27", apparentes, fpp, 20, "max"));
+  // le plafond se mesure sur les fonds propres d'avant la déduction de l'excédent (Instr. BCC 51, art. 13)
+  out.push(ligneNorme("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", coopec ? "Instr. BCC 002, art. 25 et 27" : "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13",
+    apparentes, fp.prudentielsAvantDeduction, 20, "max"));
   if (coopec) out.push(ligneNorme("apparentes_depots", "Crédits et engagements aux apparentés / dépôts des membres", "Instr. BCC 002, art. 26 ; loi 002/2002, art. 59, 4°", apparentes, depots, 20, "max"));
   const plusGros = Math.max(0, ...encours.values());
   out.push(ligneNorme("division", `Plus gros risque sur un seul ${coopec ? "membre" : "client"} / fonds propres prudentiels`, coopec ? "Instr. BCC 002, art. 29" : "Instr. BCC 002, art. 28", plusGros, fpp, coopec ? 10 : 5, "max"));
@@ -10300,7 +10312,8 @@ function elementsNormes(au: string, s: Map<string, number>) {
   }
   for (const [k, v] of encours) if (v <= 0) encours.delete(k);
   const positions = Object.fromEntries(Object.entries(net).map(([dv, x]) => [dv, { position: Math.round(x.net * coursDe(dv as Devise, au)), volume: Math.round(x.volume * coursDe(dv as Devise, au)) }]));
-  const apparentes = [...encours].reduce((t, [k, v]) => t + (E.tiers.find((x) => x.id === k)?.apparente ? v : 0), 0);
+  // société de microfinance, entreprise de microcrédit : filiales et participations établissements de crédit hors du plafond (Instr. BCC 51, art. 2 et 13, al. 2)
+  const apparentes = [...encours].reduce((t, [k, v]) => { const a = E.tiers.find((x) => x.id === k)?.apparente; return t + (a && !(a === "filiale_ec" && !estCoopec()) ? v : 0); }, 0);
   // B16 : risques des clients liés par le contrôle, additionnés ; B21 : décote des dettes subordonnées (art. 10) ; B15 : plus gros avoir chez un correspondant (53, 56)
   const groupes = new Map<number, number>();
   for (const [tid, v] of encours) { const g = groupeSignature(tid)[0]!; groupes.set(g, (groupes.get(g) ?? 0) + v); }
@@ -10333,10 +10346,16 @@ function elementsNormes(au: string, s: Map<string, number>) {
   return { positions, groupes, apparentes, decote, correspondant: Math.max(0, ...parBanque.values()), correspondantHorsReseau: Math.max(0, ...horsReseau.values()), fusion, etrangers };
 }
 /** Le calcul des normes à une date, sans contrôle du droit : l'écran SN01 et le rapport d'activités (B13) le font de la même façon */
+/** Fonds propres de l'institution à la date, comme dans SN01 : décote des subordonnés, déduction des apparentés au-delà de 20 % (Instr. BCC 51, art. 13).
+ *  Comme normes.de_l_institution */
+function fondsPropresInstitution(au: string, s: Map<string, number>, resultat: number) {
+  const el = elementsNormes(au, s);
+  return fondsPropresNormes(s, resultat, el.decote, E.institution.profil, el.apparentes);
+}
 /** Fonds propres prudentiels à la date, sur la balance, comme normes.prudentiels (Instr. BCC 008, art. 12 ; registre T272) */
 function fondsPropresPrudentiels(au: string) {
   const { s, resultat, anterieurs } = soldesEf(au, Number(au.slice(0, 4)), true);
-  return fondsPropresNormes(s, resultat + anterieurs, elementsNormes(au, s).decote).prudentiels;
+  return fondsPropresInstitution(au, s, resultat + anterieurs).prudentiels;
 }
 function etatNormes(p: { date?: string }) {
   {
@@ -11028,7 +11047,7 @@ type SaisieBien = { [K in keyof Omit<ImmoBien, "id">]?: ImmoBien[K] | null };
 const CENTIMES_IMMO = 100;
 function seuilAutorisationImmo() {
   const j = journees.courante(), jd = j?.date ?? aujourdhui(), { s, resultat, anterieurs } = soldesEf(jd, Number(jd.slice(0, 4)), true);
-  return Math.floor(Math.max(fondsPropresNormes(s, resultat + anterieurs).base, 0) / 10);
+  return Math.floor(Math.max(fondsPropresInstitution(jd, s, resultat + anterieurs).base, 0) / 10);   // base après la déduction des apparentés (Instr. BCC 51, art. 13)
 }
 const immobilisations = {
   contexte() {
@@ -11084,7 +11103,7 @@ const immobilisations = {
     // Acquisition d'un actif patrimonial au-delà de 10 % des fonds propres de base : autorisation préalable de la BCC (Instr. BCC 41, art. 33), comme la cession
     const autorisationBcc = t("autorisationBcc");
     if (!autorisationBcc) { const { s, resultat, anterieurs } = soldesEf(j.date, Number(j.date.slice(0, 4)), true);
-      if ((ttc - tva) * CENTIMES_IMMO * 10 > Math.max(fondsPropresNormes(s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Acquisition au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33)."); }
+      if ((ttc - tva) * CENTIMES_IMMO * 10 > Math.max(fondsPropresInstitution(j.date, s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Acquisition au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33)."); }
     const b: ImmoBien = { id: ancien?.id ?? prochain(E.immoBiens), actif: true, numeroPiece: ancien?.numeroPiece ?? "",   // aucune pièce sans écriture (PCCI § 3.4 ; registre S137-2)
       dateOperation: ancien?.dateOperation ?? j.date,
       codification: t("codification"), refConstructeur: t("refConstructeur"), categorieId: Number(f.categorieId), familleId: f.id, libelle: t("libelle"), dateAcquisition: t("dateAcquisition"),
@@ -11201,7 +11220,7 @@ const immobilisations = {
     if (d.type === "Cession" && !autorisation) {   // B28 : cession au-delà de 10 % des fonds propres de base : autorisation préalable de la BCC (Instr. BCC 41, art. 33)
       const { s, resultat, anterieurs } = soldesEf(j.date, Number(j.date.slice(0, 4)), true);
       const pc = typeof d.prixCession === "number" ? d.prixCession : 0;   // registre T273 : le montant de l'opération est aussi le prix de cession (art. 33, al. 1)
-      if (Math.max(b.prixAcquisition * CENTIMES_IMMO, pc) * 10 > Math.max(fondsPropresNormes(s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Cession au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).");
+      if (Math.max(b.prixAcquisition * CENTIMES_IMMO, pc) * 10 > Math.max(fondsPropresInstitution(j.date, s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Cession au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).");
     }
     let prix = 0, contrepartie = "";
     if (d.type === "Cession") {

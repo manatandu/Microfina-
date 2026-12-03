@@ -16,9 +16,10 @@ from datetime import date
 
 from .bd import ErreurMetier, lignes, une, valeur
 from .etats_financiers import mouvements_gestion, soldes
-from .services import cours, exiger
+from .services import cours, est_coopec, exiger
 
 CAPITAL_MINIMUM_USD = {"entreprise_microcredit": 250000, "societe_microfinance": 700000}      # Instr. BCC 0010, art. 4
+DEDUCTION_APPARENTES = ("societe_microfinance", "entreprise_microcredit")                     # Instr. BCC 51, art. 2 et 13
 CONNEXES = ("721", "722", "723", "727", "7289", "741", "748")                                 # Instr. BCC 002, art. 39
 CREDITS = ("30", "31", "32", "39")                                                            # crédits distribués (art. 23)
 
@@ -38,14 +39,20 @@ def debiteurs(s: dict, *pref) -> int:
     return sum(v for k, v in s.items() if k.startswith(pref) and v > 0)
 
 
-def fonds_propres(s: dict, resultat: int, decote: int = 0) -> dict:
+def fonds_propres(s: dict, resultat: int, decote: int = 0, profil: str = "", apparentes: int = 0) -> dict:
     """Art. 8 : base ; art. 9 : complémentaires ; art. 11 : complémentaires dans la limite de la base, dettes subordonnées dans la limite de 50 % de la base.
-    Le résultat de l'exercice pas encore affecté se lit comme les excédents non affectés ou la perte (sous-comptes 130 et 131)."""
-    base = c(s, "10", "110", "111", "12", "13", "144", "170", "171") + resultat - d(s, "20", "252", "2510")
-    subordonnes = c(s, "1622") - decote            # art. 10 : 20 % de moins par an quand il reste moins de cinq ans à courir
-    complementaires = c(s, "14") - c(s, "144") + c(s, "15") + min(subordonnes, max(base, 0) // 2) + c(s, "172") + c(s, "18") - d(s, "255")
-    retenus = min(complementaires, max(base, 0))
-    return {"base": base, "complementaires": complementaires, "retenus": retenus, "prudentiels": base + retenus}
+    Le résultat de l'exercice pas encore affecté se lit comme les excédents non affectés ou la perte (sous-comptes 130 et 131).
+    Société de microfinance, entreprise de microcrédit : la part des crédits et engagements aux apparentés qui excède 20 % des fonds propres réglementaires
+    se déduit des fonds propres de base (Instr. BCC 51, art. 13, al. 1) ; les 20 % se lisent sur les fonds propres d'avant la déduction, sans second tour."""
+    def calcul(base: int) -> dict:
+        subordonnes = c(s, "1622") - decote        # art. 10 : 20 % de moins par an quand il reste moins de cinq ans à courir
+        complementaires = c(s, "14") - c(s, "144") + c(s, "15") + min(subordonnes, max(base, 0) // 2) + c(s, "172") + c(s, "18") - d(s, "255")
+        retenus = min(complementaires, max(base, 0))
+        return {"base": base, "complementaires": complementaires, "retenus": retenus, "prudentiels": base + retenus}
+    avant = calcul(c(s, "10", "110", "111", "12", "13", "144", "170", "171") + resultat - d(s, "20", "252", "2510"))
+    excedent = max(0, apparentes - max(avant["prudentiels"], 0) * 20 // 100) if profil in DEDUCTION_APPARENTES else 0
+    fp = calcul(avant["base"] - excedent) if excedent else avant
+    return {**fp, "deductionApparentes": excedent, "prudentielsAvantDeduction": avant["prudentiels"]}
 
 
 def ligne(code, libelle, reference, num, den, norme, sens, applicable=True) -> dict:
@@ -64,7 +71,7 @@ def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: 
     pondérés à 100 % au lieu de 25 % (art. 15 ; registre T318)."""
     coopec = profil in ("coopec", "faitiere")
     emc = profil == "entreprise_microcredit"
-    fp = fonds_propres(s, resultat, decote)
+    fp = fonds_propres(s, resultat, decote, profil, apparentes)
     fpp = fp["prudentiels"]
     depots = c(s, "33", "34", "35", "36", "373")
     out = []
@@ -83,7 +90,9 @@ def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: 
     if coopec:
         risques = d(s, *CREDITS) + d(s, "25") + debiteurs(s, "53", "56") + d(s, "00")
         out.append(ligne("risques", "Risques / dépôts des membres", "Instr. BCC 002, art. 22 à 24 ; loi 002/2002, art. 59, 5°", risques, depots, 200, "max"))
-    out.append(ligne("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels", "Instr. BCC 002, art. 25 et 27", apparentes, fpp, 20, "max"))
+    # Le plafond se mesure sur les fonds propres d'avant la déduction de l'excédent (Instr. BCC 51, art. 13)
+    out.append(ligne("apparentes", "Crédits et engagements aux apparentés / fonds propres prudentiels",
+                     "Instr. BCC 002, art. 25 et 27" if coopec else "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13", apparentes, fp["prudentielsAvantDeduction"], 20, "max"))
     if coopec:
         out.append(ligne("apparentes_depots", "Crédits et engagements aux apparentés / dépôts des membres", "Instr. BCC 002, art. 26 ; loi 002/2002, art. 59, 4°", apparentes, depots, 20, "max"))
     plus_gros = max(encours.values(), default=0)
@@ -145,7 +154,10 @@ def elements(u, au: date, s: dict) -> dict:
                        group by 1""", (i, au)):
         if int(r["s"]) > 0:
             encours[r["tiers_id"]] += int(r["s"])
-    apparentes = {r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null", (i,))}
+    # Société de microfinance, entreprise de microcrédit : les filiales et participations qui sont des établissements de crédit sont hors du plafond
+    # des apparentés (Instr. BCC 51, art. 2 et 13, al. 2)
+    hors = [] if est_coopec(u) else ["filiale_ec"]
+    apparentes = {r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null and apparente <> all(%s::text[])", (i, hors))}
     # B16 : « une seule signature » : les risques des clients liés par le contrôle s'additionnent (art. 28, al. 3)
     from .dossiers import groupe_signature
     groupes: dict = defaultdict(int)
@@ -201,11 +213,18 @@ def elements(u, au: date, s: dict) -> dict:
             "correspondant": max(par_banque.values(), default=0), "correspondantHorsReseau": max(hors_reseau.values(), default=0), "fusion": fusion, "etrangers": etrangers}
 
 
+def de_l_institution(u, au: date, s: dict, resultat: int) -> dict:
+    """Fonds propres de l'institution à la date, comme dans SN01 : décote des dettes subordonnées (art. 10) et, pour une société de microfinance ou
+    une entreprise de microcrédit, déduction de la part des apparentés au-delà de 20 % (Instr. BCC 51, art. 13)"""
+    e = elements(u, au, s)
+    return fonds_propres(s, resultat, e["decote"], valeur("select profil from institution where id = %s", (u["institution_id"],)) or "", e["apparentes"])
+
+
 def prudentiels(u, au: date) -> int:
     """Fonds propres prudentiels à la date, calculés sur la balance comme dans SN01 (art. 7 à 11) : les plafonds de crédit les lisent, pour que
     les données des ratios prudentiels respectent la piste d'audit (Instr. BCC 008, art. 12 ; registre T272)"""
     s, resultat, anterieurs = soldes(u, au, au.year, vidage=True)
-    return fonds_propres(s, resultat + anterieurs, elements(u, au, s)["decote"])["prudentiels"]
+    return de_l_institution(u, au, s, resultat + anterieurs)["prudentiels"]
 
 
 def etat(u, p) -> dict:

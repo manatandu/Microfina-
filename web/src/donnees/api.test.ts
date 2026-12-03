@@ -3643,6 +3643,29 @@ describe("journée de guichet", () => {
     expect((await eng("ES-S2")).reference).toBe("ES-S2");
   });
 
+  it("filiale ou participation établissement de crédit : hors du plafond de 20 % des apparentés, accord du Conseil exigé, société de microfinance ; une COOPEC la compte (Conformité C3, V024-7, V024-8 ; Instr. BCC 51, art. 2, 8 et 13), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("bkasongo");
+    await expect(api.dossiers.marquerApparente(1, { lien: "filiale" as never })).rejects
+      .toThrow("Lien : actionnaire ou fondateur, administrateur, dirigeant, personnel, famille, société liée, contrat, ou filiale ou participation établissement de crédit.");
+    await api.dossiers.marquerApparente(1, { lien: "filiale_ec" });
+    const t = _etat().tiers.find((x) => x.id === 1)!;
+    expect(t.apparente).toBe("filiale_ec");
+    const ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
+    const eng = (reference: string, x: Record<string, string> = {}) => api.engagements.enregistrer({ tiersId: 1, reference, type: "caution", description: "Caution de marché",
+      montant: 50000000, duree: 6, pourcentage: "0", forfait: 0, garantie: 0, compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04",
+      consultationCrRef: "CR-2026-0101", consentementLe: "2026-11-03", consentementRef: `CS-${reference}`, accordBccRef: "BCC/2026/51", ...x });
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-10-31", 200000000);                               // 20 % = 400 000 CDF, sous l'engagement de 500 000 CDF
+    await connecter("bkasongo");
+    await expect(eng("ES-F1")).rejects.toThrow("art. 25");                       // COOPEC : la filiale compte
+    _etat().institution.profil = "societe_microfinance";
+    await expect(eng("ES-F1")).rejects.toThrow("Conseil d'administration");
+    expect((await eng("ES-F1", { accordConseilRef: "CA/2026/9" })).reference).toBe("ES-F1");   // hors du plafond de 20 % (art. 13, al. 2)
+    t.apparente = "administrateur";
+    await expect(eng("ES-F2", { accordConseilRef: "CA/2026/9" })).rejects.toThrow("art. 25");
+  });
+
   it("rapports crédit (S101, p. 121) : huit rapports (CR-13) ; indicateur de gestion selon l'annexe de l'Instr. BCC 004 (CR-26)", async () => {
     const cid = await creditDebloque();
     const j = (await api.journees.courante())!.date;
@@ -4955,6 +4978,31 @@ describe("journée de guichet", () => {
     expect(x.correspondants!.numerateur).toBe(Math.max(c0, 7_000_000));          // Rawbank : 3 000 000 + 4 000 000 ; le compte 530 reste seul
     _etat().banques.find((z) => z.code === "CIT")!.congolaise = true;
     expect(x.solvabilite!.denominateur - (await etat()).solvabilite!.denominateur).toBe(3_750_000);   // 5 000 000 à 100 % au lieu de 25 %
+  });
+  it("apparentés au-delà de 20 % : part déduite des fonds propres de base, société de microfinance ; filiale ou participation établissement de crédit hors du calcul ; COOPEC inchangée (Conformité C3, V024-7, V024-8 ; Instr. BCC 51, art. 2 et 13), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), j = E.journees.at(-1)!, t = E.tiers.find((x) => x.id === E.credits.find((c) => c.id === cid)!.tiersId)!;
+    const ligne = (compte: string, sens: "D" | "C", m: number, contrat?: string) => ({ compte, sens, devise: "CDF" as const, montant: m, montantCdf: m, contrat });
+    const compte = E.ecritures.flatMap((e) => e.lignes).find((l) => l.contrat === `credit:${cid}` && ["30", "31", "32"].includes(l.compte.slice(0, 2)))!.compte;
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Encours d'essai", piece: "ESSAI-334", saisiPar: 1, validePar: 2,
+      lignes: [ligne(compte, "D", 900_000_000, `credit:${cid}`), ligne("330", "C", 900_000_000)] });
+    await comptabiliserJournee(j.id, E.sessions.find((x) => x.journeeId === j.id && x.statut !== "fermee")!.id);
+    await connecter("plumbala");
+    const etat = async () => { const r = await api.normes.etat({ date: "2026-11-05" }); return { fp: r.fondsPropres, ap: r.normes.find((z) => z.code === "apparentes")! }; };
+    t.apparente = "administrateur";
+    const co = await etat();
+    expect([co.fp.deductionApparentes, co.ap.reference]).toEqual([0, "Instr. BCC 002, art. 25 et 27"]);
+    E.institution.profil = "societe_microfinance";
+    const smf = await etat(), exc = co.ap.numerateur - Math.floor(Math.max(co.fp.prudentiels, 0) * 20 / 100);
+    expect(exc).toBeGreaterThan(0);
+    expect([smf.fp.deductionApparentes, smf.fp.base, smf.fp.prudentielsAvantDeduction]).toEqual([exc, co.fp.base - exc, co.fp.prudentiels]);
+    expect([smf.ap.numerateur, smf.ap.denominateur, smf.ap.reference]).toEqual([co.ap.numerateur, co.fp.prudentiels, "Instr. BCC 002, art. 25 et 27 ; Instr. BCC 51, art. 13"]);
+    t.apparente = "filiale_ec";
+    const fi = await etat();
+    expect([fi.ap.numerateur, fi.fp.deductionApparentes, fi.fp.base]).toEqual([co.ap.numerateur - E.ecritures.flatMap((e) => e.lignes)
+      .filter((l) => l.contrat === `credit:${cid}` && ["30", "31", "32", "39"].includes(l.compte.slice(0, 2))).reduce((x, l) => x + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0), 0, co.fp.base]);
+    E.institution.profil = "coopec";
+    expect((await etat()).ap.numerateur).toBe(co.ap.numerateur);
   });
   it("consolidation du réseau par la faîtière (loi 002/2002, art. 65 ; Instr. BCC 0011, art. 47 ; PCCI § 10.3 ; registre T235)", async () => {
     const { j, s } = await journeeOuverte();

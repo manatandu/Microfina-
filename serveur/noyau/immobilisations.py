@@ -40,11 +40,11 @@ def seuil_autorisation(u) -> int:
     """10 % des fonds propres de base, au-delà duquel l'acquisition ou la cession d'un actif patrimonial demande l'autorisation préalable de la BCC
     (Instr. BCC 41, art. 33) ; fonds propres nuls ou négatifs : toute opération"""
     from .etats_financiers import soldes
-    from .normes import fonds_propres
+    from .normes import de_l_institution                              # base après la déduction des apparentés au-delà de 20 % (Instr. BCC 51, art. 13)
     j = journee_courante(u)
     jd = date.fromisoformat(j["date"]) if j else jour_agence(u)
     s, res, ant = soldes(u, jd, jd.year, vidage=True)
-    return max(fonds_propres(s, res + ant)["base"], 0) // 10
+    return max(de_l_institution(u, jd, s, res + ant)["base"], 0) // 10
 
 
 def contexte(u) -> dict:
@@ -446,10 +446,10 @@ def sortir(u, d) -> dict:
     if d["type"] == "Cession" and not autorisation:
         # B28 : cession d'un actif patrimonial au-delà de 10 % des fonds propres de base : autorisation préalable de la BCC (Instr. BCC 41, art. 33)
         from .etats_financiers import soldes
-        from .normes import fonds_propres
+        from .normes import de_l_institution
         jd = date.fromisoformat(j["date"])
         s, res, ant = soldes(u, jd, jd.year, vidage=True)
-        base = fonds_propres(s, res + ant)["base"]
+        base = de_l_institution(u, jd, s, res + ant)["base"]
         pc = d.get("prixCession") if isinstance(d.get("prixCession"), (int, float)) and not isinstance(d.get("prixCession"), bool) else 0
         # registre T273 : le montant de l'opération est aussi le prix de cession (art. 33, al. 1)
         if max(b["prix_acquisition"] * CENTIMES, pc) * 10 > max(base, 0):

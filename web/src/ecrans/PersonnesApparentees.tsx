@@ -9,7 +9,7 @@ import { RechercheClient } from "./Visa";
 
 export const LIENS_APPARENTE = [["actionnaire", "Actionnaire ou membre fondateur"], ["administrateur", "Administrateur"], ["dirigeant", "Dirigeant"], ["personnel", "Personnel"],
   ["famille", "Famille au premier degré d'une de ces personnes"], ["societe_liee", "Société liée à l'institution ou à une de ces personnes"],
-  ["contrat", "Lié par un contrat de garantie croisée ou d'affaires"]] as const;
+  ["contrat", "Lié par un contrat de garantie croisée ou d'affaires"], ["filiale_ec", "Filiale ou participation, établissement de crédit"]] as const;
 const libelle = (k: string) => LIENS_APPARENTE.find(([x]) => x === k)?.[1] ?? k;
 const nomComplet = (t: Tiers) => t.intitule || [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ");
 
