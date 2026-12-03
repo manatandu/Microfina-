@@ -5495,6 +5495,37 @@ def test_engagement_apparente_conseil(clients, journee):
     assert eng("ES-S2").status_code == 200
 
 
+def test_engagement_faitiere(clients, journee):
+    """Conformité F1 (V030-1) : l'engagement par signature est un crédit (loi 22/069, définitions, 17°) ; COOPEC affiliée, au-delà du plafond ou pour une
+    personne apparentée, la référence de l'autorisation de la faîtière (Instr. BCC 0011, art. 8 ; registre T273)"""
+    from noyau.bd import executer
+    agent = clients["agent"]
+    k = T("0412-000318")
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    base = {"tiersId": k, "type": "caution", "description": "Caution de marché", "montant": 50000000, "duree": 6, "pourcentage": "0", "forfait": 0, "garantie": 0,
+            "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101", "consentementLe": "2026-11-03"}
+    eng = lambda ref, **x: agent.post("/api/credit/engagements", {**base, "reference": ref, "consentementRef": f"CS-{ref}", **x}, **H)
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    executer("update tiers set apparente = 'administrateur' where id = %s", (k,))
+    assert agent.get("/api/credit/engagements/contexte", **H).json()["faitiere"] == ""
+    r = eng("ES-A1")                                                     # sans faîtière d'affiliation : aucune exigence
+    assert r.status_code == 200, r.content
+    executer("update institution set faitiere_affiliation = 'COOCEC Kinshasa'")
+    assert agent.get("/api/credit/engagements/contexte", **H).json()["faitiere"] == "COOCEC Kinshasa"
+    assert eng("ES-A2").json()["message"] == "Personne apparentée : référence de l'autorisation de la faîtière (COOCEC Kinshasa) (Instr. BCC 0011, art. 8)."
+    assert ident("select count(*) from engagement_signature where reference = 'ES-A2'") == 0
+    r = eng("ES-A2", accordFaitiereRef=" FAIT/2026/3 ")
+    assert r.status_code == 200, r.content
+    assert r.json()["accordFaitiereRef"] == "FAIT/2026/3"
+    assert ident("select accord_faitiere_ref from engagement_signature where reference = 'ES-A2'") == "FAIT/2026/3"
+    assert [x["accordFaitiereRef"] for x in agent.get("/api/credit/engagements", **H).json() if x["reference"] in ("ES-A1", "ES-A2")] == ["FAIT/2026/3", ""]
+    executer("update tiers set apparente = null where id = %s", (k,))
+    assert eng("ES-A3").status_code == 200                               # ni apparenté ni au-delà du plafond : sans référence
+    arreter_fonds_propres("2026-10-31", 100000000)
+    assert eng("ES-A4", accordBccRef="BCC/2026/60").json()["message"] == \
+        "Plafond par emprunteur dépassé : référence de l'autorisation de la faîtière (COOCEC Kinshasa) (Instr. BCC 0011, art. 8)."
+    assert eng("ES-A4", accordBccRef="BCC/2026/60", accordFaitiereRef="FAIT/2026/4").status_code == 200
+
 def test_apparentes_filiale_ec(clients, journee):
     """Conformité C3 (V024-7, V024-8) : société de microfinance ou entreprise de microcrédit, une filiale ou une participation qui est un établissement de
     crédit est hors du plafond de 20 % des apparentés et hors de la part déduite des fonds propres de base (Instr. BCC 51, art. 2 et 13, al. 2) ; l'accord

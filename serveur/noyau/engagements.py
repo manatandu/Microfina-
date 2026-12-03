@@ -9,6 +9,8 @@ web/src/donnees/api.ts (engagements). Registre S100-1 à S100-7, CR-22, CR-14.
   (7152 court, 7151 moyen, 7150 long terme : PCCI, compte 71, « y compris les crédits hors bilan »).
 - Garantie saisie par l'agent (décision du porteur, 20/11/2026), bloquée sur le Compte Garanti.
 - L'engagement compte dans les risques du client : plafonds par client et des apparentés (Instr. BCC 002, art. 23, 25 à 29 ; loi 002/2002, art. 59 et 60).
+- COOPEC affiliée : au-delà du plafond ou pour une personne apparentée, l'autorisation de la faîtière (Instr. BCC 0011, art. 8 ; loi 22/069,
+  définitions, 17° : l'engagement par signature est un crédit).
 - Société de microfinance, entreprise de microcrédit : l'engagement d'une personne apparentée porte la référence de l'approbation préalable du Conseil
   d'administration (Instr. BCC 51, art. 2 et 8).
 - Liste rouge et gel des avoirs : aucun engagement (Instr. BCC 13, art. 7 ; loi 22/068)."""
@@ -50,7 +52,8 @@ def contexte(u) -> dict:
     exiger(u)
     j = journee_courante(u)
     return {"types": [{"code": k, "libelle": v[0]} for k, v in TYPES.items()], "banques": banques(u), "date": j["date"] if j else "",
-            "entete": entete(u["institution_id"]), "coopec": est_coopec(u)}
+            "entete": entete(u["institution_id"]), "coopec": est_coopec(u),
+            "faitiere": (valeur("select faitiere_affiliation from institution where id = %s", (u["institution_id"],)) or "") if est_coopec(u) else ""}   # Instr. BCC 0011, art. 8 (T273)
 
 
 def beneficiaire(u, tid: int) -> dict:
@@ -86,7 +89,7 @@ def vue(e: dict) -> dict:
             "observation": e["observation"] or "", "utilise": e["utilise"], "clotureLe": e["cloture_le"].isoformat() if e["cloture_le"] else "",
             "motifFin": MOTIFS.get(e["motif_fin"] or "", ""), "consultationCrLe": e["consultation_cr_le"].isoformat() if e["consultation_cr_le"] else "",
             "consultationCrRef": e["consultation_cr_ref"] or "", "accordBccRef": e["accord_bcc_ref"] or "",
-            "accordConseilRef": e["accord_conseil_ref"] or "", "creance": e["creance"], "creanceRemboursee": e["creance_remboursee"], "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
+            "accordConseilRef": e["accord_conseil_ref"] or "", "accordFaitiereRef": e["accord_faitiere_ref"] or "", "creance": e["creance"], "creanceRemboursee": e["creance_remboursee"], "piece": valeur("select pc.numero from ecriture x join piece pc on pc.id = x.piece_id where x.id = %s", (e["ecriture_id"],)) or ""}
 
 
 def lister(u) -> list[dict]:
@@ -168,10 +171,11 @@ def enregistrer(u, p) -> dict:
     controler_commissaire(u, tid, j)                                  # l'engagement par signature est un crédit (loi 22/069, définitions, 17° ; Instr. BCC 19, art. 23)
     bcc = p["accordBccRef"].strip() if isinstance(p.get("accordBccRef"), str) else ""
     conseil = p["accordConseilRef"].strip() if isinstance(p.get("accordConseilRef"), str) else ""
+    fref = p["accordFaitiereRef"].strip() if isinstance(p.get("accordFaitiereRef"), str) else ""   # Instr. BCC 0011, art. 8 (T273)
     apparente = valeur("select apparente from tiers where id = %s", (tid,))
     if apparente and not conseil and not est_coopec(u):              # société de microfinance, entreprise de microcrédit (Instr. BCC 51, art. 2)
         raise ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51, art. 8).")
-    controler_plafonds(u, tid, round(m * cours(dv, j)), apparente, bcc or None)
+    controler_plafonds(u, tid, round(m * cours(dv, j)), apparente, bcc or None, fref)
     executer("insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par) values (%s, %s, %s, null, %s, %s)",
              (tid, cons_ref, cons_le.isoformat(), f"Engagement par signature {ref}", u["id"]))
     libelle, compte = TYPES[p["type"]]
@@ -186,10 +190,10 @@ def enregistrer(u, p) -> dict:
                  (cg["id"], garantie, f"Garantie de l'engagement par signature {ref}", u["id"])) if garantie else None
     eng = valeur("""insert into engagement_signature (institution_id, reference, tiers_id, type, description, date_debut, date_fin, duree_mois, montant, devise,
                     pourcentage, forfait, frais, garantie, compte_epargne_id, compte_garanti_id, compte_bancaire_id, observation, blocage_id, ecriture_id, saisi_par,
-                    consultation_cr_le, consultation_cr_ref, accord_bcc_ref, accord_conseil_ref)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                    consultation_cr_le, consultation_cr_ref, accord_bcc_ref, accord_conseil_ref, accord_faitiere_ref)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (u["institution_id"], ref, tid, p["type"], p["description"].strip(), debut, plus_mois(debut, duree), duree, m, dv, pct, forfait, frais, garantie,
-                  ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"], cr, cr_ref, bcc or None, conseil or None))
+                  ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"], cr, cr_ref, bcc or None, conseil or None, fref or None))
     return vue(une("select * from engagement_signature where id = %s", (eng,)))
 
 

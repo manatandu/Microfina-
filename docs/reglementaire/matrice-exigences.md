@@ -350,6 +350,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Réf. | Exigence | Module | Mise en œuvre | Statut |
 |---|---|---|---|---|
 | Instr. BCC 19, art. 2 et 23 ; loi 22/069, définitions, 17° | Commissaire aux comptes client (employeur, associés, équipe de mission) : plus de nouveau crédit ni de renouvellement après la signature du mandat ; aucun crédit dans les douze mois avant la prise d'effet du contrat | Client > Conformité > Personnes apparentées ; Crédit (S86, S88, appel, S100) | tiers.commissaire_signature et commissaire_effet (migration 0261) ; dossiers.marquer_commissaire et controler_commissaire à la demande, à la décision, à l'appel accordé et à l'engagement par signature (registre T366) | en place |
+| Instr. BCC 0011, art. 8 ; loi 22/069, définitions, 17° | COOPEC affiliée : autorisation de la faîtière pour un crédit au-delà du plafond ou à une personne apparentée, engagement par signature compris | Crédit > Engagement par signature (S100) | engagement_signature.accord_faitiere_ref (migration 0262) ; engagements.enregistrer passe la référence à controler_plafonds (registres T273, T367) | en place |
 
 ## Sources retenues (21/11/2026)
 

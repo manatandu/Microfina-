@@ -4104,6 +4104,34 @@ describe("journée de guichet", () => {
     expect((await eng("ES-S2")).reference).toBe("ES-S2");
   });
 
+  it("engagement par signature d'une COOPEC affiliée : autorisation de la faîtière pour un apparenté ou au-delà du plafond (Conformité F1, V030-1 ; Instr. BCC 0011, art. 8), comme le serveur", async () => {
+    await journeeOuverte();
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-10-31", 100000000000);
+    await connecter("bkasongo");
+    const ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
+    const eng = (reference: string, x: Record<string, string> = {}) => api.engagements.enregistrer({ tiersId: 1, reference, type: "caution", description: "Caution de marché",
+      montant: 50000000, duree: 6, pourcentage: "0", forfait: 0, garantie: 0, compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04",
+      consultationCrRef: "CR-2026-0101", consentementLe: "2026-11-03", consentementRef: `CS-${reference}`, ...x });
+    const t = _etat().tiers.find((x) => x.id === 1)!;
+    t.apparente = "administrateur";
+    expect((await api.engagements.contexte()).faitiere).toBe("");
+    expect((await eng("ES-A1")).accordFaitiereRef).toBe("");                     // sans faîtière d'affiliation : aucune exigence
+    _etat().institution.faitiereAffiliation = "COOCEC Kinshasa";
+    expect((await api.engagements.contexte()).faitiere).toBe("COOCEC Kinshasa");
+    await expect(eng("ES-A2")).rejects.toThrow("Personne apparentée : référence de l'autorisation de la faîtière (COOCEC Kinshasa) (Instr. BCC 0011, art. 8).");
+    expect(_etat().engagementsSignature.some((x) => x.reference === "ES-A2")).toBe(false);
+    expect((await eng("ES-A2", { accordFaitiereRef: " FAIT/2026/3 " })).accordFaitiereRef).toBe("FAIT/2026/3");
+    expect(_etat().engagementsSignature.find((x) => x.reference === "ES-A2")!.accordFaitiereRef).toBe("FAIT/2026/3");
+    t.apparente = null;
+    expect((await eng("ES-A3")).reference).toBe("ES-A3");                       // ni apparenté ni au-delà du plafond : sans référence
+    await connecter("jpmukendi");
+    arreterFondsPropres("2026-10-31", 100000000);
+    await connecter("bkasongo");
+    await expect(eng("ES-A4", { accordBccRef: "BCC/2026/60" })).rejects.toThrow("Plafond par emprunteur dépassé : référence de l'autorisation de la faîtière (COOCEC Kinshasa) (Instr. BCC 0011, art. 8).");
+    expect((await eng("ES-A4", { accordBccRef: "BCC/2026/60", accordFaitiereRef: "FAIT/2026/4" })).reference).toBe("ES-A4");
+  });
+
   it("filiale ou participation établissement de crédit : hors du plafond de 20 % des apparentés, accord du Conseil exigé, société de microfinance ; une COOPEC la compte (Conformité C3, V024-7, V024-8 ; Instr. BCC 51, art. 2, 8 et 13), comme le serveur", async () => {
     await journeeOuverte();
     await connecter("bkasongo");
