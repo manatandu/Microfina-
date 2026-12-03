@@ -5257,6 +5257,16 @@ def test_interdiction_judiciaire(clients, journee):
     j = ident("select min(id) from interdiction_judiciaire")
     ev = [{"type": "interdiction_judiciaire", "objetId": j}, {"type": "levee_interdiction_judiciaire", "objetId": j}]
     assert chef.post("/api/conformite/cip/declarations", {"evenements": ev, "date": "2026-11-05", "reference": "CIP-J1"}, **H).status_code == 200
+    # Chaque interdiction se juge seule : celle notée après la levée des autres, au prononcé antérieur, court, se montre sur la fiche et se lève
+    assert agent.post(L, {"mainleveeLe": "2026-11-05", "reference": "Arrêt 13"}, **H).status_code == 200
+    x = agent.post(I, {**b, "prononceeLe": "2026-10-01", "reference": "RP 7/2026"}, **H).json()
+    assert (x["prononceeLe"], x["reference"], x["enCours"]) == ("2026-10-01", "RP 7/2026", True)
+    f = agent.get(f"/api/tiers/{kalala}", **H).json()["interdiction"]
+    assert (f["reference"], f["enCours"]) == ("RP 7/2026", True)
+    assert refus(compta, cas[0][0], {"cle": cle(), **cas[0][1]}) == msg
+    m = agent.post(L, {"mainleveeLe": "2026-11-05", "reference": "Arrêt 14"}, **H).json()
+    assert (m["reference"], m["mainleveeReference"], m["enCours"]) == ("RP 7/2026", "Arrêt 14", False)
+    assert "Aucune interdiction" in refus(agent, L, {"mainleveeLe": "2026-11-05", "reference": "Arrêt 15"})
 
 
 def test_interdiction_judiciaire_banque_et_credit(clients, journee):
@@ -8815,6 +8825,11 @@ def test_incidents_et_depassements(clients, journee):
     assert (p["typeLibelle"], p["membre"], p["compte"], p["instrument"], p["motif"], p["constateLe"], p["echeance"], p["enRetard"]) == \
         ("Incident de paiement", "0412-000318", "0412-000318-01", "Ordre de virement", "Utilisation frauduleuse ou abusive d'un instrument de paiement", "2026-11-04", "2026-11-09", False)
     assert (ancien["echeance"], ancien["enRetard"]) == ("2026-11-04", True)          # mercredi 4 passé sans information du donneur d'ordre
+    # Le montant d'un incident de paiement est dans la devise du compte (Instr. BCC 52, art. 14 : le code de devise), ici des dollars ; un montant négatif est refusé
+    assert chef.post("/api/conformite/incidents", {**ip, "constateLe": "2026-11-04", "instrumentReference": "OV-2026-015", "montant": -1}, **H).json()["message"] == "Montant : un montant positif."
+    l = chef.post("/api/conformite/incidents", {**ip, "constateLe": "2026-11-04", "instrumentReference": "OV-2026-015", "montant": 125050}, **H).json()["incidents"]
+    u = next(y for y in l if y["instrumentReference"] == "OV-2026-015")
+    assert (u["montant"], u["devise"]) == (125050, "USD")
     route = f"/api/conformite/incidents/{p['id']}/traitement"
     assert chef.post(route, {"traitement": "Lettre au client", "donneurInformeLe": "2026-11-05"}, **H).json()["message"] == "À remplir : Donneur d'ordre informé le, Moyen."
     assert "précède la constatation" in chef.post(route, {"traitement": "x", "donneurInformeLe": "2026-11-03", "donneurInformeMoyen": "Lettre"}, **H).json()["message"]

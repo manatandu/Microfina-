@@ -5479,6 +5479,16 @@ describe("journée de guichet", () => {
       ["levee_interdiction_judiciaire", "Levée d'une interdiction judiciaire", "0412-000318", "2026-11-05", "2026-11-09"]]);
     const j = _etat().interdictionsJudiciaires![0]!.id;
     await api.conformite.declarerCip({ evenements: [{ type: "interdiction_judiciaire", objetId: j }, { type: "levee_interdiction_judiciaire", objetId: j }], date: "2026-11-05", reference: "CIP-J1" });
+    // Chaque interdiction se juge seule : celle notée après la levée des autres, au prononcé antérieur, court, se montre sur la fiche et se lève
+    await connecter("bkasongo");
+    await api.conformite.leverInterdiction(k0.tid, { mainleveeLe: "2026-11-05", reference: "Arrêt 13" });
+    expect(await api.conformite.noterInterdiction(k0.tid, { ...b, prononceeLe: "2026-10-01", reference: "RP 7/2026" })).toMatchObject({ prononceeLe: "2026-10-01", reference: "RP 7/2026", enCours: true });
+    expect((await api.tiers.lire(k0.tid))!.interdiction).toMatchObject({ reference: "RP 7/2026", enCours: true });
+    await connecter("plumbala");
+    await expect(essais[0]!()).rejects.toThrow(msg);
+    await connecter("bkasongo");
+    expect(await api.conformite.leverInterdiction(k0.tid, { mainleveeLe: "2026-11-05", reference: "Arrêt 14" })).toMatchObject({ reference: "RP 7/2026", mainleveeReference: "Arrêt 14", enCours: false });
+    await expect(api.conformite.leverInterdiction(k0.tid, { mainleveeLe: "2026-11-05", reference: "Arrêt 15" })).rejects.toThrow("Aucune interdiction");
   });
 
   it("interdiction judiciaire (loi 18/019, art. 91) : prélèvement S53 et remboursement par prélèvement (S106) refusés", async () => {
@@ -5857,6 +5867,10 @@ describe("journée de guichet", () => {
     expect([p.typeLibelle, p.membre, p.compte, p.instrument, p.motif, p.constateLe, p.echeance, p.enRetard]).toEqual(["Incident de paiement", "0412-000318", "0412-000318-01",
       "Ordre de virement", "Utilisation frauduleuse ou abusive d'un instrument de paiement", "2026-11-04", "2026-11-09", false]);
     expect([ancien.echeance, ancien.enRetard]).toEqual(["2026-11-04", true]);
+    // Le montant d'un incident de paiement est dans la devise du compte (Instr. BCC 52, art. 14 : le code de devise), ici des dollars ; un montant négatif est refusé
+    await expect(api.incidents.declarer({ ...ip, constateLe: "2026-11-04", instrumentReference: "OV-2026-015", montant: -1 })).rejects.toThrow("Montant : un montant positif.");
+    const u = (await api.incidents.declarer({ ...ip, constateLe: "2026-11-04", instrumentReference: "OV-2026-015", montant: 125050 })).incidents.find((y) => y.instrumentReference === "OV-2026-015")!;
+    expect([u.montant, u.devise, usd.devise]).toEqual([125050, "USD", "USD"]);
     await expect(api.incidents.traiter(p.id, { traitement: "Lettre au client", donneurInformeLe: "2026-11-05" })).rejects.toThrow("À remplir : Donneur d'ordre informé le, Moyen.");
     await expect(api.incidents.traiter(p.id, { traitement: "x", donneurInformeLe: "2026-11-03", donneurInformeMoyen: "Lettre" })).rejects.toThrow("précède la constatation");
     await api.incidents.traiter(p.id, { traitement: "Lettre remise au client", donneurInformeLe: "2026-11-05", donneurInformeMoyen: "Lettre recommandée" });

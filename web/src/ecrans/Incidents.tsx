@@ -23,6 +23,7 @@ export default function Incidents() {
   const [boite, setBoite] = useState<Boite | null>(null);
   if (!donnees) return <Chargement />;
   const paiement = f.type === "incident_paiement";
+  const devise = paiement ? ((comptes ?? []).find((y) => String(y.id) === f.compte)?.devise ?? "CDF") : "CDF";   // incident de paiement : la devise du compte (Instr. BCC 52, art. 14)
   const x = donnees.incidents.find((y) => y.id === choisi && !y.regulariseLe) ?? null;
   const agir = (question: string, faire: () => Promise<unknown>, apres: () => void) => setBoite({ type: "confirmation", message: question, oui: async () => {
     try { await faire(); apres(); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
@@ -53,7 +54,7 @@ export default function Incidents() {
             <ChampDate libelle="Constaté le : *" valeur={f.constateLe} onChange={(v) => setF({ ...f, constateLe: v })} />
           </>}
           <Champ libelle="Description : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />}</Champ>
-          <Champ libelle="Montant (CDF) :">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={f.montant} onChange={(e) => setF({ ...f, montant: e.target.value })} />}</Champ>
+          <Champ libelle={`Montant (${devise}) :`}>{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={f.montant} onChange={(e) => setF({ ...f, montant: e.target.value })} />}</Champ>
           <div className="actions-onglets"><button className="bouton" type="submit">Enregistrer</button></div>
         </fieldset></Formulaire>
         <div className="defile-x"><table className="grille" aria-label="Liste des incidents">

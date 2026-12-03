@@ -5,7 +5,7 @@ chose jugée. La durée prononcée est notée ; la fin retenue est celle de l'al
 import re
 from datetime import date
 
-from .bd import ErreurMetier, executer, une, valeur
+from .bd import ErreurMetier, executer, lignes, une, valeur
 from .fuseau import jour_agence
 from .services import exiger, journee_courante
 
@@ -23,13 +23,24 @@ def fin(prononcee: date) -> date:
         return prononcee.replace(year=prononcee.year + 5, day=28)
 
 
-def derniere(institution_id: int, tiers_id: int) -> dict | None:
-    return une("select * from interdiction_judiciaire where institution_id = %s and tiers_id = %s order by prononcee_le desc, id desc limit 1",
-               (institution_id, tiers_id))
+def toutes(institution_id: int, tiers_id: int) -> list[dict]:
+    """Les interdictions du client, la dernière notée en tête"""
+    return lignes("select * from interdiction_judiciaire where institution_id = %s and tiers_id = %s order by id desc", (institution_id, tiers_id))
 
 
 def court(x: dict | None, j: date) -> bool:
     return bool(x) and x["prononcee_le"] <= j < fin(x["prononcee_le"]) and not (x["mainlevee_le"] and x["mainlevee_le"] <= j)
+
+
+def courante(institution_id: int, tiers_id: int, j: date) -> dict | None:
+    """Chaque interdiction se juge seule : celle qui court, quel que soit l'ordre des prononcés"""
+    return next((x for x in toutes(institution_id, tiers_id) if court(x, j)), None)
+
+
+def derniere(institution_id: int, tiers_id: int, j: date) -> dict | None:
+    """Pour la fiche : celle qui court, sinon la dernière notée"""
+    l = toutes(institution_id, tiers_id)
+    return next((x for x in l if court(x, j)), l[0] if l else None)
 
 
 def vue(x: dict | None, j: date) -> dict | None:
@@ -41,11 +52,12 @@ def vue(x: dict | None, j: date) -> dict | None:
 
 def de_tiers(u: dict, tiers_id: int) -> dict | None:
     """Pour la fiche du membre (lire_tiers)"""
-    return vue(derniere(u["institution_id"], tiers_id), jour(u))
+    j = jour(u)
+    return vue(derniere(u["institution_id"], tiers_id, j), j)
 
 
 def en_cours(institution_id: int, tiers_id: int, j: date) -> bool:
-    return court(derniere(institution_id, tiers_id), j)
+    return courante(institution_id, tiers_id, j) is not None
 
 
 def refuser(u: dict, tiers_id: int) -> None:
@@ -85,8 +97,8 @@ def noter(u: dict, tid: int, d: dict) -> dict:
 def mainlevee(u: dict, tid: int, d: dict) -> dict:
     exiger(u)
     d = d if isinstance(d, dict) else {}
-    x = derniere(u["institution_id"], tid) if isinstance(tid, int) else None
-    if not x or x["mainlevee_le"]:
+    x = next((y for y in toutes(u["institution_id"], tid) if not y["mainlevee_le"]), None) if isinstance(tid, int) else None   # la dernière notée non levée
+    if not x:
         raise ErreurMetier("Aucune interdiction judiciaire à lever pour ce client.")
     le, ref = _date(d, "mainleveeLe"), d.get("reference").strip() if isinstance(d.get("reference"), str) else ""
     manque = [nom for nom, ok in (("Mainlevée le", le), ("Référence", ref)) if not ok]

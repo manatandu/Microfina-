@@ -1931,16 +1931,21 @@ function ordreDuClient(v: unknown, texte = ORDRE_DEPOT): string {
 const interdictions = {
   jour: () => journees.courante()?.date ?? aujourdhui(),
   fin: (le: string) => { const a = Number(le.slice(0, 4)) + 5, md = le.slice(5) === "02-29" ? "02-28" : le.slice(5); return `${a}-${md}`; },
-  derniere: (tid: number) => [...(E.interdictionsJudiciaires ?? [])].filter((x) => x.tiersId === tid).sort((a, b) => b.prononceeLe.localeCompare(a.prononceeLe) || b.id - a.id)[0],
+  /** Les interdictions du client, la dernière notée en tête */
+  toutes: (tid: number) => (E.interdictionsJudiciaires ?? []).filter((x) => x.tiersId === tid).sort((a, b) => b.id - a.id),
   court(x: InterdictionJudiciaire | undefined, j: string) { return !!x && x.prononceeLe <= j && j < interdictions.fin(x.prononceeLe) && !(x.mainleveeLe && x.mainleveeLe <= j); },
+  /** Chaque interdiction se juge seule : celle qui court, quel que soit l'ordre des prononcés */
+  courante: (tid: number, j: string) => interdictions.toutes(tid).find((x) => interdictions.court(x, j)),
+  /** Pour la fiche : celle qui court, sinon la dernière notée */
+  derniere: (tid: number, j: string) => interdictions.courante(tid, j) ?? interdictions.toutes(tid)[0],
   deTiers(tid: number) {
-    const x = interdictions.derniere(tid);
+    const x = interdictions.derniere(tid, interdictions.jour());
     return x ? { id: x.id, prononceeLe: x.prononceeLe, dureeAns: x.dureeAns, reference: x.reference, mainleveeLe: x.mainleveeLe ?? "", mainleveeReference: x.mainleveeReference ?? "",
       enCours: interdictions.court(x, interdictions.jour()) } : null;
   },
   /** Aucun ordre de virement ni autorisation de prélèvement d'un client frappé d'interdiction judiciaire (art. 91) */
   refuser(tid: number) {
-    if (interdictions.court(interdictions.derniere(tid), interdictions.jour()))
+    if (interdictions.courante(tid, interdictions.jour()))
       throw new ErreurMetier(`Client ${E.tiers.find((t) => t.id === tid)?.numero ?? ""} : interdiction judiciaire en cours, il ne peut établir ni ordre de virement ni autorisation de prélèvement (loi 18/019, art. 91).`);
   },
   noter(tid: number, d: { prononceeLe?: string; dureeAns?: number; reference?: string }) {
@@ -1952,14 +1957,14 @@ const interdictions = {
     if (duree! < 2 || duree! > 5) throw new ErreurMetier("Durée (ans) : de deux à cinq ans (loi 18/019, art. 91).");
     const j = interdictions.jour();
     if (le > j) throw new ErreurMetier("La date du prononcé ne peut pas dépasser la journée ouverte.");
-    if (interdictions.court(interdictions.derniere(tid), j)) throw new ErreurMetier("Une interdiction judiciaire est déjà en cours pour ce client.");
+    if (interdictions.courante(tid, j)) throw new ErreurMetier("Une interdiction judiciaire est déjà en cours pour ce client.");
     const l = (E.interdictionsJudiciaires ??= []);
     l.push({ id: prochain(l), tiersId: tid, prononceeLe: le, dureeAns: duree!, reference: ref, noteeLe: j, noteePar: u.id });
     enregistrer(); return interdictions.deTiers(tid);
   },
   mainlevee(tid: number, d: { mainleveeLe?: string; reference?: string }) {
-    const u = exiger(), x = interdictions.derniere(tid);
-    if (!x || x.mainleveeLe) throw new ErreurMetier("Aucune interdiction judiciaire à lever pour ce client.");
+    const u = exiger(), x = interdictions.toutes(tid).find((y) => !y.mainleveeLe);   // la dernière notée non levée
+    if (!x) throw new ErreurMetier("Aucune interdiction judiciaire à lever pour ce client.");
     const le = /^\d{4}-\d{2}-\d{2}$/.test(d.mainleveeLe ?? "") ? d.mainleveeLe! : "", ref = (d.reference ?? "").trim();
     const manque = ([["Mainlevée le", !!le], ["Référence", !!ref]] as const).filter(([, ok]) => !ok).map(([n]) => n);
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
