@@ -14,12 +14,13 @@ CANAUX = {"personne": "En personne", "lettre": "Lettre", "fax": "Fax", "courriel
           "telephone": "Téléphone", "autre": "Autre canal"}
 PROVENANCES = {"siege": "Siège", "agence": "Agence", "guichet": "Guichet", "autre": "Autre"}
 NATURES = {"depot": "Dépôt", "retrait": "Retrait", "credit": "Crédit", "gestion_compte": "Gestion de compte", "frais": "Frais et commissions",
-           "accueil": "Accueil et service", "autre": "Autre"}
+           "accueil": "Accueil et service", "paiement": "Opération de paiement non autorisée ou mal exécutée", "autre": "Autre"}
 DELAI_JOURS = 45                     # art. 5 : jours calendaires
+DELAI_PAIEMENT = 30                  # loi 18/019, art. 45, al. 2 et art. 46 : trente jours calendaires à compter de la réception de la réclamation
 
 
 def vue(x: dict, jour: str) -> dict:
-    ech = (x["recue_le"] + timedelta(days=DELAI_JOURS)).isoformat()
+    ech = (x["recue_le"] + timedelta(days=DELAI_PAIEMENT if x["nature"] == "paiement" else DELAI_JOURS)).isoformat()
     return {"id": x["id"], "reference": x["reference"], "recueLe": x["recue_le"].isoformat(), "echeance": ech,
             "enRetard": x["statut"] == "recue" and jour > ech, "tiersId": x["tiers_id"],
             "membre": valeur("select numero from tiers where id = %s", (x["tiers_id"],)) if x["tiers_id"] else "",

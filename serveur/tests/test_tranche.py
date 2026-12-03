@@ -4329,6 +4329,16 @@ def test_plaintes(clients, journee):
     assert (rap["total"], rap["suites"]["fondee"]) == (1, 1)
     assert [x["reference"] for x in chef.get("/api/plaintes?statut=repondue&du=&au=", **H).json()] == ["PL-2026-000001"]   # sans dates : toute la liste
     assert compta.get("/api/plaintes", **H).status_code == 403
+    # Loi 18/019, art. 45, al. 2 et art. 46 : opération de paiement non autorisée ou mal exécutée, trente jours calendaires à compter de la réception
+    pl = lambda recue, nature: caisse.post("/api/plaintes", {"cle": cle(), "recueLe": recue, "tiersId": T("0412-000318"), "canal": "lettre", "provenance": "agence",
+                                                              "nature": nature, "objet": "Prélèvement non autorisé"}, **H)
+    q = pl("2026-10-06", "paiement").json()
+    assert (q["echeance"], q["enRetard"], q["natureLibelle"]) == ("2026-11-05", False, "Opération de paiement non autorisée ou mal exécutée")
+    q = pl("2026-10-05", "paiement").json()
+    assert (q["echeance"], q["enRetard"]) == ("2026-11-04", True)                           # J + 31 sans suite : en retard
+    q = pl("2026-10-05", "autre").json()
+    assert (q["echeance"], q["enRetard"]) == ("2026-11-19", False)                          # les autres natures gardent 45 jours (Instr. BCC 39, art. 5)
+    assert "nature de l'opération" in pl("2026-10-05", "virement").json()["message"]
 
 
 def test_balance_agee(clients, journee):

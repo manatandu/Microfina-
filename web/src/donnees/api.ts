@@ -6493,10 +6493,12 @@ const centraleRisques = {
 // Écart E07 : plaintes (Instr. BCC 39 ; loi 11/020, art. 61). Mêmes règles que noyau/plaintes.py.
 const CANAUX_PLAINTE: Record<string, string> = { personne: "En personne", lettre: "Lettre", fax: "Fax", courriel: "Courrier électronique", formulaire: "Formulaire en ligne", telephone: "Téléphone", autre: "Autre canal" };
 const PROVENANCES_PLAINTE: Record<string, string> = { siege: "Siège", agence: "Agence", guichet: "Guichet", autre: "Autre" };
-const NATURES_PLAINTE: Record<string, string> = { depot: "Dépôt", retrait: "Retrait", credit: "Crédit", gestion_compte: "Gestion de compte", frais: "Frais et commissions", accueil: "Accueil et service", autre: "Autre" };
+const NATURES_PLAINTE: Record<string, string> = { depot: "Dépôt", retrait: "Retrait", credit: "Crédit", gestion_compte: "Gestion de compte", frais: "Frais et commissions", accueil: "Accueil et service",
+  paiement: "Opération de paiement non autorisée ou mal exécutée", autre: "Autre" };
 const jourPlainte = () => journees.courante()?.date ?? aujourdhui();
 const plusJours = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const vuePlainte = (x: Plainte) => { const ech = plusJours(x.recueLe, 45); const nom = (id: number | null) => E.utilisateurs.find((u) => u.id === id)?.nom ?? "";
+// Loi 18/019, art. 45, al. 2 et art. 46 : trente jours calendaires pour une opération de paiement non autorisée ou mal exécutée ; Instr. BCC 39, art. 5 : 45 jours
+const vuePlainte = (x: Plainte) => { const ech = plusJours(x.recueLe, x.nature === "paiement" ? 30 : 45); const nom = (id: number | null) => E.utilisateurs.find((u) => u.id === id)?.nom ?? "";
   return { id: x.id, reference: x.reference, recueLe: x.recueLe, echeance: ech, enRetard: x.statut === "recue" && jourPlainte() > ech, tiersId: x.tiersId,
     membre: E.tiers.find((t) => t.id === x.tiersId)?.numero ?? "", plaignant: x.plaignant, contact: x.contact, canal: x.canal, canalLibelle: CANAUX_PLAINTE[x.canal]!,
     provenance: x.provenance, provenanceLibelle: PROVENANCES_PLAINTE[x.provenance]!, nature: x.nature, natureLibelle: NATURES_PLAINTE[x.nature]!, objet: x.objet,

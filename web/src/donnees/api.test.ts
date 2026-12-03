@@ -687,6 +687,13 @@ describe("journée de guichet", () => {
     expect([rp.statut, rp.fondee]).toEqual(["repondue", true]);
     const r = await api.plaintes.rapport("2026-10-01", "2026-12-31");
     expect([r.total, r.suites.fondee, r.provenances.find((x) => x.cle === "guichet")!.nombre]).toEqual([1, 1, 1]);
+    // Loi 18/019, art. 45, al. 2 et art. 46 : opération de paiement non autorisée ou mal exécutée, trente jours calendaires à compter de la réception
+    const pl = (recueLe: string, nature: string) => api.plaintes.enregistrer({ cle: cle(), recueLe, tiersId: 1, canal: "lettre", provenance: "agence", nature, objet: "Prélèvement non autorisé" });
+    let q = await pl("2026-10-06", "paiement");
+    expect([q.echeance, q.enRetard, q.natureLibelle]).toEqual(["2026-11-05", false, "Opération de paiement non autorisée ou mal exécutée"]);
+    q = await pl("2026-10-05", "paiement"); expect([q.echeance, q.enRetard]).toEqual(["2026-11-04", true]);
+    q = await pl("2026-10-05", "autre"); expect([q.echeance, q.enRetard]).toEqual(["2026-11-19", false]);
+    await expect(pl("2026-10-05", "virement")).rejects.toThrow("nature de l'opération");
     await connecter("plumbala");
     await expect(api.plaintes.lister()).rejects.toThrow("Droit manquant");
   });

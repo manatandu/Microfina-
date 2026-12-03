@@ -16,7 +16,8 @@ type Plainte = Awaited<ReturnType<typeof api.plaintes.lister>>[number];
 type Rapport = Awaited<ReturnType<typeof api.plaintes.rapport>>;
 const CANAUX = [["personne", "En personne"], ["lettre", "Lettre"], ["fax", "Fax"], ["courriel", "Courrier électronique"], ["formulaire", "Formulaire en ligne"], ["telephone", "Téléphone"], ["autre", "Autre canal"]] as const;
 const PROVENANCES = [["agence", "Agence"], ["guichet", "Guichet"], ["siege", "Siège"], ["autre", "Autre"]] as const;
-const NATURES = [["depot", "Dépôt"], ["retrait", "Retrait"], ["credit", "Crédit"], ["gestion_compte", "Gestion de compte"], ["frais", "Frais et commissions"], ["accueil", "Accueil et service"], ["autre", "Autre"]] as const;
+const NATURES = [["depot", "Dépôt"], ["retrait", "Retrait"], ["credit", "Crédit"], ["gestion_compte", "Gestion de compte"], ["frais", "Frais et commissions"], ["accueil", "Accueil et service"],
+  ["paiement", "Opération de paiement non autorisée ou mal exécutée"], ["autre", "Autre"]] as const;
 const ONGLETS = [["recue", "À traiter"], ["repondue", "Répondues"], ["rapport", "Rapport trimestriel"]] as const;
 const VIDE = { recueLe: "", plaignant: "", contact: "", canal: "personne", provenance: "agence", nature: "depot", objet: "" };
 const nomComplet = (t: Tiers) => t.intitule || [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ");
