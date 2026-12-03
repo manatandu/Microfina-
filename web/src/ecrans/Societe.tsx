@@ -62,6 +62,7 @@ function InformationSociete() {
             <Champ libelle="Description :">{(p) => <textarea {...p} className="saisie" rows={3} value={v.description} onChange={(e) => maj({ description: e.target.value })} />}</Champ>
             {texte("directeur", "Directeur :")}
             {texte("agrement", "N° Agrément", "saisie code")}
+            {texte("codeEtablissement", "Code établissement (BCC) :", "saisie code")}
             {/* Registre T273 : changer de catégorie, modifier les statuts ou s'affilier à une faîtière demande l'autorisation préalable de la BCC (Instr. BCC 41, art. 4, 5 et 31) */}
             {texte("autorisationModifReference", "Autorisation BCC de la modification :", "saisie code")}
             <ChampDate libelle="Date de l'autorisation :" valeur={String(v.autorisationModifLe ?? "")} onChange={(x) => maj({ autorisationModifLe: x })} />

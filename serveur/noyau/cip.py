@@ -31,6 +31,26 @@ PROCURATION = """from procuration p join tiers m on m.id = p.mandant_id left joi
                  where m.institution_id = %(i)s and not p.ayant_droit"""
 FIN_MANDAT = "coalesce(p.fin_le, p.date_fin + 1)"
 FIN_ECHUE = "(p.fin_le is not null or p.date_fin < jour_agence())"
+# Art. 14 : identité du titulaire, type, nature, RIB, devise et statut du compte. Les produits d'épargne (épargne, dépôt bloqué, tontine) sont des
+# comptes d'épargne ; la nature suit la catégorie du titulaire (registre de l'unité A2 « contenu de la déclaration au SRCC »).
+TYPE_COMPTE = {"EPARGNE": "Compte d'épargne", "BLOQUE": "Compte d'épargne", "TONTINE": "Compte d'épargne"}
+NATURE_COMPTE = {"physique": "Compte individuel", "groupe": "Compte joint ou indivis", "morale": "Compte professionnel d'entreprise"}
+STATUT_COMPTE = {"a_viser": "À viser", "ouvert": "Ouvert", "clos": "Clos"}
+GENRE = {"M": "Masculin", "F": "Féminin"}
+
+
+def rib(code_etablissement: str | None, code_agence: str | None, numero: str | None) -> str:
+    """Instr. BCC 28, annexe : 23 chiffres, code établissement (5), code agence (5), numéro de compte (11), clé RIB (2) ; « Clé RIB = 97 - (reste de
+    la division 100xN/97) » (§ 2). Le numéro de compte : les chiffres du numéro sans le code agence qui le précède (S17). Vide s'il manque un élément,
+    s'il n'est pas numérique ou s'il dépasse sa longueur. Même calcul que web/src/donnees/api.ts (rib)."""
+    e, a, n = (code_etablissement or "").strip(), (code_agence or "").strip(), (numero or "").strip()
+    while a and n.startswith(a + "-"):
+        n = n[len(a) + 1:]
+    n = re.sub(r"[-\s./]", "", n)
+    if not all(re.fullmatch(r"[0-9]+", x) and len(x) <= k for x, k in ((e, 5), (a, 5), (n, 11))):
+        return ""
+    base = e.zfill(5) + a.zfill(5) + n.zfill(11)
+    return f"{base}{97 - int(base) * 100 % 97:02d}"
 
 
 def echeance(d: date, feries: frozenset = frozenset()) -> date:
@@ -58,45 +78,45 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
     p = {"i": u["institution_id"], "du": du, "au": au}
     rows = lignes("""
       select 'ouverture_compte' as type, c.id as objet, c.ouvert_le as d, c.tiers_id as tiers, c.numero, pe.libelle as produit, pe.famille, trim(c.devise) as devise,
-             null::text as mesure, null::text as mandataire
+             null::text as mesure, null::text as mandataire, c.id as compte_id
         from compte_depot c join produit_epargne pe on pe.id = c.produit_id where c.institution_id = %(i)s and c.ouvert_le between %(du)s and %(au)s
       union all
-      select 'cloture_compte', c.id, c.clos_le, c.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null
+      select 'cloture_compte', c.id, c.clos_le, c.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null, c.id
         from compte_depot c join produit_epargne pe on pe.id = c.produit_id where c.institution_id = %(i)s and c.clos_le between %(du)s and %(au)s
       union all
-      select 'nouveau_client', t.id, t.date_visa, t.id, t.numero, null, null, null, null, null from tiers t where t.institution_id = %(i)s and t.date_visa between %(du)s and %(au)s
+      select 'nouveau_client', t.id, t.date_visa, t.id, t.numero, null, null, null, null, null, null from tiers t where t.institution_id = %(i)s and t.date_visa between %(du)s and %(au)s
       union all
-      select 'modification_client', m.id, jour_agence(m.valide_le), t.id, t.numero, null, null, null, null, null from tiers_modification m join tiers t on t.id = m.tiers_id
+      select 'modification_client', m.id, jour_agence(m.valide_le), t.id, t.numero, null, null, null, null, null, null from tiers_modification m join tiers t on t.id = m.tiers_id
         where t.institution_id = %(i)s and jour_agence(m.valide_le) between %(du)s and %(au)s
       union all
       select 'saisie_blocage', b.id, jour_agence(b.debut), c.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise),
-             case when b.saisie_reference is null then b.motif else b.saisie_reference || ' : ' || b.motif end, null
+             case when b.saisie_reference is null then b.motif else b.saisie_reference || ' : ' || b.motif end, null, c.id
         from blocage b join compte_depot c on c.id = b.compte_id join produit_epargne pe on pe.id = c.produit_id
         where c.institution_id = %(i)s and jour_agence(b.debut) between %(du)s and %(au)s and """ + HORS_GARANTIE + """
       union all
-      select 'incident_paiement', i.id, i.constate_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null """ + INCIDENT + """
+      select 'incident_paiement', i.id, i.constate_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null, c.id """ + INCIDENT + """
         and i.constate_le between %(du)s and %(au)s
       union all
-      select 'regularisation_incident', i.id, i.regularise_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null """ + INCIDENT + """
+      select 'regularisation_incident', i.id, i.regularise_le, i.tiers_id, c.numero, pe.libelle, pe.famille, trim(c.devise), null, null, c.id """ + INCIDENT + """
         and i.regularise_le between %(du)s and %(au)s
       union all
-      select 'interdiction_judiciaire', x.id, jour_agence(x.notee_le), x.tiers_id, t.numero, null, null, null, null, null from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
+      select 'interdiction_judiciaire', x.id, jour_agence(x.notee_le), x.tiers_id, t.numero, null, null, null, null, null, null from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
         where x.institution_id = %(i)s and jour_agence(x.notee_le) between %(du)s and %(au)s
       union all
-      select 'levee_interdiction_judiciaire', x.id, jour_agence(x.mainlevee_notee_le), x.tiers_id, t.numero, null, null, null, null, null
+      select 'levee_interdiction_judiciaire', x.id, jour_agence(x.mainlevee_notee_le), x.tiers_id, t.numero, null, null, null, null, null, null
         from interdiction_judiciaire x join tiers t on t.id = x.tiers_id
         where x.institution_id = %(i)s and x.mainlevee_notee_le is not null and jour_agence(x.mainlevee_notee_le) between %(du)s and %(au)s
       union all
-      select 'nouveau_mandataire', p.id, jour_agence(p.cree_le), p.mandant_id, m.numero, null, null, null, null, """ + MANDATAIRE + " " + PROCURATION + """
+      select 'nouveau_mandataire', p.id, jour_agence(p.cree_le), p.mandant_id, m.numero, null, null, null, null, """ + MANDATAIRE + ", null " + PROCURATION + """
         and jour_agence(p.cree_le) between %(du)s and %(au)s
       union all
-      select 'fin_mandat', p.id, """ + FIN_MANDAT + """, p.mandant_id, m.numero, null, null, null, null, """ + MANDATAIRE + " " + PROCURATION + """
+      select 'fin_mandat', p.id, """ + FIN_MANDAT + """, p.mandant_id, m.numero, null, null, null, null, """ + MANDATAIRE + ", null " + PROCURATION + """
         and """ + FIN_ECHUE + " and " + FIN_MANDAT + """ between %(du)s and %(au)s
       union all
-      select 'deces_client', t.id, coalesce(jour_agence(t.deces_saisi_le), t.deces_le), t.id, t.numero, null, null, null, null, null from tiers t
+      select 'deces_client', t.id, coalesce(jour_agence(t.deces_saisi_le), t.deces_le), t.id, t.numero, null, null, null, null, null, null from tiers t
         where t.institution_id = %(i)s and t.deces_le is not null and coalesce(jour_agence(t.deces_saisi_le), t.deces_le) between %(du)s and %(au)s
       union all
-      select 'cessation_personne_morale', t.id, jour_agence(t.cessation_saisie_le), t.id, t.numero, null, null, null, null, null from tiers t
+      select 'cessation_personne_morale', t.id, jour_agence(t.cessation_saisie_le), t.id, t.numero, null, null, null, null, null, null from tiers t
         where t.institution_id = %(i)s and t.cessation_saisie_le is not null and jour_agence(t.cessation_saisie_le) between %(du)s and %(au)s
       order by 3, 1, 2""", p)
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
@@ -110,9 +130,13 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
     # Audit du 21/11/2026, point bloquant B13 (registre T226) : déclarations et membres lus en deux requêtes, quel que soit le nombre d'événements
     declarations = {(d["type_evenement"], d["objet_id"]): d for d in lignes(
         "select type_evenement, objet_id, declare_le, reference from declaration_cip where institution_id = %s and type_evenement <> 'consultation_srcc'", (u["institution_id"],))}
-    membres = {t["id"]: t for t in lignes("""select t.id, t.type, t.icu, t.numero, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom
+    membres = {t["id"]: t for t in lignes("""select t.id, t.type, t.icu, t.numero, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom,
+                                                     p.sexe, p.date_naissance, p.lieu_naissance, p.adresse, m.forme, m.rccm, m.id_nat, m.adresse_siege
                                               from tiers t left join tiers_personne p on p.tiers_id = t.id left join tiers_morale m on m.tiers_id = t.id
                                               where t.id = any(%s)""", (list({r["tiers"] for r in rows}),))} if rows else {}
+    comptes = {c["id"]: c for c in lignes("select c.id, c.numero, c.statut, a.code as agence from compte_depot c join agence a on a.id = c.agence_id where c.id = any(%s)",
+                                          (list({r["compte_id"] for r in rows if r["compte_id"]}),))} if rows else {}
+    etablissement = valeur("select code_etablissement from institution where id = %s", (u["institution_id"],))
     for r in rows:
         dc = declarations.get((r["type"], r["objet"]))
         if statut == "declare" and not dc or statut == "a_declarer" and dc:
@@ -120,12 +144,20 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
         t = membres[r["tiers"]]
         e = r["d"] if r["type"] == "saisie_blocage" else echeance(r["d"], feries)       # « immédiatement » (loi 18/019, art. 78, al. 3)
         cs = consultations.get(r["objet"]) if r["type"] == "ouverture_compte" else None
+        ph, mo, k = t["type"] == "physique", t["type"] == "morale", comptes.get(r["compte_id"]) if r["type"] in COMPTES else None
         sortie.append({"type": r["type"], "typeLibelle": TYPES[r["type"]], "objetId": r["objet"], "date": r["d"].isoformat(), "echeance": e.isoformat(),
                        "enRetard": not dc and jour > e, "tiersId": r["tiers"], "membre": t["numero"], "client": " ".join(x for x in (t["nom"], t["postnom"], t["prenom"]) if x),
                        "categorie": {"physique": "Personne physique", "morale": "Personne morale", "groupe": "Groupe"}[t["type"]],
                        "compte": r["numero"] if r["type"] in COMPTES else "", "produit": r["produit"] or "", "devise": r["devise"] or "", "mesure": r["mesure"] or "", "mandataire": r["mandataire"] or "",
                        "icu": t["icu"] or "", "declareLe": dc["declare_le"].isoformat() if dc else "", "reference": dc["reference"] if dc else "",
-                       "consulteLe": cs["declare_le"].isoformat() if cs else "", "reponseSrcc": cs["reference"] if cs else ""})
+                       "consulteLe": cs["declare_le"].isoformat() if cs else "", "reponseSrcc": cs["reference"] if cs else "",
+                       # art. 14 : identité du titulaire (personne physique ; personne morale) et données du compte
+                       "genre": GENRE.get(t["sexe"] or "", "") if ph else "", "dateNaissance": t["date_naissance"].isoformat() if ph and t["date_naissance"] else "",
+                       "lieuNaissance": (t["lieu_naissance"] or "") if ph else "", "adresse": (t["adresse"] or "") if ph else "",
+                       "formeJuridique": (t["forme"] or "") if mo else "", "rccm": (t["rccm"] or "") if mo else "", "idNat": (t["id_nat"] or "") if mo else "",
+                       "siege": (t["adresse_siege"] or "") if mo else "", "typeCompte": TYPE_COMPTE.get(r["famille"], "") if k else "",
+                       "natureCompte": NATURE_COMPTE[t["type"]] if k else "", "statutCompte": STATUT_COMPTE[k["statut"]] if k else "",
+                       "rib": rib(etablissement, k["agence"], k["numero"]) if k else ""})
     return sortie
 
 

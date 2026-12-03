@@ -14,7 +14,7 @@ export interface Institution {
   inactiviteMinutes?: number;   // verrouillage de la session après inactivité, 5 à 60 minutes, 15 par défaut (registre T211)
   motDePasseJours?: number; motDePasseHistorique?: number;   // expiration (0 : jamais, 30 à 365 jours) et derniers mots de passe refusés (0 à 12), registre T218
   // S32 Info générale
-  description?: string; directeur?: string; numeroAgrement?: string; plaintesContact?: string; journeeMax?: number; compteHorsBilan1?: string | null; compteHorsBilan2?: string | null;
+  description?: string; directeur?: string; numeroAgrement?: string; codeEtablissement?: string; plaintesContact?: string; journeeMax?: number; compteHorsBilan1?: string | null; compteHorsBilan2?: string | null;
   ifu?: string; nrc?: string; assuranceAssureur?: string; assurancePolice?: string; assuranceEcheance?: string;   // police de la trésorerie (SN01-4)
    pays?: string; province?: string; ville?: string; commune?: string; quartier?: string; rue?: string; numeroRue?: string; email?: string; bp?: string; telephoneFixe?: string; adresse?: string; logo?: string | null;
   delegationAdmission?: string;
@@ -127,6 +127,7 @@ export interface Tiers {
   // S38, entreprise : nom = dénomination, adresse = siège, typeClient = type entreprise (Instr. BCC 15, art. 17)
   formeJuridique: string;
   registre: string;
+  idNat?: string;   // numéro d'identification nationale d'une personne morale (Instr. BCC 52, art. 14)
   centreActivite: string;
   activite: string;
   dirigeant: Representant | null;

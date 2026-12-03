@@ -4355,6 +4355,20 @@ def test_centrale_incidents(clients, journee):
     assert chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "ouverture_compte", "objetId": usd}], "date": "2026-11-05", "reference": "SRCC-1"}, **H).status_code == 200, ouv
     assert chef.post("/api/conformite/cip/declarations", {"evenements": ev + [{"type": "regularisation_incident", "objetId": i["id"]}], "date": "2026-11-05",
                                                          "reference": "CIP-I1"}, **H).status_code == 200
+    # Art. 14 : la ligne d'un compte porte l'identité du titulaire, le type, la nature, le RIB (Instr. BCC 28, annexe), la devise et le statut du compte
+    soc = chef.get("/api/societe", **H).json()["institution"]
+    lu = lambda: next(x for x in chef.get("/api/conformite/cip?du=2000-01-01&au=2026-11-30", **H).json() if x["type"] == "ouverture_compte" and x["objetId"] == usd)
+    assert soc["codeEtablissement"] == "" and lu()["rib"] == ""                     # code établissement absent : pas de RIB
+    assert chef.post("/api/societe", {**soc, "codeEtablissement": "123456"}, **H).json()["message"] == "Code établissement (BCC) : cinq chiffres au plus (Instr. BCC 28, annexe)."
+    assert chef.post("/api/societe", {**soc, "codeEtablissement": "123"}, **H).status_code == 200
+    x = lu()
+    assert [x[k] for k in ("genre", "dateNaissance", "lieuNaissance", "adresse", "formeJuridique", "typeCompte", "natureCompte", "devise", "statutCompte")] == \
+        ["Féminin", "", "", "Matete, quartier Kinsaku", "", "Compte d'épargne", "Compte individuel", "USD", "Ouvert"]
+    assert x["rib"] == "00123004120000003180187" and int(x["rib"]) % 97 == 0      # 00123, 00412, 00000031801 (0412-000318-01 sans le code agence), clé 87
+    nk = next(e for e in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if e["type"] == "nouveau_client" and e["tiersId"] == t["id"])
+    assert [nk[k] for k in ("dateNaissance", "lieuNaissance", "typeCompte", "natureCompte", "rib", "statutCompte")] == ["1993-07-01", "Kinshasa", "", "", "", ""]
+    from noyau.cip import rib
+    assert rib("123", "0412", "0412-0412-000318-01") == x["rib"] and rib("123", "0412", "0412-123456789012") == "" and rib("123", "KIN", "KIN-000318-01") == ""
 
 
 def test_interdiction_judiciaire(clients, journee):
@@ -4465,6 +4479,11 @@ def test_cessation_personne_morale(clients, journee):
     l = [(x["type"], x["typeLibelle"], x["categorie"], x["date"], x["echeance"]) for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json()
          if x["tiersId"] == e["id"] and x["type"] == "cessation_personne_morale"]
     assert l == [("cessation_personne_morale", "Cessation d'activité ou liquidation", "Personne morale", "2026-11-05", "2026-11-09")]
+    # Art. 14 : identité d'une personne morale (forme juridique, RCCM, identification nationale, siège social)
+    executer("update tiers_morale set id_nat = '01-83-N12345A' where tiers_id = %s", (e["id"],))
+    x = next(x for x in chef.get("/api/conformite/cip?du=2026-11-01&au=2026-11-30", **H).json() if x["tiersId"] == e["id"] and x["type"] == "cessation_personne_morale")
+    assert [x[k] for k in ("formeJuridique", "rccm", "idNat", "siege", "genre", "adresse", "typeCompte")] == \
+        ["Société à responsabilité limitée", "R1", "01-83-N12345A", "Matete", "", "", ""]
     assert chef.post("/api/conformite/cip/declarations", {"evenements": [{"type": "cessation_personne_morale", "objetId": e["id"]}], "date": "2026-11-05",
                                                          "reference": "SRCC-C1"}, **H).status_code == 200
 

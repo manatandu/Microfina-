@@ -45,8 +45,10 @@ export default function CentraleIncidents() {
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
   }
-  const exporter = () => exporterExcel("declarations-cip", ["Événement", "Date", "Échéance", "N° client", "Client", "Catégorie", "ICU", "Compte", "Produit", "Devise", "Mesure", "Mandataire", "SRCC consulté le", "Réponse du SRCC", "Déclaré le", "Référence"],
-    lignes.map((e) => [e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.categorie, e.icu, e.compte, e.produit, e.devise, e.mesure, e.mandataire, fr(e.consulteLe), e.reponseSrcc, fr(e.declareLe), e.reference]));
+  const exporter = () => exporterExcel("declarations-cip", ["Événement", "Date", "Échéance", "N° client", "Client", "Catégorie", "Genre", "Date de naissance", "Lieu de naissance", "Adresse",
+    "Forme juridique", "RCCM", "Id. nat.", "ICU", "Compte", "Produit", "Type de compte", "Nature du compte", "RIB", "Devise", "Statut du compte", "Mesure", "Mandataire", "SRCC consulté le", "Réponse du SRCC", "Déclaré le", "Référence"],
+    lignes.map((e) => [e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.categorie, e.genre, fr(e.dateNaissance), e.lieuNaissance, e.adresse || e.siege,
+      e.formeJuridique, e.rccm, e.idNat, e.icu, e.compte, e.produit, e.typeCompte, e.natureCompte, e.rib, e.devise, e.statutCompte, e.mesure, e.mandataire, fr(e.consulteLe), e.reponseSrcc, fr(e.declareLe), e.reference]));
   return (
     <>
       
@@ -57,19 +59,27 @@ export default function CentraleIncidents() {
           <ChampDate libelle="Du" valeur={debut} onChange={setDu} />
           <ChampDate libelle="Au" valeur={fin} onChange={setAu} />
         </div>
-        <Paginee lignes={lignes} colonnes={(e) => [null, e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.icu, e.compte, e.devise, e.mesure, e.mandataire, e.consulteLe ? `${fr(e.consulteLe)} ${e.reponseSrcc}` : "", fr(e.declareLe), e.reference]}>{(visibles) => (<div className="defile-x"><table className="grille">
+        <Paginee lignes={lignes} colonnes={(e) => [null, e.typeLibelle, fr(e.date), fr(e.echeance), e.membre, e.client, e.genre, fr(e.dateNaissance), e.lieuNaissance, e.adresse || e.siege, e.formeJuridique,
+          e.rccm, e.idNat, e.icu, e.compte, e.typeCompte, e.natureCompte, e.rib, e.devise, e.statutCompte, e.mesure, e.mandataire, e.consulteLe ? `${fr(e.consulteLe)} ${e.reponseSrcc}` : "", fr(e.declareLe), e.reference]}>{(visibles) => (<div className="defile-x"><table className="grille">
           <thead><tr><th scope="col"><span className="sr-only">Choisir</span></th><th scope="col">Événement</th><th scope="col">Date</th><th scope="col">Échéance</th><th scope="col">N° client</th>
-            <th scope="col">Client</th><th scope="col">ICU</th><th scope="col">Compte</th><th scope="col">Devise</th><th scope="col">Mesure</th><th scope="col">Mandataire</th><th scope="col">SRCC consulté</th><th scope="col">Déclaré le</th><th scope="col">Référence</th></tr><LigneFiltres titres={[null, "Événement", "Date", "Échéance", "N° client", "Client", "ICU", "Compte", "Devise", "Mesure", "Mandataire", "SRCC consulté", "Déclaré le", "Référence"]} /></thead>
+            <th scope="col">Client</th><th scope="col">Genre</th><th scope="col">Date de naissance</th><th scope="col">Lieu de naissance</th><th scope="col">Adresse</th><th scope="col">Forme juridique</th>
+            <th scope="col">RCCM</th><th scope="col">Id. nat.</th><th scope="col">ICU</th><th scope="col">Compte</th><th scope="col">Type de compte</th><th scope="col">Nature du compte</th><th scope="col">RIB</th>
+            <th scope="col">Devise</th><th scope="col">Statut du compte</th><th scope="col">Mesure</th><th scope="col">Mandataire</th><th scope="col">SRCC consulté</th><th scope="col">Déclaré le</th><th scope="col">Référence</th></tr>
+            <LigneFiltres titres={[null, "Événement", "Date", "Échéance", "N° client", "Client", "Genre", "Date de naissance", "Lieu de naissance", "Adresse", "Forme juridique", "RCCM", "Id. nat.", "ICU", "Compte",
+              "Type de compte", "Nature du compte", "RIB", "Devise", "Statut du compte", "Mesure", "Mandataire", "SRCC consulté", "Déclaré le", "Référence"]} /></thead>
           <tbody>
-            {visibles.length === 0 && <tr><td colSpan={14}>Aucune ligne.</td></tr>}
+            {visibles.length === 0 && <tr><td colSpan={25}>Aucune ligne.</td></tr>}
             {visibles.map((e) => (
               <tr key={cleDe(e)}>
                 <td>{!e.declareLe && <input type="checkbox" aria-label={`Choisir : ${e.typeLibelle} ${e.compte || e.membre}`} checked={choisis.has(cleDe(e))} onChange={() => basculer(e)} />}</td>
                 <td>{e.typeLibelle}</td><td className="chiffres">{fr(e.date)}</td>
                 <td className="chiffres">{fr(e.echeance)}{e.enRetard ? <strong> · en retard</strong> : ""}</td>
                 <td className="chiffres">{e.membre}</td><td>{e.client}</td>
+                <td>{e.genre}</td><td className="chiffres">{fr(e.dateNaissance)}</td><td>{e.lieuNaissance}</td><td>{e.adresse || e.siege}</td><td>{e.formeJuridique}</td>
+                <td className="chiffres">{e.rccm}</td><td className="chiffres">{e.idNat}</td>
                 <td className="chiffres">{e.icu}</td>
-                <td className="chiffres">{e.compte}</td><td>{e.devise}</td><td>{e.mesure}</td><td>{e.mandataire}</td>
+                <td className="chiffres">{e.compte}</td><td>{e.typeCompte}</td><td>{e.natureCompte}</td><td className="chiffres">{e.rib}</td><td>{e.devise}</td><td>{e.statutCompte}</td>
+                <td>{e.mesure}</td><td>{e.mandataire}</td>
                 <td className="chiffres">{e.type !== "ouverture_compte" ? "" : e.consulteLe ? `${fr(e.consulteLe)} · ${e.reponseSrcc}`
                   : <button className="bouton secondaire petit" type="button" aria-label={`Noter la consultation : ${e.compte}`} onClick={() => setConsultation({ e, date: "", reference: "" })}>Noter</button>}</td>
                 <td className="chiffres">{fr(e.declareLe)}</td><td className="chiffres">{e.reference}</td>

@@ -6296,14 +6296,14 @@ function echeanceCip(iso: string) {
   return d.toISOString().slice(0, 10);
 }
 function evenementsCip() {
-  const ev: { type: string; objetId: number; date: string; tiersId: number; compte: string; produit: string; devise: string; mesure?: string; mandataire?: string }[] = [];
-  for (const c of E.comptes) if (c.ouvertLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "ouverture_compte", objetId: c.id, date: c.ouvertLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise }); }
-  for (const c of E.comptes) if (c.closLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "cloture_compte", objetId: c.id, date: c.closLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise }); }
+  const ev: { type: string; objetId: number; date: string; tiersId: number; compte: string; produit: string; devise: string; mesure?: string; mandataire?: string; compteId?: number }[] = [];
+  for (const c of E.comptes) if (c.ouvertLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "ouverture_compte", objetId: c.id, date: c.ouvertLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise, compteId: c.id }); }
+  for (const c of E.comptes) if (c.closLe) { const p = E.produits.find((x) => x.id === c.produitId); ev.push({ type: "cloture_compte", objetId: c.id, date: c.closLe, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise, compteId: c.id }); }
   for (const b of E.blocages) if (horsGarantie(b)) { const c = E.comptes.find((x) => x.id === b.compteId)!; const p = E.produits.find((x) => x.id === c.produitId);
-    ev.push({ type: "saisie_blocage", objetId: b.id, date: b.debut.slice(0, 10), tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise, mesure: b.saisieReference ? `${b.saisieReference} : ${b.motif}` : b.motif }); }
+    ev.push({ type: "saisie_blocage", objetId: b.id, date: b.debut.slice(0, 10), tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise, mesure: b.saisieReference ? `${b.saisieReference} : ${b.motif}` : b.motif, compteId: c.id }); }
   // Instr. BCC 52, art. 10, 11 et 17 : l'incident de paiement, daté de sa constatation, et sa régularisation
   for (const i of E.incidents ?? []) if (i.type === "incident_paiement" && i.compteId) { const c = E.comptes.find((x) => x.id === i.compteId)!; const p = E.produits.find((x) => x.id === c.produitId);
-    const base = { objetId: i.id, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise };
+    const base = { objetId: i.id, tiersId: c.tiersId, compte: c.numero, produit: p?.libelle ?? c.intitule, devise: c.devise, compteId: c.id };
     ev.push({ type: "incident_paiement", date: i.constateLe!, ...base });
     if (i.regulariseLe) ev.push({ type: "regularisation_incident", date: i.regulariseLe, ...base }); }
   // Loi 18/019, art. 91 ; Instr. BCC 52, art. 10 : l'interdiction judiciaire notée et sa levée
@@ -6328,6 +6328,24 @@ function evenementsCip() {
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
 }
 const CATEGORIES_CIP: Record<string, string> = { physique: "Personne physique", morale: "Personne morale", groupe: "Groupe" };
+// Instr. BCC 52, art. 14 : identité du titulaire, type, nature, RIB, devise et statut du compte (comme cip.py)
+const TYPE_COMPTE_CIP: Record<string, string> = { EPARGNE: "Compte d'épargne", BLOQUE: "Compte d'épargne", TONTINE: "Compte d'épargne" };
+const NATURE_COMPTE_CIP: Record<string, string> = { physique: "Compte individuel", groupe: "Compte joint ou indivis", morale: "Compte professionnel d'entreprise" };
+const GENRES_CIP: Record<string, string> = { M: "Masculin", F: "Féminin" };
+/** Instr. BCC 28, annexe : 23 chiffres, code établissement (5), code agence (5), numéro de compte (11), clé RIB (2) ; « Clé RIB = 97 - (reste de la division
+ *  100xN/97) ». Le numéro de compte : les chiffres du numéro sans le code agence qui le précède. Vide s'il manque un élément, s'il n'est pas numérique ou
+ *  s'il dépasse sa longueur. Même calcul que serveur/noyau/cip.py (rib). */
+export function rib(codeEtablissement: string | undefined, codeAgence: string | undefined, numero: string | undefined): string {
+  const e = (codeEtablissement ?? "").trim(), a = (codeAgence ?? "").trim();
+  let n = (numero ?? "").trim();
+  while (a && n.startsWith(`${a}-`)) n = n.slice(a.length + 1);
+  n = n.replace(/[-\s./]/g, "");
+  if (!([[e, 5], [a, 5], [n, 11]] as const).every(([x, k]) => /^[0-9]+$/.test(x) && x.length <= k)) return "";
+  const base = e.padStart(5, "0") + a.padStart(5, "0") + n.padStart(11, "0");
+  let r = 0;
+  for (const ch of `${base}00`) r = (r * 10 + Number(ch)) % 97;   // reste de 100 x N par 97, chiffre par chiffre
+  return base + String(97 - r).padStart(2, "0");
+}
 const cip = {
   evenements(du: string, au: string, statut = "") {
     lectureAdmin(["SC02"]);
@@ -6338,9 +6356,14 @@ const cip = {
       const dc = E.declarationsCip.find((x) => x.type === e.type && x.objetId === e.objetId);
       if ((statut === "declare" && !dc) || (statut === "a_declarer" && dc)) return [];
       const t = E.tiers.find((x) => x.id === e.tiersId)!; const ech = e.type === "saisie_blocage" ? e.date : echeanceCip(e.date);   // « immédiatement » (loi 18/019, art. 78, al. 3)
+      const k = e.compteId ? E.comptes.find((c) => c.id === e.compteId) : undefined, ph = t.type === "physique", mo = t.type === "morale";
       return [{ type: e.type, typeLibelle: TYPES_CIP[e.type]!, objetId: e.objetId, date: e.date, echeance: ech, enRetard: !dc && jour > ech, tiersId: t.id, membre: t.numero,
         client: titulaire(t), categorie: CATEGORIES_CIP[t.type]!, compte: e.compte, produit: e.produit, devise: e.devise, mesure: e.mesure ?? "", mandataire: e.mandataire ?? "", icu: t.icu ?? "", declareLe: dc?.declareLe ?? "", reference: dc?.reference ?? "",
-        ...(() => { const cs = e.type === "ouverture_compte" ? (E.consultationsSrcc ?? []).find((x) => x.compteId === e.objetId) : undefined; return { consulteLe: cs?.consulteLe ?? "", reponseSrcc: cs?.reponse ?? "" }; })() }];
+        ...(() => { const cs = e.type === "ouverture_compte" ? (E.consultationsSrcc ?? []).find((x) => x.compteId === e.objetId) : undefined; return { consulteLe: cs?.consulteLe ?? "", reponseSrcc: cs?.reponse ?? "" }; })(),
+        genre: ph ? GENRES_CIP[t.sexe] ?? "" : "", dateNaissance: ph ? t.naissance ?? "" : "", lieuNaissance: ph ? t.lieuNaissance ?? "" : "", adresse: ph ? t.adresse ?? "" : "",
+        formeJuridique: mo ? t.formeJuridique ?? "" : "", rccm: mo ? t.registre ?? "" : "", idNat: mo ? t.idNat ?? "" : "", siege: mo ? t.adresse ?? "" : "",
+        typeCompte: k ? TYPE_COMPTE_CIP[produitDuCompte(k)?.famille ?? ""] ?? "" : "", natureCompte: k ? NATURE_COMPTE_CIP[t.type] ?? "" : "",
+        statutCompte: k ? (k.closLe ? "Clos" : "Ouvert") : "", rib: k ? rib(E.institution.codeEtablissement, E.agence.code, k.numero) : "" }];
     });
   },
   declarer(d: { evenements: { type: string; objetId: number }[]; date: string; reference: string }) {
@@ -11414,7 +11437,7 @@ const edDivers = {
 // ---------- Paramétrage > Info société (S32, manuel p. 42). Code Institution = sigle ; Type base = profil (loi 002/2002 ; loi 11/020, art. 11).
 // Règles identiques côté serveur (noyau/societe.py). ----------
 export const PROFILS_INSTITUTION: Record<string, string> = { coopec: "COOPEC", societe_microfinance: "Société de microfinance", entreprise_microcredit: "Entreprise de micro-crédit", faitiere: "Structure faîtière" };
-export type InfoSociete = { code: string; denomination: string; typeBase: string; description: string; directeur: string; agrement: string; plaintesContact?: string; journeeMax: number;
+export type InfoSociete = { code: string; denomination: string; typeBase: string; description: string; directeur: string; agrement: string; codeEtablissement?: string; plaintesContact?: string; journeeMax: number;
   compteHorsBilan1: string | null; compteHorsBilan2: string | null; ifu: string; pays: string; province?: string; ville: string; commune: string; quartier: string; rue: string; numeroRue?: string; email: string; bp: string;
   telephoneFixe: string; adresse: string; logo: string | null; delegationAdmission?: string; membresAuxiliaires?: string; faitiereAffiliation?: string; nrc?: string;
   assuranceAssureur?: string; assurancePolice?: string; assuranceEcheance?: string; valeurPart?: number | null; partEffet?: string;
@@ -11424,7 +11447,7 @@ const societe = {
     exiger();
     const i = E.institution;
     const institution: InfoSociete = { code: i.sigle ?? "", denomination: i.nom, typeBase: i.profil, description: i.description ?? "", directeur: i.directeur ?? "", plaintesContact: i.plaintesContact ?? "",
-      agrement: i.numeroAgrement ?? "", journeeMax: i.journeeMax ?? 1, compteHorsBilan1: i.compteHorsBilan1 ?? null, compteHorsBilan2: i.compteHorsBilan2 ?? null,
+      agrement: i.numeroAgrement ?? "", codeEtablissement: i.codeEtablissement ?? "", journeeMax: i.journeeMax ?? 1, compteHorsBilan1: i.compteHorsBilan1 ?? null, compteHorsBilan2: i.compteHorsBilan2 ?? null,
       ifu: i.ifu ?? "", pays: i.pays ?? "", province: i.province ?? "", ville: i.ville ?? "", commune: i.commune ?? "", quartier: i.quartier ?? "", rue: i.rue ?? "",
       numeroRue: i.numeroRue ?? "", email: i.email ?? "", bp: i.bp ?? "",
       telephoneFixe: i.telephoneFixe ?? "", adresse: i.adresse ?? "", logo: i.logo ?? null, delegationAdmission: i.delegationAdmission ?? "", membresAuxiliaires: i.membresAuxiliaires ?? "", faitiereAffiliation: i.faitiereAffiliation ?? "", nrc: i.nrc ?? "",
@@ -11448,6 +11471,8 @@ const societe = {
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
     if (!(v.typeBase in PROFILS_INSTITUTION)) throw new ErreurMetier("Type base inconnu.");
     if (!Number.isInteger(d.journeeMax) || d.journeeMax! < 1) throw new ErreurMetier("Journée Maxi ouvert : nombre entier, 1 au moins.");
+    // Instr. BCC 28, annexe, § 1 et 5 : code attribué par la Banque Centrale, cinq chiffres au plus (le RIB le complète de 0 à gauche)
+    if (t(d.codeEtablissement) && !/^[0-9]{1,5}$/.test(t(d.codeEtablissement))) throw new ErreurMetier("Code établissement (BCC) : cinq chiffres au plus (Instr. BCC 28, annexe).");
     controlerLieu(v);   // registre S32-7 ; adresse unique (registre T41)
     for (const [k, nom] of [["compteHorsBilan1", "Compte Hors Bilan 1"], ["compteHorsBilan2", "Hors Bilan 2"]] as const)
       if (v[k]) { if (!v[k].startsWith("0")) throw new ErreurMetier(`${nom} : ${v[k]} n'est pas un compte de hors bilan du plan (classe 0).`); compteInstitution(v[k], nom); }   // lot 10 (T172)
@@ -11481,7 +11506,7 @@ const societe = {
       if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo)) throw new ErreurMetier("Logo : une image PNG ou JPEG.");
       if (logo.length > 300_000) throw new ErreurMetier("Logo : image trop lourde (200 Ko au plus).");
     }
-    Object.assign(E.institution, { sigle: v.code, nom: v.denomination, profil: v.typeBase, description: t(d.description), directeur: t(d.directeur), numeroAgrement: t(d.agrement), plaintesContact: t(d.plaintesContact),
+    Object.assign(E.institution, { sigle: v.code, nom: v.denomination, profil: v.typeBase, description: t(d.description), directeur: t(d.directeur), numeroAgrement: t(d.agrement), codeEtablissement: t(d.codeEtablissement), plaintesContact: t(d.plaintesContact),
       journeeMax: d.journeeMax, compteHorsBilan1: v.compteHorsBilan1 || null, compteHorsBilan2: v.compteHorsBilan2 || null, ifu: t(d.ifu), pays: v.pays, province: v.province, ville: v.ville, commune: v.commune,
       quartier: v.quartier, rue: t(d.rue), numeroRue: t(d.numeroRue), email: v.email, bp: t(d.bp), telephoneFixe: t(d.telephoneFixe), adresse: t(d.adresse), logo,
       delegationAdmission: t(d.delegationAdmission), membresAuxiliaires: t(d.membresAuxiliaires), faitiereAffiliation: t(d.faitiereAffiliation), nrc: t(d.nrc),

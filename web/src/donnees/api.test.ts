@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, compteParts, enrolementVide, calculRuptureDat, exemplesDemo } from "./api";
+import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, compteParts, enrolementVide, calculRuptureDat, exemplesDemo, rib } from "./api";
 
 /** Mentions de l'identité et de la pièce exigées à l'enrôlement (Instr. BCC 15, art. 12 et 13 ; registre S37-1) */
 const IDENTITE = { prenom: "Marie", naissance: "1990-01-15", lieuNaissance: "Kinshasa", adresse: "Matete, avenue Kinsaku 12", pieceDelivreeLe: "2024-01-10",
@@ -675,6 +675,25 @@ describe("journée de guichet", () => {
     await expect(api.conformite.declarerCip({ evenements: ev, date: "2026-11-05", reference: "CIP-I1" })).rejects.toThrow("Compte 0412-000318-01 : déclarer d'abord son ouverture au SRCC (Instr. BCC 52, art. 20).");
     await api.conformite.declarerCip({ evenements: [{ type: "ouverture_compte", objetId: usd.id }], date: "2026-11-05", reference: "SRCC-1" });
     await api.conformite.declarerCip({ evenements: [...ev, { type: "regularisation_incident", objetId: i.id }], date: "2026-11-05", reference: "CIP-I1" });
+    // Art. 14 : identité du titulaire, type, nature, RIB (Instr. BCC 28, annexe), devise et statut du compte, comme le serveur
+    const lu = async () => (await api.conformite.cip("2000-01-01", "2026-11-30")).find((x) => x.type === "ouverture_compte" && x.objetId === usd.id)!;
+    const soc = (await api.societe.lire()).institution;
+    expect([soc.codeEtablissement, (await lu()).rib]).toEqual(["", ""]);   // code établissement absent : pas de RIB
+    await expect(api.societe.enregistrer({ ...soc, codeEtablissement: "123456" })).rejects.toThrow("Code établissement (BCC) : cinq chiffres au plus (Instr. BCC 28, annexe).");
+    await api.societe.enregistrer({ ...soc, codeEtablissement: "123" });
+    const x = await lu();
+    expect([x.genre, x.dateNaissance, x.lieuNaissance, x.adresse, x.formeJuridique, x.typeCompte, x.natureCompte, x.devise, x.statutCompte]).toEqual(
+      ["Féminin", "", "", "Matete, quartier Kinsaku", "", "Compte d'épargne", "Compte individuel", "USD", "Ouvert"]);
+    expect([x.rib, Number(BigInt(x.rib) % 97n)]).toEqual(["00123004120000003180187", 0]);
+    const nk = (await api.conformite.cip("2026-11-01", "2026-11-30")).find((e) => e.type === "nouveau_client" && e.tiersId === t.id)!;
+    expect([nk.dateNaissance, nk.lieuNaissance, nk.typeCompte, nk.natureCompte, nk.rib, nk.statutCompte]).toEqual(["1993-07-01", "Kinshasa", "", "", "", ""]);
+  });
+
+  it("RIB (Instr. BCC 28, annexe) : 00123 00412 00000031801, clé 97 - (100 x N modulo 97) = 87, comme le serveur", () => {
+    // N = 001230041200000031801 ; 100 x N = 97 x 1268083711340238970 + 10, d'où la clé 97 - 10 = 87
+    expect(rib("123", "0412", "0412-000318-01")).toBe("00123004120000003180187");
+    expect(rib("123", "0412", "0412-0412-000318-01")).toBe("00123004120000003180187");   // préfixe d'agence (S17) retiré
+    expect([rib("", "0412", "0412-000318-01"), rib("123456", "0412", "0412-000318-01"), rib("123", "KIN", "KIN-000318-01"), rib("123", "0412", "0412-123456789012")]).toEqual(["", "", "", ""]);
   });
 
   it("visa refusé sans copie de la pièce d'identité (écart E03, décision du porteur ; Instr. BCC 15, art. 12 et 29)", async () => {
@@ -1155,6 +1174,11 @@ describe("journée de guichet", () => {
     expect(await api.tiers.resilier(e.id, { motif })).toMatchObject({ statut: "resilie", motifDepart: motif, cessationLe: "2026-11-04" });
     const c = (await api.conformite.cip("2026-11-01", "2026-11-30")).filter((x) => x.tiersId === e.id && x.type === "cessation_personne_morale");
     expect(c.map((x) => [x.typeLibelle, x.categorie, x.date, x.echeance])).toEqual([["Cessation d'activité ou liquidation", "Personne morale", "2026-11-05", "2026-11-09"]]);
+    // Art. 14 : identité d'une personne morale (forme juridique, RCCM, identification nationale, siège social), comme le serveur
+    _etat().tiers.find((x) => x.id === e.id)!.idNat = "01-83-N12345A";
+    const m = (await api.conformite.cip("2026-11-01", "2026-11-30")).find((x) => x.tiersId === e.id && x.type === "cessation_personne_morale")!;
+    expect([m.formeJuridique, m.rccm, m.idNat, m.siege, m.genre, m.adresse, m.typeCompte]).toEqual(
+      ["Société à responsabilité limitée", "CD/KNG/RCCM/24-B-00001", "01-83-N12345A", "Matete, avenue Kinsaku", "", "", ""]);
     await api.conformite.declarerCip({ evenements: [{ type: "cessation_personne_morale", objetId: e.id }], date: "2026-11-05", reference: "SRCC-C1" });
   });
 

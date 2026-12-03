@@ -10,7 +10,7 @@ from .fuseau import FUSEAUX
 PROFILS = {"coopec": "COOPEC", "societe_microfinance": "Société de microfinance", "entreprise_microcredit": "Entreprise de micro-crédit",
            "faitiere": "Structure faîtière"}       # loi 002/2002 (COOPEC, faîtières) ; loi 11/020, art. 11 (IMF)
 CHAMPS = {"code": "sigle", "denomination": "nom", "typeBase": "profil", "description": "description", "directeur": "directeur",
-          "agrement": "numero_agrement", "plaintesContact": "plaintes_contact", "journeeMax": "journee_max", "compteHorsBilan1": "compte_hors_bilan_1", "compteHorsBilan2": "compte_hors_bilan_2",
+          "agrement": "numero_agrement", "codeEtablissement": "code_etablissement", "plaintesContact": "plaintes_contact", "journeeMax": "journee_max", "compteHorsBilan1": "compte_hors_bilan_1", "compteHorsBilan2": "compte_hors_bilan_2",
           "ifu": "ifu", "nrc": "nrc", "pays": "pays", "province": "province", "ville": "ville", "commune": "commune", "quartier": "quartier", "rue": "rue",
           "numeroRue": "numero_rue", "email": "email", "bp": "bp",
           "telephoneFixe": "telephone_fixe", "adresse": "adresse", "logo": "logo",
@@ -35,6 +35,7 @@ def lire(u) -> dict:
     i = u["institution_id"]
     r = une(f"select {', '.join(f'{c} as \"{k}\"' for k, c in CHAMPS.items())} from institution where id = %s", (i,))
     r["code"] = r["code"] or ""
+    r["codeEtablissement"] = r["codeEtablissement"] or ""
     from .services import valeur_part_ou_rien                       # part sociale : valeur des statuts et date d'effet (plan 2.18 ; registre T134)
     r["valeurPart"] = valeur_part_ou_rien(i)
     r["partEffet"] = valeur("select coalesce(part_effet::text, '') from institution where id = %s", (i,))
@@ -65,6 +66,9 @@ def enregistrer(u, d) -> dict:
         raise ErreurMetier("Type base inconnu.")
     if not isinstance(jm, int) or isinstance(jm, bool) or jm < 1:
         raise ErreurMetier("Journée Maxi ouvert : nombre entier, 1 au moins.")
+    # Instr. BCC 28, annexe, § 1 et 5 : code attribué par la Banque Centrale, cinq chiffres au plus (le RIB le complète de 0 à gauche)
+    if v["codeEtablissement"] and not re.fullmatch(r"[0-9]{1,5}", v["codeEtablissement"]):
+        raise ErreurMetier("Code établissement (BCC) : cinq chiffres au plus (Instr. BCC 28, annexe).")
     if v["assurancePolice"] or v["assuranceEcheance"] or v["assuranceAssureur"]:
         if not (v["assurancePolice"] and v["assuranceAssureur"] and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v["assuranceEcheance"])):
             raise ErreurMetier("Assurance de la trésorerie : assureur, numéro de police et date d'échéance.")
@@ -117,6 +121,7 @@ def enregistrer(u, d) -> dict:
         executer("update institution set part_effet = %s where id = %s", (pe, i))
     v["journeeMax"], v["logo"] = jm, logo or None
     v["compteHorsBilan1"], v["compteHorsBilan2"] = v["compteHorsBilan1"] or None, v["compteHorsBilan2"] or None
+    v["codeEtablissement"] = v["codeEtablissement"] or None
     executer(f"update institution set {', '.join(f'{c} = %s' for c in CHAMPS.values())} where id = %s", (*[v[k] for k in CHAMPS], i))
     return lire(u)
 
