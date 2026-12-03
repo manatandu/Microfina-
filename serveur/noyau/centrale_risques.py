@@ -113,7 +113,10 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       union all
       select 'modification', m.id, jour_agence(m.valide_le), t.id, '', null, null from tiers_modification m join tiers t on t.id = m.tiers_id
         where t.institution_id = %(i)s and jour_agence(m.valide_le) between %(du)s and %(au)s
-        and (exists (select 1 from credit c where c.tiers_id = t.id and c.debloque_le <= jour_agence(m.valide_le) and c.statut = 'debloque')
+        and (exists (select 1 from credit c where c.tiers_id = t.id and c.debloque_le <= jour_agence(m.valide_le)          -- en cours à la date de la modification (art. 7 ; T279)
+                     and (c.statut = 'debloque'
+                          or c.statut = 'solde' and (select max(r.date_reglement) from remboursement r where r.credit_id = c.id) >= jour_agence(m.valide_le)
+                          or c.statut = 'passe_en_perte' and c.radie_le >= jour_agence(m.valide_le)))
              or exists (select 1 from engagement_signature e where e.tiers_id = t.id and jour_agence(m.valide_le) between e.date_debut and e.date_fin))
       union all
       select 'passage_en_perte', pc.id, pc.date_operation, c.tiers_id, c.numero, pc.capital_restant, trim(c.devise)

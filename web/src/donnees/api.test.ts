@@ -2787,6 +2787,20 @@ describe("journée de guichet", () => {
     await expect(api.centraleRisques.declarer({ evenements: [{ type: "impaye", objetId: cid * 10000 + 1 }], date: "2026-11-05", reference: "CR-IMP-2" })).rejects.toThrow("Événement inconnu");
   });
 
+  it("Centrale des risques : modification du client pendant un crédit soldé depuis, toujours à déclarer (registre T279 ; Instr. BCC 05, annexe I, art. 7, al. 2), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!, t = E.tiers.find((x) => x.id === c.tiersId)!;
+    E.remboursementsCredit.push({ id: 902, creditId: cid, ecritureId: 0, operationId: null, date: "2026-11-05", montant: 5000000, repartition: { capital: 5000000 }, modifie: false,
+      mandataire: "Moi-même", mode: "caisse", compteBancaireId: null, saisiPar: 3 });
+    for (const [id, le] of [[901, "2026-11-05T09:00:00Z"], [902, "2026-11-06T09:00:00Z"]] as const)   // le jour du dernier remboursement, le lendemain
+      E.modifications.push({ id, tiersId: t.id, avant: t, apres: t, modifiePar: 3, modifieLe: le, validePar: 3, valideLe: le });
+    c.statut = "solde";
+    const mod = async () => { await connecter("jpmukendi"); return (await api.centraleRisques.evenements("2026-11-01", "2026-11-30")).filter((x) => x.type === "modification").map((x) => x.date); };
+    expect(await mod()).toEqual(["2026-11-05"]);                          // pendant le crédit : reste à déclarer ; après le solde : rien
+    Object.assign(c, { statut: "passe_en_perte", radieLe: "2026-11-06" });
+    expect(await mod()).toEqual(["2026-11-05", "2026-11-06"]);            // passé en perte le 06/11 : en cours jusque-là
+  });
+
   it("Centrale des risques : radiation à encours nul depuis trois ans, sans engagement en cours, jamais en retard (registre T277 ; Instr. BCC 05, annexe I, art. 6), comme le serveur", async () => {
     const cid = await creditDebloque();
     const E = _etat(), c = E.credits.find((x) => x.id === cid)!;

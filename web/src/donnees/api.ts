@@ -6338,7 +6338,10 @@ function evenementsCr(au: string, jour = au) {
   for (const r of E.remboursementsCredit) { const c = E.credits.find((x) => x.id === r.creditId)!; ev.push({ type: "remboursement", objetId: r.id, date: r.date, tiersId: c.tiersId, reference: c.numero, montant: r.montant, devise: c.devise }); }
   for (const e of E.engagementsSignature) ev.push({ type: "engagement", objetId: e.id, date: e.dateDebut, tiersId: e.tiersId, reference: e.reference, montant: e.montant, devise: e.devise });
   for (const m of E.modifications) if (m.valideLe) { const d = jourDe(m.valideLe);
-    if (E.credits.some((c) => c.tiersId === m.tiersId && c.statut === "debloque" && c.debloqueLe && c.debloqueLe <= d) || E.engagementsSignature.some((e) => e.tiersId === m.tiersId && e.dateDebut <= d && d <= e.dateFin))
+    // crédit en cours à la date de la modification (art. 7, al. 2 ; registre T279) : débloqué, ou soldé ou passé en perte après elle
+    const enCours = (c: CreditPret) => c.statut === "debloque" || (c.statut === "solde" && (E.remboursementsCredit.filter((r) => r.creditId === c.id).map((r) => r.date).sort().at(-1) ?? "") >= d)
+      || (c.statut === "passe_en_perte" && (c.radieLe ?? "") >= d);
+    if (E.credits.some((c) => c.tiersId === m.tiersId && enCours(c) && c.debloqueLe && c.debloqueLe <= d) || E.engagementsSignature.some((e) => e.tiersId === m.tiersId && e.dateDebut <= d && d <= e.dateFin))
       ev.push({ type: "modification", objetId: m.id, date: d, tiersId: m.tiersId, reference: "", montant: null, devise: "" }); }
   for (const p of E.provisionsCredit) if (p.nature === "radiation") { const c = E.credits.find((x) => x.id === p.creditId)!; ev.push({ type: "passage_en_perte", objetId: p.id, date: p.date, tiersId: c.tiersId, reference: c.numero, montant: p.capitalRestant, devise: c.devise }); }
   for (const x of E.prorogations) { const c = E.credits.find((y) => y.id === x.creditId)!; ev.push({ type: "prorogation", objetId: x.id, date: x.date, tiersId: c.tiersId, reference: c.numero, montant: null, devise: c.devise }); }

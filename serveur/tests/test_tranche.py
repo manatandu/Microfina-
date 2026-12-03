@@ -4504,6 +4504,26 @@ def test_centrale_risques(clients, journee):
     assert caisse.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-05", **H).status_code == 403
 
 
+def test_centrale_modification_credit_solde(clients, journee):
+    """Registre T279 : la modification du client se déclare quand un crédit était en cours à sa date, même soldé depuis (Instr. BCC 05, annexe I, art. 7, al. 2)"""
+    from django.db import connection
+    chef = clients["chef"]
+    cid = credit_debloque(clients, journee)
+    k = T("0412-000318")
+    r = clients["caisse"].post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), "mandataire": "Moi-même", "montant": 5000000, "coupures": {"20000": 2, "10000": 1}}, **H)
+    assert r.status_code == 200, r.content
+    uid = ident("select min(id) from utilisateur")
+    with connection.cursor() as cur:                                     # une modification le jour du dernier remboursement, une le lendemain ; puis le crédit est soldé
+        for le in ("2026-11-05 10:00", "2026-11-06 10:00"):
+            cur.execute("insert into tiers_modification (tiers_id, avant, apres, modifie_par, valide_par, valide_le) values (%s, '{}', '{}', %s, %s, %s)", (k, uid, uid, le))
+        cur.execute("update credit set statut = 'solde' where id = %s", (cid,))
+    mod = lambda: [x["date"] for x in chef.get("/api/conformite/centrale-risques?du=2026-11-01&au=2026-11-30", **H).json() if x["type"] == "modification"]
+    assert mod() == ["2026-11-05"]                                       # pendant le crédit : reste à déclarer ; après le solde : rien
+    with connection.cursor() as cur:                                     # passé en perte le 06/11 : en cours jusque-là
+        cur.execute("update credit set statut = 'passe_en_perte', radie_le = '2026-11-06' where id = %s", (cid,))
+    assert mod() == ["2026-11-05", "2026-11-06"]
+
+
 def test_centrale_radiation(clients, journee):
     """Registre T277 : radiation d'un client à encours nul depuis trois ans, sans engagement en cours (Instr. BCC 05, annexe I, art. 6 et art. 3, 9°).
     Un crédit passé en perte garde son encours ; la radiation, facultative, n'est jamais « en retard »"""
