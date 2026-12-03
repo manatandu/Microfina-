@@ -60,7 +60,7 @@ export default function ReportingLcb({ jour }: { jour: string }) {
         <button className="bouton secondaire" type="button" onClick={exporter}>Exporter</button>
       </div>
       <Textes sources={["Instr. BCC 15, art. 95, b : déclaration mensuelle à la Direction de la surveillance des intermédiaires financiers ; annexe DSIF, codes LAB",
-        "Cellules calculées par le logiciel : opérations de caisse de la clientèle du mois, profils de risque, personnes exposées, déclarations de soupçon, comptes, clients ; montants en CDF",
+        "Cellules calculées par le logiciel : opérations de la clientèle du mois, profils de risque, personnes exposées, déclarations de soupçon, comptes, clients ; montants en CDF",
         "Les autres cellules se saisissent et restent gardées pour le mois"]} />
       <Dialogue boite={boite} fermer={() => setBoite(null)} />
     </Formulaire>

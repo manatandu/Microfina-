@@ -4003,6 +4003,40 @@ describe("journée de guichet", () => {
     expect([entree.modes.includes("Virement entre comptes"), entree.totalUsd >= 12000]).toEqual([true, true]);
   });
 
+  it("reporting LCB-FT mensuel : les montants des opérations de la clientèle comptent toutes les opérations du mois, pas seulement la caisse (registre T314), comme le serveur", async () => {
+    const { j, s } = await journeeOuverte();
+    const k = compteDe("0412-000318", "USD"), r = compteDe("0412-000319", "USD"), E0 = _etat();
+    for (const [tiersId, niveau] of [[k.tid, "eleve"], [r.tid, "moyen"]] as const)
+      E0.profilsRisque.push({ id: Math.max(0, ...E0.profilsRisque.map((x) => x.id)) + 1, tiersId, niveau, motif: "Essai", evalueLe: "2026-11-05", evaluePar: 7 });
+    const lire = async () => {
+      const avant = E0.session; await connecter("rngoy");
+      try {
+        const x = await api.conformite.reportingMensuel(2026, 11);
+        const v = (t: string, c: string) => Number((x.tableaux.find((y) => y.cle === t)!.lignes.find((l) => l.code === c)!.valeur || "0").replace(",", "."));
+        return Object.fromEntries([...["LAB5", "LAB6", "LAB10", "LAB11", "LAB12", "LAB13"].map((c) => [c, v("dispositif", c)]),
+          ...["LAB7", "LAB8", "LAB9", "LAB10", "LAB16", "LAB17", "LAB18"].map((c) => [`P${c}`, v("produits", c)])]) as Record<string, number>;
+      } finally { E0.session = avant; }
+    };
+    const ecart = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries(Object.keys(a).map((c) => [c, Math.round((b[c]! - a[c]!) * 100) / 100]).filter(([, d]) => d !== 0));
+    const m0 = await lire();
+    // un dépôt en espèces au guichet compte une fois (son écriture passe par la caisse)
+    await api.guichet.depot({ cle: cle(), compteId: k.c.id, montant: 50000, coupures: { 100: 5 } });
+    const m1 = await lire(), d = ecart(m0, m1), v = d.LAB13!;
+    expect(v).toBeGreaterThan(0);
+    expect(d).toEqual({ LAB10: v, LAB13: v, PLAB10: 1, PLAB18: v });
+    // un intérêt crédité seul sur un compte n'est pas une opération de la clientèle
+    _poster({ journal: "OD", journeeId: j.id, libelle: "Intérêts du mois", piece: "ESSAI-T314", saisiPar: 3, validePar: 3, lignes: [
+      { compte: "610", sens: "D", devise: "USD", montant: 100000, montantCdf: 100000 * 2850 }, { compte: k.c.pcci, sens: "C", devise: "USD", montant: 100000, montantCdf: 100000 * 2850, contrat: `depot:${k.c.id}` }] });
+    expect(await lire()).toEqual(m1);
+    // un virement de compte à compte (S116) de 1 000 USD : sortie de l'émetteur, entrée du récepteur ; aucune ligne en espèces ne bouge
+    await connecter("plumbala");
+    const o = await api.operationsCompta.enregistrerCompteACompte({ cle: cle(), onglet: "dav", emetteurId: k.c.id, recepteurId: r.c.id, montant: 100000, ordreClient: "Ordre de virement du 05/11/2026" });
+    expect(o.statut).toBe("saisie");
+    await viserValider(o.id);
+    await comptabiliserJournee(j.id, s.id);
+    expect(ecart(m1, await lire())).toEqual({ LAB10: 2 * v, LAB11: 2 * v, LAB13: 4 * v, PLAB17: 2 * v, PLAB18: 2 * v });
+  });
+
   it("saisie d'écriture (S109, p. 128 et 129) : lignes ajoutées une à une, visa (S113), validation (S114), comptabilisation (S111), journaux comptables (S115)", async () => {
     const { j, s } = await journeeOuverte();
     await expect(api.operationsCompta.lire()).rejects.toThrow("Droit manquant");

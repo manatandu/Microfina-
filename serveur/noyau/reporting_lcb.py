@@ -12,7 +12,7 @@ from .bd import ErreurMetier, executer, lignes, valeur
 # Les cinq tableaux de l'annexe, une seule copie lue aussi par le navigateur (web/src/donnees/api.ts)
 MODELE = json.loads((settings.RACINE_DEPOT / "replica" / "reporting-lcb.json").read_text(encoding="utf-8"))
 TABLEAUX = {t["cle"]: (t["titre"], [(l["code"], l["libelle"], l["rubrique"]) for l in t["lignes"]]) for t in MODELE["tableaux"]}
-# Opérations de caisse de la clientèle : entrées (crédit) et sorties (débit) d'espèces
+# Opérations en espèces de la clientèle, au guichet : entrées (crédit) et sorties (débit)
 ENTREES = ("depot", "adhesion", "achat_parts", "remboursement_credit", "ed_encaissement")
 SORTIES = ("retrait", "retrait_parts", "deblocage_credit", "ed_decaissement")
 PROVINCES_SUIVIES = ("Nord-Kivu", "Sud-Kivu", "Ituri", "Maniema", "Haut-Uele", "Bas-Uele")   # annexe, Localisation, LAB9 à LAB14
@@ -22,6 +22,39 @@ def _niveaux(ins: int, fin: date) -> dict:
     """Dernier niveau de risque de chaque client à la fin du mois (Instr. BCC 15, art. 28)"""
     return {r["tiers_id"]: r["niveau"] for r in lignes("""select distinct on (p.tiers_id) p.tiers_id, p.niveau from profil_risque p join tiers t on t.id = p.tiers_id
                                                           where t.institution_id = %s and p.evalue_le <= %s order by p.tiers_id, p.evalue_le desc, p.id desc""", (ins, fin))}
+
+
+def _hors_guichet(ins: int, debut: date, fin: date) -> list[dict]:
+    """Opérations de la clientèle passées hors du guichet (registre T314) : écritures du mois, normales et non contre-passées, sans ligne de caisse
+    (les espèces passent par le guichet, table operation), qui mouvementent une banque (56) et un contrat de client, ou au moins deux contrats de
+    clients (virements entre comptes, même règle que les déclarations systématiques, registre T310). Une écriture qui ne touche qu'un contrat de client
+    (intérêts, frais) n'en est pas. Une ligne par écriture et par client, montant en CDF : par la banque, les lignes du client du côté opposé à la
+    banque ; entre comptes, le plus fort de ses débits et de ses crédits (un virement entre deux comptes du même client compte une fois)."""
+    rows = lignes("""
+        with ecr as (
+          select e.id, sum(case when c.numero like '56%%' then case l.sens when 'D' then l.montant_cdf else -l.montant_cdf end else 0 end) as banque,
+                 bool_or(c.numero like '56%%') as par_banque, bool_or(c.numero like '57%%') as especes,
+                 count(distinct l.contrat_ref) filter (where l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$') as contrats
+          from ecriture e join journee_comptable jc on jc.id = e.journee_id join ligne_ecriture l on l.ecriture_id = e.id join compte c on c.id = l.compte_id
+          where e.institution_id = %s and jc.date_comptable between %s and %s and e.type = 'normale'
+            and not exists (select 1 from ecriture x where x.contre_passe_id = e.id)
+          group by e.id)
+        select ecr.id, ecr.par_banque, l.contrat_ref, l.montant_cdf, l.sens
+        from ecr join ligne_ecriture l on l.ecriture_id = ecr.id
+        where not ecr.especes and l.contrat_ref ~ '^(depot|credit|parts):[0-9]+$'
+          and ((ecr.par_banque and ((ecr.banque > 0 and l.sens = 'C') or (ecr.banque < 0 and l.sens = 'D')))
+               or (not ecr.par_banque and ecr.contrats >= 2 and l.contrat_ref ~ '^(depot|parts):[0-9]+$'))""", (ins, debut, fin))
+    depots = {r["id"]: r["tiers_id"] for r in lignes("select id, tiers_id from compte_depot where institution_id = %s", (ins,))}
+    credits = {r["id"]: r["tiers_id"] for r in lignes("select id, tiers_id from credit where institution_id = %s", (ins,))}
+    par_client: dict = {}                                  # (écriture, client) -> [débits, crédits] en CDF
+    for r in rows:
+        genre, n = r["contrat_ref"].split(":")
+        tid = int(n) if genre == "parts" else {"depot": depots, "credit": credits}[genre].get(int(n))
+        if tid is None:
+            continue
+        x = par_client.setdefault((r["id"], tid), [0, 0])
+        x[r["sens"] == "C"] += r["montant_cdf"]
+    return [{"tiers_id": tid, "cdf": max(x) / 100} for (_, tid), x in par_client.items()]
 
 
 def calculer(u: dict, annee: int, mois: int) -> dict:
@@ -40,7 +73,10 @@ def calculer(u: dict, annee: int, mois: int) -> dict:
     rdc = [t for t in clients if t["residence"] != "non_resident"]     # Localisation, LAB8 à LAB14 : clients en RDC ; un non-résident n'en est pas (registre T313)
     niv = _niveaux(ins, fin)
     ppe = {t["id"] for t in clients if ppe_active(t["id"])}
-    par_niveau = lambda n: sum(cdf(o) for o in ops if niv.get(o["tiers_id"]) == n)
+    # Montants des opérations de la clientèle (Dispositif LAB10 à LAB14 ; Produits LAB16 à LAB18) : toutes les opérations du mois, au guichet et hors
+    # du guichet (registre T314) ; les lignes en espèces (Dispositif LAB5 et LAB6 ; Produits LAB7 à LAB10) restent celles du guichet
+    montants = [(o["tiers_id"], cdf(o)) for o in ops] + [(h["tiers_id"], h["cdf"]) for h in _hors_guichet(ins, debut, fin)]
+    par_niveau = lambda n: sum(m for tid, m in montants if niv.get(tid) == n)
     nb_niveau = lambda n: sum(1 for t in clients if niv.get(t["id"]) == n)
     comptes = lignes("""select c.id, t.residence from compte_depot c join tiers t on t.id = c.tiers_id where t.institution_id = %s
                         and c.ouvert_le <= %s and (c.clos_le is null or c.clos_le > %s)""", (ins, fin, fin))
@@ -49,7 +85,7 @@ def calculer(u: dict, annee: int, mois: int) -> dict:
     r = {("dispositif", "LAB5"): sum(1 for o in ops if usd(o) >= 10000), ("dispositif", "LAB6"): sum(1 for o in ops if 9000 < usd(o) < 10000),
          ("dispositif", "LAB7"): nb_niveau("eleve"), ("dispositif", "LAB8"): nb_niveau("moyen"), ("dispositif", "LAB9"): nb_niveau("faible"),
          ("dispositif", "LAB10"): par_niveau("eleve"), ("dispositif", "LAB11"): par_niveau("moyen"), ("dispositif", "LAB12"): par_niveau("faible"),
-         ("dispositif", "LAB13"): sum(cdf(o) for o in ops), ("dispositif", "LAB14"): sum(cdf(o) for o in ops if o["tiers_id"] in ppe),
+         ("dispositif", "LAB13"): sum(m for _, m in montants), ("dispositif", "LAB14"): sum(m for tid, m in montants if tid in ppe),
          ("dispositif", "LAB15"): len(ppe),
          # Les trois sources du registre des déclarations de soupçon (soupcons.lister) : déclarations saisies, examens renforcés déclarés,
          # opérations atypiques déclarées (relecture du 27/11/2026 : les deux dernières n'étaient pas comptées ; registre T250)

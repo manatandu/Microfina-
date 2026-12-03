@@ -6186,6 +6186,33 @@ const gels = {
 const ENTREES_CAISSE = ["depot", "adhesion", "achat_parts", "remboursement_credit", "ed_encaissement"];
 const SORTIES_CAISSE = ["retrait", "retrait_parts", "deblocage_credit", "ed_decaissement"];
 const PROVINCES_SUIVIES = ["Nord-Kivu", "Sud-Kivu", "Ituri", "Maniema", "Haut-Uele", "Bas-Uele"];
+/** Opérations de la clientèle passées hors du guichet (registre T314), comme le serveur (reporting_lcb._hors_guichet) : écritures du mois, normales et non
+ *  contre-passées, sans ligne de caisse, qui mouvementent une banque (56) et un contrat de client, ou au moins deux contrats de clients (même règle que
+ *  les déclarations systématiques, registre T310). Une ligne par écriture et par client, en CDF : par la banque, les lignes du client du côté opposé à la
+ *  banque ; entre comptes, le plus fort de ses débits et de ses crédits. */
+function horsGuichetLcb(debut: string, fin: string) {
+  const out: { tiersId: number; cdf: number }[] = [];
+  const contrePassees = new Set(E.ecritures.flatMap((e) => (e.contrePasseId ? [e.contrePasseId] : [])));
+  for (const e of E.ecritures) {
+    const jour = dateJournee(e.journeeId);
+    if (jour < debut || jour > fin || e.type || contrePassees.has(e.id) || e.lignes.some((l) => l.compte.startsWith("57"))) continue;
+    const banque = e.lignes.filter((l) => l.compte.startsWith("56")), solde = banque.reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
+    const contrats = new Set(e.lignes.map((l) => l.contrat ?? "").filter((c) => /^(depot|credit|parts):\d+$/.test(c)));
+    const virement = !banque.length && contrats.size >= 2;
+    if (!virement && solde === 0) continue;
+    const parClient = new Map<number, [number, number]>();
+    for (const l of e.lignes) {
+      const c = /^(depot|credit|parts):(\d+)$/.exec(l.contrat ?? "");
+      if (!c || (virement && c[1] === "credit") || (!virement && l.sens !== (solde > 0 ? "C" : "D"))) continue;
+      const n = Number(c[2]), tid = c[1] === "parts" ? n : c[1] === "depot" ? E.comptes.find((x) => x.id === n)?.tiersId : E.credits.find((x) => x.id === n)?.tiersId;
+      if (tid === undefined) continue;
+      const x = parClient.get(tid) ?? [0, 0];
+      x[l.sens === "C" ? 1 : 0] += l.montantCdf; parClient.set(tid, x);
+    }
+    for (const [tiersId, x] of parClient) out.push({ tiersId, cdf: Math.max(...x) / 100 });
+  }
+  return out;
+}
 function calculerLcb(annee: number, mois: number): Record<string, number> {
   const debut = `${annee}-${String(mois).padStart(2, "0")}-01`, fin = new Date(Date.UTC(annee, mois, 0)).toISOString().slice(0, 10);
   const jourDe = (o: Operation) => E.journees.find((j) => j.id === E.sessions.find((s) => s.id === o.sessionId)?.journeeId)?.date ?? "";
@@ -6197,7 +6224,10 @@ function calculerLcb(annee: number, mois: number): Record<string, number> {
   const niv = new Map<number, string>();
   for (const p of [...E.profilsRisque].filter((x) => x.evalueLe <= fin).sort((a, b) => a.evalueLe.localeCompare(b.evalueLe) || a.id - b.id)) niv.set(p.tiersId, p.niveau);
   const ppe = new Set(clients.filter((t) => ppeActive(t.id)).map((t) => t.id));
-  const parNiveau = (n: string) => ops.filter((o) => niv.get(o.tiersId!) === n).reduce((s, o) => s + cdfOp(o), 0);
+  // Montants des opérations de la clientèle (Dispositif LAB10 à LAB14 ; Produits LAB16 à LAB18) : toutes les opérations du mois, au guichet et hors
+  // du guichet (registre T314) ; les lignes en espèces (Dispositif LAB5 et LAB6 ; Produits LAB7 à LAB10) restent celles du guichet
+  const montants = [...ops.map((o) => ({ tiersId: o.tiersId!, cdf: cdfOp(o) })), ...horsGuichetLcb(debut, fin)];
+  const parNiveau = (n: string) => montants.filter((m) => niv.get(m.tiersId) === n).reduce((s, m) => s + m.cdf, 0);
   const nbNiveau = (n: string) => clients.filter((t) => niv.get(t.id) === n).length;
   const comptes = E.comptes.filter((c) => (c.ouvertLe ?? "") <= fin && (!c.closLe || c.closLe > fin));
   const resident = (tid: number) => E.tiers.find((t) => t.id === tid)?.resident !== false;
@@ -6206,7 +6236,7 @@ function calculerLcb(annee: number, mois: number): Record<string, number> {
     "dispositif:LAB5": ops.filter((o) => usd(o) >= 10000).length, "dispositif:LAB6": ops.filter((o) => usd(o) > 9000 && usd(o) < 10000).length,
     "dispositif:LAB7": nbNiveau("eleve"), "dispositif:LAB8": nbNiveau("moyen"), "dispositif:LAB9": nbNiveau("faible"),
     "dispositif:LAB10": parNiveau("eleve"), "dispositif:LAB11": parNiveau("moyen"), "dispositif:LAB12": parNiveau("faible"),
-    "dispositif:LAB13": ops.reduce((s, o) => s + cdfOp(o), 0), "dispositif:LAB14": ops.filter((o) => ppe.has(o.tiersId!)).reduce((s, o) => s + cdfOp(o), 0),
+    "dispositif:LAB13": montants.reduce((s, m) => s + m.cdf, 0), "dispositif:LAB14": montants.filter((m) => ppe.has(m.tiersId)).reduce((s, m) => s + m.cdf, 0),
     "dispositif:LAB15": ppe.size, "dispositif:LAB17": (E.declarationsSoupcon ?? []).filter((d) => d.transmiseLe >= debut && d.transmiseLe <= fin).length   // les trois sources du registre (T250), comme le serveur
       + E.examens.filter((x) => x.declareLe && x.declareLe >= debut && x.declareLe <= fin).length + E.analysesAtypiques.filter((a) => a.declareLe && a.declareLe >= debut && a.declareLe <= fin).length,
     "dispositif:LAB21": comptes.length, "dispositif:LAB22": comptes.filter((c) => !resident(c.tiersId)).length,

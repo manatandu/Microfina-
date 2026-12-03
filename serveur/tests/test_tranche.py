@@ -8019,3 +8019,48 @@ def test_reporting_lcb_non_residents(clients, journee):
     assert rdc >= 2                                                 # les membres résidents admis de la graine
     executer("update tiers set residence = 'non_resident' where numero = '0412-000319'")
     assert lire() == (rdc - 1, non_residents + 1)
+
+
+def test_reporting_lcb_toutes_operations(clients, journee):
+    """Annexe DSIF de l'Instr. BCC 15, Reporting LCB-FT mensuel : « Montant total des opérations de la clientèle (ce mois) » (Dispositif LAB13) et ses
+    répartitions par niveau de risque (Dispositif LAB10 à LAB12 ; Produits LAB16 à LAB18) comptent toutes les opérations, pas seulement la caisse ;
+    les lignes en espèces (Dispositif LAB5, LAB6 ; Produits LAB7 à LAB10) restent celles du guichet (registre T314)"""
+    import uuid
+    from datetime import date
+    from noyau.bd import executer, valeur
+    from noyau.services import charger_utilisateur, cours, nouvelle_piece, poster
+    j, _ = journee
+    caisse, compta, conf = clients["caisse"], clients["compta"], clients["conf"]
+    kalala, mwamba, k, r = T("0412-000318"), T("0412-000319"), C("0412-000318-01"), C("0412-000319-01")
+    for tid, niveau in ((kalala, "eleve"), (mwamba, "moyen")):
+        executer("""insert into profil_risque (tiers_id, niveau, motif, donnees_revues, evalue_le, evalue_par)
+                    select %s, %s, 'Essai', true, '2026-11-05', id from utilisateur where login = 'rngoy'""", (tid, niveau))
+    usd = cours("USD", date(2026, 11, 5))
+    def lire():
+        x = conf.get("/api/conformite/reporting-mensuel?annee=2026&mois=11", **H).json()
+        t = {y["cle"]: {l["code"]: l["valeur"] for l in y["lignes"]} for y in x["tableaux"]}
+        f = lambda v: float(v.replace(",", ".")) if v else 0.0
+        return {**{c: f(t["dispositif"][c]) for c in ("LAB5", "LAB6", "LAB10", "LAB11", "LAB12", "LAB13")},
+                **{f"P{c}": f(t["produits"][c]) for c in ("LAB7", "LAB8", "LAB9", "LAB10", "LAB16", "LAB17", "LAB18")}}
+    ecart = lambda a, b: {c: round(b[c] - a[c], 2) for c in a if round(b[c] - a[c], 2)}
+    m0 = lire()
+    # un dépôt en espèces au guichet compte une fois (son écriture passe par la caisse)
+    assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": k, "montant": 50000, "coupures": {"100": 5}, "mandataire": ""}, **H).status_code == 200
+    m1 = lire()
+    assert ecart(m0, m1) == {"LAB10": pytest.approx(500 * usd, abs=0.01), "LAB13": pytest.approx(500 * usd, abs=0.01), "PLAB10": 1,
+                             "PLAB18": pytest.approx(500 * usd, abs=0.01)}, ecart(m0, m1)
+    # un intérêt crédité seul sur un compte n'est pas une opération de la clientèle
+    u = charger_utilisateur(valeur("select id from utilisateur where login = 'plumbala'"))
+    poster(u, journal="OD", journee_id=j["id"], libelle="Intérêts du mois", piece=nouvelle_piece(u, "OD", date.fromisoformat(j["date"])), evenement="operation_comptable",
+           cle=str(uuid.uuid4()), valide_par=u["id"], lignes_ecr=[{"compte": "610", "sens": "D", "devise": "USD", "montant": 100000},
+                                                                {"compte": "330", "contrat": f"depot:{k}", "sens": "C", "devise": "USD", "montant": 100000}])
+    assert lire() == m1
+    # un virement de compte à compte (S116) de 1 000 USD : sortie de l'émetteur, entrée du récepteur ; aucune ligne en espèces ne bouge
+    o = compta.post(f"{OC}/compte-a-compte", {"cle": cle(), "onglet": "dav", "emetteurId": k, "recepteurId": r, "montant": 100000,
+                                              "ordreClient": "Ordre de virement du 05/11/2026"}, **H).json()
+    assert o.get("statut") == "saisie", o
+    viser_valider(clients, o["id"])
+    comptabiliser_journee(clients, journee)
+    v = 1000 * usd
+    assert ecart(m1, lire()) == {"LAB10": pytest.approx(v, abs=0.01), "LAB11": pytest.approx(v, abs=0.01), "LAB13": pytest.approx(2 * v, abs=0.01),
+                                 "PLAB17": pytest.approx(v, abs=0.01), "PLAB18": pytest.approx(v, abs=0.01)}, ecart(m1, lire())
