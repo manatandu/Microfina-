@@ -3696,6 +3696,14 @@ function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: s
     if (coopec && tot * 5 > depotsMembres() && !bcc) throw new ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.");
   }
 }
+/** Instr. BCC 19, art. 23 : ni nouveau crédit ni renouvellement au commissaire aux comptes client à partir de la signature du mandat, ni crédit dans
+ *  les douze mois qui précèdent la prise d'effet prévue du contrat ; les dépôts restent libres (registre T366). Comme dossiers.controler_commissaire */
+function controlerCommissaire(tid: number, j: string) {
+  const t = E.tiers.find((y) => y.id === tid);
+  if (!t?.commissaireEffet) return;
+  const avant = plusMois(t.commissaireEffet, -12), debut = t.commissaireSignature && t.commissaireSignature < avant ? t.commissaireSignature : avant;
+  if (j >= debut) throw new ErreurMetier("Commissaire aux comptes de l'institution (ou son employeur, un associé, un membre de l'équipe de mission) : aucun nouveau crédit ni renouvellement à partir de la signature du mandat ou de douze mois avant la prise d'effet du contrat (Instr. BCC 19, art. 23).");
+}
 const depotsMembres = () => E.ecritures.flatMap((e) => e.lignes).filter((l) => l.contrat?.startsWith("depot:")).reduce((s, l) => s + (l.sens === "C" ? l.montantCdf : -l.montantCdf), 0);
 const vueDemande = (x: DemandeCredit) => { const t = E.tiers.find((y) => y.id === x.tiersId)!; const p = E.produitsCredit.find((y) => y.id === x.produitId)!;
   const lieu = (id: number) => E.lieux.find((l) => l.id === id)?.nom ?? "";
@@ -3752,9 +3760,25 @@ const dossiers = {
     lectureAdmin(["SC01"]);
     return dossiers.listeApparentes();
   },
-  /** La liste sans contrôle de lecture : rendue après un marquage depuis la fiche du membre (plan 3.3) */
-  listeApparentes() {
-    return E.tiers.filter((t) => t.apparente).sort((a, b) => a.numero.localeCompare(b.numero)).map((t) => ({ tiersId: t.id, numero: t.numero, client: titulaire(t), lien: t.apparente! }));
+  /** La liste sans contrôle de lecture : rendue après un marquage depuis la fiche du membre (plan 3.3) ; puis les commissaires aux comptes clients
+   *  (Instr. BCC 19, art. 23 ; registre T366) */
+  listeApparentes(): { tiersId: number; numero: string; client: string; lien: string; signature?: string; effet?: string }[] {
+    const tri = (l: Tiers[]) => l.sort((a, b) => a.numero.localeCompare(b.numero));
+    return [...tri(E.tiers.filter((t) => t.apparente)).map((t) => ({ tiersId: t.id, numero: t.numero, client: titulaire(t), lien: t.apparente as string })),
+      ...tri(E.tiers.filter((t) => t.commissaireEffet)).map((t) => ({ tiersId: t.id, numero: t.numero, client: titulaire(t), lien: "commissaire",
+        signature: t.commissaireSignature ?? "", effet: t.commissaireEffet! }))];
+  },
+  /** Instr. BCC 19, art. 23 : commissaire aux comptes client, avec la signature du mandat et la prise d'effet prévue du contrat ; sans prise d'effet,
+   *  le marquage est retiré (registre T366). Comme dossiers.marquer_commissaire */
+  marquerCommissaire(tid: number, d: { signature?: string; effet?: string }) {
+    exiger();
+    const t = E.tiers.find((x) => x.id === tid);
+    if (!t) throw new ErreurMetier("Client introuvable.");
+    const effet = (d.effet ?? "").trim(), signature = (d.signature ?? "").trim();
+    if (!effet && signature) throw new ErreurMetier("À remplir : Prise d'effet du contrat.");
+    if (effet && !DATE_ISO.test(effet)) throw new ErreurMetier("À remplir : Prise d'effet du contrat.");
+    if (effet && signature && !DATE_ISO.test(signature)) throw new ErreurMetier("Date de signature du mandat : une date.");
+    t.commissaireEffet = effet; t.commissaireSignature = effet ? signature : ""; enregistrer(); return dossiers.listeApparentes();
   },
   /** Registre CR-3 : case « Personne apparentée » et lien (Instr. BCC 002, art. 27) */
   marquerApparente(tid: number, d: { lien: Tiers["apparente"] }) {
@@ -3779,6 +3803,7 @@ const dossiers = {
     const t = E.tiers.find((x) => x.id === d.tiersId);
     if (!t) throw new ErreurMetier("À remplir : Numéro client.");
     controlerListeRouge(t.id);   // registre CR-9
+    controlerCommissaire(t.id, jourDossier());   // Instr. BCC 19, art. 23 (registre T366)
     controlerRetard(t.id);   // registre CR-15
     if (t.statut !== "actif") throw new ErreurMetier("Le client n'est pas actif (adhésion visée et payée).");
     if (!({ physique: p.clientPhysique, groupe: p.clientGroupe, morale: p.clientEntreprise } as Record<string, unknown>)[t.type]) throw new ErreurMetier("Ce produit n'est pas ouvert à ce type de client (Produits > Crédits, Type de client).");
@@ -3881,6 +3906,7 @@ const dossiers = {
     const t = E.tiers.find((y) => y.id === x.tiersId)!;
     const conseil = txt("accordConseilRef"), bcc = txt("accordBccRef"), fref = txt("accordFaitiereRef");
     if (t.apparente && !conseil) throw new ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51 ; registre CR-3).");
+    controlerCommissaire(x.tiersId, j);   // Instr. BCC 19, art. 23 (registre T366)
     controlerPlafonds(x.tiersId, Math.round(m * coursDe(x.devise, j)), !!t.apparente, bcc, fref);
     Object.assign(x, { statut: "approuvee", montantApprouve: m, approuvePar: u.id, approuveLe: jourDossier(), accordConseilRef: conseil, accordBccRef: bcc, accordFaitiereRef: fref, decisionMembres: membres, decisionPv: pv });
     creerCreditDemande(x); enregistrer(); return vueDemande(x);
@@ -3898,6 +3924,7 @@ const dossiers = {
     if (d.decision === "accorde") {
       const m = d.montantApprouve ?? x.montant;
       if (m > x.montant) throw new ErreurMetier("Montant approuvé : pas plus que le montant demandé.");
+      controlerCommissaire(x.tiersId, jourDossier());   // Instr. BCC 19, art. 23 (registre T366)
       Object.assign(x, { statut: "approuvee", montantApprouve: m }); creerCreditDemande(x);
     }
     void u; enregistrer(); return vueDemande(x);
@@ -4110,6 +4137,7 @@ const visasCredit = {
     if (d.decision !== "accorde" && d.decision !== "confirme") throw new ErreurMetier("À remplir : Décision du Conseil d'administration.");
     const ref = (d.reference ?? "").trim();
     if (!ref) throw new ErreurMetier("À remplir : Référence de la décision du Conseil d'administration.");
+    if (d.decision === "accorde") controlerCommissaire(c.tiersId, jourDossier());   // Instr. BCC 19, art. 23 (registre T366)
     Object.assign(v, { appelDecision: d.decision, appelReference: ref, appelLe: journees.courante()?.date ?? "" });
     if (d.decision === "accorde") c.statut = "mis_en_place";
     enregistrer(); return { statut: c.statut as string, decision: d.decision };
@@ -5008,7 +5036,7 @@ const decouverts = {
 // plafonds avec les crédits (Instr. BCC 002, art. 23, 25 à 29) ; apparenté d'une société de microfinance ou d'une entreprise de microcrédit : accord préalable
 // du Conseil d'administration (Instr. BCC 51, art. 2 et 8) ; liste rouge et gel. Registre S100-1 à S100-7, CR-22, CR-14. ----------
 const TYPES_ENGAGEMENT: Record<string, [string, string]> = { financement: ["Engagement de financement", "0001"], aval: ["Aval", "0012"], caution: ["Caution", "0012"] };
-const plusMois = (d: string, n: number) => { const [a, m, j] = d.split("-").map(Number) as [number, number, number]; const t = m - 1 + n, aa = a + Math.floor(t / 12), mm = t % 12 + 1;
+const plusMois = (d: string, n: number) => { const [a, m, j] = d.split("-").map(Number) as [number, number, number]; const t = m - 1 + n, aa = a + Math.floor(t / 12), mm = ((t % 12) + 12) % 12 + 1;
   const fin = new Date(Date.UTC(aa, mm, 0)).getUTCDate(); return `${aa}-${String(mm).padStart(2, "0")}-${String(Math.min(j, fin)).padStart(2, "0")}`; };
 const comptesEngagement = (tid: number) => E.comptes.filter((k) => k.tiersId === tid && !k.closLe).map((k) => { const solde = soldeContrat(`depot:${k.id}`, k.devise, "C");
   return { id: k.id, numero: k.numero, intitule: k.intitule, devise: k.devise as string, solde, disponible: solde - bloqueDe(k, solde), pcci: k.pcci }; });
@@ -5071,6 +5099,7 @@ const engagements = {
     if (garantie > cg.disponible - (cg.id === ce.id ? frais : 0)) throw new ErreurMetier("Garantie : elle dépasse le solde disponible du compte garanti.");
     if (E.gels.some((g) => g.tiersId === tid && !g.leveLe)) throw new ErreurMetier("Avoirs gelés : aucun engagement pour ce client (loi 22/068, art. 158 bis ; E10).");
     controlerListeRouge(tid);
+    controlerCommissaire(tid, j);   // l'engagement par signature est un crédit (loi 22/069, définitions, 17° ; Instr. BCC 19, art. 23)
     const bcc = typeof p.accordBccRef === "string" ? p.accordBccRef.trim() : "";   // au-delà du plafond, l'accord préalable de la BCC (Instr. BCC 002, art. 28, al. 2 ; T321)
     const conseil = typeof p.accordConseilRef === "string" ? p.accordConseilRef.trim() : "", apparente = !!E.tiers.find((t) => t.id === tid)!.apparente;
     if (apparente && !conseil && !estCoopec())                            // société de microfinance, entreprise de microcrédit (Instr. BCC 51, art. 2)

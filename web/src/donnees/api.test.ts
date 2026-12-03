@@ -3105,6 +3105,40 @@ describe("journée de guichet", () => {
     expect((await api.visasCredit.aViser("service_financier")).map((x) => x.id)).toEqual([a.creditId]);
   });
 
+  it("commissaire aux comptes client (V010-1 ; Instr. BCC 19, art. 23) : aucun crédit dès la signature du mandat ou douze mois avant la prise d'effet ; dépôts libres", async () => {
+    const did = await demandeVerifiee();
+    const msg = "Commissaire aux comptes de l'institution (ou son employeur, un associé, un membre de l'équipe de mission) : aucun nouveau crédit ni renouvellement à partir de la signature du mandat ou de douze mois avant la prise d'effet du contrat (Instr. BCC 19, art. 23).";
+    await connecter("bkasongo");
+    await expect(api.dossiers.marquerCommissaire(1, { effet: "2027-10-05" })).rejects.toThrow("Droit manquant");   // conformité (SC01)
+    const ctx = await api.dossiers.contexte();
+    const pr = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, vi = ctx.villes.find((x) => x.provinceId === pr)!.id;
+    const objet = ctx.objets.find((o) => o.libelle === "Achat de marchandises")!.id;
+    const d = { produitId: ctx.produits[0]!.id, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, montant: 100000000, consentementLe: "2026-11-01", consentementRef: "CR-2", ...(await infosCredit(objet)) };
+    await connecter("rngoy");
+    await expect(api.dossiers.marquerCommissaire(1, { signature: "2026-11-01" })).rejects.toThrow("Prise d'effet");
+    expect((await api.dossiers.marquerCommissaire(1, { effet: "2027-10-05" })).filter((x) => x.tiersId === 1).map((x) => [x.lien, x.signature, x.effet]))
+      .toEqual([["commissaire", "", "2027-10-05"]]);   // dans 11 mois : déjà dans les douze mois
+    await connecter("bkasongo");
+    await expect(api.dossiers.demander(d)).rejects.toThrow(msg);
+    await connecter("jpmukendi");
+    await expect(api.dossiers.approuver(did, { montantApprouve: 100000000, ...DECISION })).rejects.toThrow(msg);   // marqué après la demande
+    await connecter("rngoy"); await api.dossiers.marquerCommissaire(1, { effet: "2027-12-05" });   // dans 13 mois, sans signature : permis
+    await connecter("bkasongo");
+    expect((await api.dossiers.demander(d)).statut).toBe("saisie");
+    await connecter("rngoy"); await api.dossiers.marquerCommissaire(1, { effet: "2027-12-05", signature: "2026-11-05" });   // mandat signé
+    await connecter("bkasongo");
+    await expect(api.dossiers.demander(d)).rejects.toThrow(msg);
+    const ce = (await api.engagements.beneficiaire(1)).comptes.find((x) => x.devise === "CDF")!;
+    await expect(api.engagements.enregistrer({ tiersId: 1, reference: "ES-CAC", type: "caution", description: "Caution", montant: 1000000, duree: 6, compteEpargneId: ce.id,
+      compteGarantiId: ce.id, consultationCrLe: "2026-11-04", consultationCrRef: "CR-9", consentementLe: "2026-11-03", consentementRef: "CS-9" })).rejects.toThrow(msg);
+    await connecter("engalula");
+    expect((await api.guichet.depot({ cle: cle(), compteId: 2, montant: 5000000, coupures: { 20000: 2, 10000: 1 } })).statut).toBe("validee");   // dépôts permis
+    await connecter("rngoy");
+    expect((await api.dossiers.marquerCommissaire(1, { effet: "" })).filter((x) => x.lien === "commissaire")).toEqual([]);   // retrait
+    await connecter("jpmukendi");
+    expect((await api.dossiers.approuver(did, { montantApprouve: 100000000, ...DECISION })).statut).toBe("mise_en_place");
+  });
+
   /** Crédit mis en place puis visé aux trois niveaux (S90) : prêt au déblocage */
   async function creditVise(produit: Record<string, unknown> = PRODUIT_CREDIT, infos: Record<string, unknown> = {}) {
     const cid = await creditMisEnPlace(produit, infos);

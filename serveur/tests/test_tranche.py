@@ -2281,6 +2281,40 @@ def test_appel_au_conseil(clients, journee):
     assert clients["cc"].post(f"/api/credit/visas/{r['creditId']}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
 
 
+def test_commissaire_aux_comptes(clients, journee):
+    """V010-1 : le commissaire aux comptes client (son employeur, un associé, un membre de l'équipe de mission) ne reçoit plus de nouveau crédit après la
+    signature du mandat, ni dans les douze mois qui précèdent la prise d'effet du contrat ; les dépôts restent libres (Instr. BCC 19, art. 23 ; T366)"""
+    chef, agent, conf, caisse = clients["chef"], clients["agent"], clients["conf"], clients["caisse"]
+    pid, did, k = demande_verifiee(clients)
+    ctx = agent.get("/api/credit/dossiers/contexte", **H).json()
+    pr = next(x for x in ctx["provinces"] if x["nom"] == "Kinshasa")["id"]; vi = next(x for x in ctx["villes"] if x["provinceId"] == pr)["id"]
+    demande = lambda: agent.post("/api/credit/dossiers", {"produitId": pid, "tiersId": k, "duree": 12, "provinceId": pr, "villeId": vi, "montant": 100000000,
+                                                          "consentementLe": "2026-11-01", "consentementRef": "CR-2", **infos_credit(chef, k)}, **H)
+    marquer = lambda d: conf.post(f"/api/conformite/commissaires/{k}", d, **H)
+    message = "Commissaire aux comptes de l'institution (ou son employeur, un associé, un membre de l'équipe de mission) : aucun nouveau crédit ni renouvellement " \
+              "à partir de la signature du mandat ou de douze mois avant la prise d'effet du contrat (Instr. BCC 19, art. 23)."
+    assert agent.post(f"/api/conformite/commissaires/{k}", {"effet": "2027-10-05"}, **H).status_code == 403     # droit SC01 (conformité)
+    assert "Prise d'effet" in marquer({"signature": "2026-11-01"}).json()["message"]
+    r = marquer({"effet": "2027-10-05"})                                # dans 11 mois : déjà dans les douze mois
+    assert r.status_code == 200, r.content
+    assert [(x["lien"], x["signature"], x["effet"]) for x in r.json() if x["tiersId"] == k] == [("commissaire", "", "2027-10-05")]
+    assert demande().json()["message"] == message
+    assert chef.post(f"/api/credit/dossiers/{did}/approbation", {"montantApprouve": 100000000, **DECISION}, **H).json()["message"] == message   # marqué après la demande
+    assert marquer({"effet": "2027-12-05"}).status_code == 200          # dans 13 mois, sans signature : permis
+    assert demande().status_code == 200
+    assert marquer({"effet": "2027-12-05", "signature": "2026-11-05"}).status_code == 200   # mandat signé : plus de crédit
+    assert demande().json()["message"] == message
+    ce = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{k}", **H).json()["comptes"] if x["devise"] == "CDF")
+    e = agent.post("/api/credit/engagements", {"tiersId": k, "reference": "ES-CAC", "type": "caution", "description": "Caution", "montant": 1000000, "duree": 6,
+                                               "pourcentage": "0", "forfait": 0, "garantie": 0, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"],
+                                               "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-9", "consentementLe": "2026-11-03", "consentementRef": "CS-9"}, **H)
+    assert e.json()["message"] == message                               # l'engagement par signature est un crédit (loi 22/069, définitions, 17°)
+    d = caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H)
+    assert d.status_code == 200, d.content                              # les dépôts restent permis
+    assert [x for x in marquer({"effet": ""}).json() if x["lien"] == "commissaire"] == []    # retrait du marquage
+    assert chef.post(f"/api/credit/dossiers/{did}/approbation", {"montantApprouve": 100000000, **DECISION}, **H).status_code == 200
+
+
 def credit_vise(clients, produit=None, infos=None) -> int:
     """Crédit de Kalala vérifié, décidé (plan 6.1) et visé par le service financier : prêt au déblocage"""
     chef, compta = clients["chef"], clients["compta"]

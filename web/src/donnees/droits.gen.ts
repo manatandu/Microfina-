@@ -328,6 +328,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "S46",
 "SC01"
 ],
+"dossiers.marquerCommissaire": [
+"SC01"
+],
 "droits.enregistrer": [
 "S04"
 ],

@@ -49,7 +49,7 @@ CHEMINS = [(re.compile(m), k) for m, k in [
     (r"/tiers/(\d+)(/.*)?", "tiers"),
     (r"/prospects/(\d+)", "tiers"),
     (r"/guichet/procurations/(\d+)", "tiers"),
-    (r"/conformite/(?:apparentes|ppe|profils|cip/icu)/(\d+)(/.*)?", "tiers"),
+    (r"/conformite/(?:apparentes|commissaires|ppe|profils|cip/icu)/(\d+)(/.*)?", "tiers"),
     (r"/credit/(?:consultation|litigieux|remboursement|garanties)/clients/(\d+)", "tiers"),
     (r"/credit/remboursement/comptes/(\d+)", "tiers"),
     (r"/credit/engagements/beneficiaire/(\d+)", "tiers"),

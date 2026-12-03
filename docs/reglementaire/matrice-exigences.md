@@ -345,6 +345,12 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 39, art. 3 et 4 | Le client peut s'adresser directement à l'Unité Centrale de traitement des plaintes | Client > Conformité > Plaintes | plaintes.enregistrer : plainte reçue par un utilisateur de « Toutes les agences » rattachée à l'agence Siège (registre T364) | en place |
 | Instr. BCC 39, art. 15, al. 1 et 2 | Plainte fondée : réparation immédiate ; pour une opération avec l'extérieur, réparation endéans 45 jours ouvrables | Client > Conformité > Plaintes | plaintes.repondre : « Opération avec l'extérieur » obligatoire si fondée ; échéance de réparation en jours ouvrables (cip.echeance, hors jours fériés), retard signalé ; plaintes.reparer : date de réparation (registre T365) | en place |
 
+## Gouvernance, contrôle interne, faîtière, commissaires aux comptes (lu le 03/12/2026, domaine F1)
+
+| Réf. | Exigence | Module | Mise en œuvre | Statut |
+|---|---|---|---|---|
+| Instr. BCC 19, art. 2 et 23 ; loi 22/069, définitions, 17° | Commissaire aux comptes client (employeur, associés, équipe de mission) : plus de nouveau crédit ni de renouvellement après la signature du mandat ; aucun crédit dans les douze mois avant la prise d'effet du contrat | Client > Conformité > Personnes apparentées ; Crédit (S86, S88, appel, S100) | tiers.commissaire_signature et commissaire_effet (migration 0261) ; dossiers.marquer_commissaire et controler_commissaire à la demande, à la décision, à l'appel accordé et à l'engagement par signature (registre T366) | en place |
+
 ## Sources retenues (21/11/2026)
 
 Décision du porteur : les lois internes et les Instructions de la BCC seulement. Les lignes qui citent l'Acte uniforme OHADA sur les coopératives (AUSCOOP) ne sont plus des exigences ; les règles qui n'avaient que lui pour base sont retirées (registre T63, T68, T73).

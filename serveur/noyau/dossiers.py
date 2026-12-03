@@ -88,8 +88,12 @@ def enregistrer_fonds_propres(u, d) -> dict:
 
 def apparentes(u) -> list[dict]:
     exiger(u)
+    i = u["institution_id"]
     return [{"tiersId": t["id"], "numero": t["numero"], "client": titulaire(t["id"]), "lien": t["apparente"]}
-            for t in lignes("select id, numero, apparente from tiers where institution_id = %s and apparente is not null order by numero", (u["institution_id"],))]
+            for t in lignes("select id, numero, apparente from tiers where institution_id = %s and apparente is not null order by numero", (i,))] + \
+        [{"tiersId": t["id"], "numero": t["numero"], "client": titulaire(t["id"]), "lien": "commissaire",          # Instr. BCC 19, art. 23 (registre T366)
+          "signature": t["commissaire_signature"].isoformat() if t["commissaire_signature"] else "", "effet": t["commissaire_effet"].isoformat()}
+         for t in lignes("select id, numero, commissaire_signature, commissaire_effet from tiers where institution_id = %s and commissaire_effet is not null order by numero", (i,))]
 
 
 def marquer_apparente(u, tid: int, d) -> list[dict]:
@@ -103,6 +107,46 @@ def marquer_apparente(u, tid: int, d) -> list[dict]:
         raise ErreurMetier("Client introuvable.")
     executer("update tiers set apparente = %s, apparente_par = %s, apparente_le = now() where id = %s", (lien, u["id"], tid))
     return apparentes(u)
+
+
+def marquer_commissaire(u, tid: int, d) -> list[dict]:
+    """Instr. BCC 19, art. 23 : le commissaire aux comptes client (son employeur, ses associés, les membres de l'équipe de mission compris), avec la date
+    de signature du mandat et la prise d'effet prévue du contrat. Sans prise d'effet, le marquage est retiré (registre T366)."""
+    exiger(u)
+    d = d if isinstance(d, dict) else {}
+    if not une("select 1 from tiers where id = %s and institution_id = %s", (tid, u["institution_id"])):
+        raise ErreurMetier("Client introuvable.")
+    effet = signature = None
+    if d.get("effet") not in (None, ""):
+        try:
+            effet = date.fromisoformat(d["effet"])
+        except (TypeError, ValueError):
+            raise ErreurMetier("À remplir : Prise d'effet du contrat.")
+        if d.get("signature") not in (None, ""):
+            try:
+                signature = date.fromisoformat(d["signature"])
+            except (TypeError, ValueError):
+                raise ErreurMetier("Date de signature du mandat : une date.")
+    elif d.get("signature") not in (None, ""):
+        raise ErreurMetier("À remplir : Prise d'effet du contrat.")
+    executer("update tiers set commissaire_signature = %s, commissaire_effet = %s, commissaire_par = %s, commissaire_le = now() where id = %s",
+             (signature, effet, u["id"], tid))
+    return apparentes(u)
+
+
+def controler_commissaire(u, tid: int, j: date) -> None:
+    """Instr. BCC 19, art. 23 : ni nouveau crédit ni renouvellement au commissaire aux comptes client à partir de la signature du mandat, ni crédit
+    dans les douze mois qui précèdent la prise d'effet prévue du contrat ; les dépôts restent libres (registre T366)"""
+    t = une("select commissaire_signature, commissaire_effet from tiers where id = %s", (tid,))
+    if not t or not t["commissaire_effet"]:
+        return
+    from .engagements import plus_mois
+    debut = plus_mois(t["commissaire_effet"], -12)
+    if t["commissaire_signature"] and t["commissaire_signature"] < debut:
+        debut = t["commissaire_signature"]
+    if j >= debut:
+        raise ErreurMetier("Commissaire aux comptes de l'institution (ou son employeur, un associé, un membre de l'équipe de mission) : aucun nouveau crédit ni "
+                           "renouvellement à partir de la signature du mandat ou de douze mois avant la prise d'effet du contrat (Instr. BCC 19, art. 23).")
 
 
 def vue(x: dict) -> dict:
@@ -152,6 +196,7 @@ def demander(u, d) -> dict:
         raise ErreurMetier("À remplir : Numéro client.")
     from .liste_rouge import controler as liste_rouge
     liste_rouge(u, t["id"])                                            # registre CR-9
+    controler_commissaire(u, t["id"], jour(u))                         # Instr. BCC 19, art. 23 (registre T366)
     controler_retard(u, t["id"])                                       # registre CR-15
     if t["statut"] != "actif":
         raise ErreurMetier("Le client n'est pas actif (adhésion visée et payée).")
@@ -447,6 +492,7 @@ def approuver(u, did: int, d) -> dict:
     conseil, bcc, fref = texte(d, "accordConseilRef"), texte(d, "accordBccRef"), texte(d, "accordFaitiereRef")
     if t["apparente"] and not conseil:
         raise ErreurMetier("Personne apparentée : référence de l'accord préalable du Conseil d'administration (Instr. BCC 51 ; registre CR-3).")
+    controler_commissaire(u, x["tiers_id"], j)                         # Instr. BCC 19, art. 23 (registre T366)
     controler_plafonds(u, x["tiers_id"], round(m * cours(x["devise"], j)), t["apparente"], bcc, fref)
     executer("""update demande_credit set statut = 'approuvee', montant_approuve = %s, approuve_par = %s, approuve_le = %s, accord_conseil_ref = %s,
                 accord_bcc_ref = %s, accord_faitiere_ref = %s, decision_membres = %s, decision_pv = %s where id = %s""",
@@ -486,6 +532,7 @@ def appel(u, did: int, d) -> dict:
         m = entier(d, "montantApprouve", "Montant approuvé", 1) if d.get("montantApprouve") not in (None, "") else x["montant_demande"]
         if m > x["montant_demande"]:
             raise ErreurMetier("Montant approuvé : pas plus que le montant demandé.")
+        controler_commissaire(u, x["tiers_id"], jour(u))               # Instr. BCC 19, art. 23 (registre T366)
         executer("update demande_credit set statut = 'approuvee', montant_approuve = %s where id = %s", (m, did))
         creer_credit(u, did)
     return vue(une("select * from demande_credit where id = %s", (did,)))

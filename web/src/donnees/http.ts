@@ -458,6 +458,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       enregistrerFondsPropres: (d: unknown) => post("/credit/fonds-propres", d),
       apparentes: () => get("/conformite/apparentes"),
       marquerApparente: (tid: number, d: unknown) => post(`/conformite/apparentes/${tid}`, d),
+      marquerCommissaire: (tid: number, d: unknown) => post(`/conformite/commissaires/${tid}`, d),
       lister: (statut: string) => get(`/credit/dossiers?statut=${statut}`),
       demander: (d: unknown) => post("/credit/dossiers", d),
       controler: (id: number, d: unknown) => post(`/credit/dossiers/${id}/controle`, d),

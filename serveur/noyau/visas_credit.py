@@ -100,6 +100,8 @@ def appel(u, cid: int, d) -> dict:
     executer("update visa_credit set appel_decision = %s, appel_reference = %s, appel_le = %s, appel_par = %s where credit_id = %s and niveau = 'comite'",
              (d["decision"], ref, j["date"] if j else jour_agence(u), u["id"], cid))
     if d["decision"] == "accorde":
+        from .dossiers import controler_commissaire
+        controler_commissaire(u, c["tiers_id"], date.fromisoformat(j["date"]) if j else jour_agence(u))   # Instr. BCC 19, art. 23 (registre T366)
         executer("update credit set statut = 'mis_en_place' where id = %s", (cid,))
     return {"statut": valeur("select statut from credit where id = %s", (cid,)), "decision": d["decision"]}
 

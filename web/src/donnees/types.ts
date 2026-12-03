@@ -88,6 +88,7 @@ export interface Tiers {
   id: number;
   type: "physique" | "morale" | "groupe";
   apparente?: "actionnaire" | "administrateur" | "dirigeant" | "personnel" | "famille" | "societe_liee" | "contrat" | "filiale_ec" | null;   // registre CR-3 ; Instr. BCC 51, art. 13
+  commissaireSignature?: string; commissaireEffet?: string;   // commissaire aux comptes client : signature du mandat, prise d'effet du contrat (Instr. BCC 19, art. 23 ; T366)
   numero: string;
   statut: "prospect" | "a_viser" | "actif" | "modifie_a_revalider" | "resilie" | "refuse";   // refuse : A5, refus motivé
   refusMotif?: string; refuseLe?: string;

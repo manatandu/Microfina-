@@ -1007,6 +1007,12 @@ def apparente_marquer(request, tid: int, corps: dict = Body(...)):
     return dossiers.marquer_apparente(u(request), tid, corps)
 
 
+@api.post("/conformite/commissaires/{tid}")
+def commissaire_marquer(request, tid: int, corps: dict = Body(...)):
+    from . import dossiers
+    return dossiers.marquer_commissaire(u(request), tid, corps)        # Instr. BCC 19, art. 23 (registre T366)
+
+
 @api.get("/credit/analyses")
 def analyses_historique(request, tiersId: int):
     from . import analyses
