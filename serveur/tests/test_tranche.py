@@ -2018,7 +2018,7 @@ def test_analyse_financiere(clients, journee):
     assert clients["caisse"].post("/api/credit/analyses", a, **H).status_code == 403
 
 
-def test_dossier_credit(clients, journee):
+def test_dossier_credit(clients, journee, monkeypatch):
     """S86 à S88 (p. 113 et 114) : demande avec double saisie, contrôle par un autre utilisateur, approbation : Centrale des risques (Instr. BCC 05),
     fonds propres et plafond par emprunteur (Instr. BCC 002, art. 29 ; loi 002/2002, art. 59), apparenté (Instr. BCC 51) ; registre S86 à S88, CR-2, CR-3, CR-14"""
     chef, agent = clients["chef"], clients["agent"]
@@ -2054,9 +2054,17 @@ def test_dossier_credit(clients, journee):
     assert "Plafond par emprunteur" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", a)
     clients["conf"].post("/api/conformite/apparentes/" + str(k), {"lien": "personnel"}, **H)
     assert "Conseil d'administration" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", {**a, "accordBccRef": "BCC/2026/12"})
-    clients["conf"].post("/api/conformite/apparentes/" + str(k), {"lien": None}, **H)
+    # Registre T320 : aucune dérogation de la BCC au plafond de 20 % des fonds propres prudentiels pour les apparentés (Instr. BCC 002, art. 25 ;
+    # loi 002/2002, art. 61) ; la référence de la BCC ne lève que les 20 % des dépôts (art. 59, 4°)
+    ap = {**a, "accordConseilRef": "CA/2026/3", "accordBccRef": "BCC/2026/12"}
+    arreter_fonds_propres("2026-10-31", 400000000)            # 20 % = 800 000 CDF, sous le crédit de 1 000 000 CDF
+    assert "art. 25" in refus(chef, f"/api/credit/dossiers/{x['id']}/approbation", ap)
     arreter_fonds_propres("2026-11-01", 100000000000)
-    v = chef.post(f"/api/credit/dossiers/{x['id']}/approbation", a, **H).json()
+    from noyau import dossiers as dos
+    monkeypatch.setattr(dos, "depots_membres", lambda u: 400000000)   # 20 % des dépôts = 800 000 CDF
+    v = chef.post(f"/api/credit/dossiers/{x['id']}/approbation", ap, **H).json()
+    monkeypatch.undo()
+    clients["conf"].post("/api/conformite/apparentes/" + str(k), {"lien": None}, **H)
     assert (v["statut"], v["montantApprouve"], v["consultationCrRef"]) == ("mise_en_place", 100000000, "CR-2026-0001")   # le crédit naît à la décision (plan 6.1)
     c = agent.get(f"/api/credit/credits/{v['creditId']}", **H).json()
     assert (c["numero"], c["statut"], c["montant"], c["nombreTraites"], c["tegA"]) == ("0412/L001/00001", "mis_en_place", 100000000, 12, 46.07)

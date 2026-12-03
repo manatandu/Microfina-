@@ -368,7 +368,7 @@ def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, fait
     if apparente:
         ids = [r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null", (u["institution_id"],))]
         tot = encours(u, ids) + m_cdf
-        if tot * 5 > fp["montant"] and not (coopec and bcc):
+        if tot * 5 > fp["montant"]:
             raise ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).")
         if coopec and tot * 5 > depots_membres(u) and not bcc:
             raise ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.")

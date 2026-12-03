@@ -3669,7 +3669,7 @@ function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: s
     throw new ErreurMetier(`${apparente ? "Personne apparentée" : "Plafond par emprunteur dépassé"} : référence de l'autorisation de la faîtière (${faitiere}) (Instr. BCC 0011, art. 8).`);
   if (apparente) {
     const tot = encoursDossier(E.tiers.filter((y) => y.apparente).map((y) => y.id)) + mCdf;
-    if (tot * 5 > fp.montant && !(coopec && bcc)) throw new ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).");
+    if (tot * 5 > fp.montant) throw new ErreurMetier("Crédits aux personnes apparentées au-delà de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 ; Instr. BCC 51).");
     if (coopec && tot * 5 > depotsMembres() && !bcc) throw new ErreurMetier("Crédits aux dirigeants au-delà de 20 % des dépôts des membres (loi 002/2002, art. 59, 4°) : dérogation de la BCC à noter.");
   }
 }

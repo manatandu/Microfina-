@@ -2868,9 +2868,13 @@ describe("journée de guichet", () => {
     await expect(api.dossiers.approuver(x.id, a)).rejects.toThrow("Plafond par emprunteur");
     await connecter("bkasongo"); await api.dossiers.marquerApparente(1, { lien: "personnel" }); await connecter("jpmukendi");
     await expect(api.dossiers.approuver(x.id, { ...a, accordBccRef: "BCC/2026/12" })).rejects.toThrow("Conseil d'administration");
-    await connecter("bkasongo"); await api.dossiers.marquerApparente(1, { lien: null }); await connecter("jpmukendi");
+    // Registre T320 : aucune dérogation de la BCC aux 20 % des fonds propres prudentiels pour les apparentés (Instr. BCC 002, art. 25 ; loi 002/2002, art. 61)
+    const ap = { ...a, accordConseilRef: "CA/2026/3", accordBccRef: "BCC/2026/12" };
+    arreterFondsPropres("2026-10-31", 400000000);   // 20 % = 800 000 CDF, sous le crédit de 1 000 000 CDF
+    await expect(api.dossiers.approuver(x.id, ap)).rejects.toThrow("art. 25");
     arreterFondsPropres("2026-11-01", 100000000000);
-    const v = await api.dossiers.approuver(x.id, a);
+    const v = await api.dossiers.approuver(x.id, ap);
+    await connecter("bkasongo"); await api.dossiers.marquerApparente(1, { lien: null }); await connecter("jpmukendi");
     expect([v.statut, v.montantApprouve, v.consultationCrRef]).toEqual(["mise_en_place", 100000000, "CR-2026-0001"]);   // le crédit naît à la décision (plan 6.1)
     const c = await api.miseEnPlace.lire(v.creditId!);
     expect([c.numero, c.statut, c.montant, c.nombreTraites, c.tegA]).toEqual(["0412/L001/00001", "mis_en_place", 100000000, 12, 46.07]);   // comme le serveur
