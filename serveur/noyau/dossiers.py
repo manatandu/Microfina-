@@ -349,17 +349,18 @@ def controler(u, did: int, d) -> dict:
     return vue(une("select * from demande_credit where id = %s", (x["id"],)))
 
 
-def encours(u, tiers_ids: list[int] | None = None) -> int:
+def encours(u, tiers_ids: list[int] | None = None, hors_affectees: bool = False) -> int:
     """En CDF, au cours du jour (PCCI § 7.1) : crédits en cours (capital prêté moins capital remboursé), demandes approuvées pas encore mises en place
-    et engagements par signature en cours (S100) ;
-    pour une COOPEC, hors ressources affectées des bailleurs (loi 002/2002, art. 60) ; tous les clients si None (registre S88-4)"""
+    et engagements par signature en cours (S100) ; tous les clients si None (registre S88-4).
+    hors_affectees : pour une COOPEC, sans les crédits sur ressources affectées des bailleurs, qui ne sortent que du 5° et du 6° de l'art. 59
+    (loi 002/2002, art. 60, al. 2 ; registre T377)"""
     filtre = "" if tiers_ids is None else " and c.tiers_id = any(%s)"
     args = (u["institution_id"],) + (() if tiers_ids is None else (tiers_ids,))
     j = jour(u)
     total = 0
     for r in lignes(f"""select c.devise, sum(c.montant) - coalesce(sum((select sum((r.repartition->>'capital')::bigint) from remboursement r where r.credit_id = c.id)), 0) as m
                         from credit c where c.institution_id = %s and c.statut in ('mis_en_place', 'vise', 'debloque'){filtre}
-                        and not (%s and c.ligne_budget_id is not null) group by c.devise""", args + (est_coopec(u),)):
+                        and not (%s and c.ligne_budget_id is not null) group by c.devise""", args + (hors_affectees and est_coopec(u),)):
         total += round(int(r["m"]) * cours(r["devise"], j))
     for r in lignes(f"""select c.devise, sum(c.montant_approuve) as m from demande_credit c where c.institution_id = %s and c.statut = 'approuvee'{filtre}
                         group by c.devise""", args):
@@ -427,13 +428,14 @@ def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, fait
     fp = fonds_propres(u)
     if not fp:
         raise ErreurMetier("Fonds propres prudentiels non arrêtés : la direction les arrête d'abord dans Normes prudentielles (registre CR-2 ; Instr. BCC 002).")
-    risque = encours(u, groupe_signature(u, tid)) + m_cdf          # B16 : le client et les structures qu'il contrôle, ou qui le contrôlent
+    groupe = groupe_signature(u, tid)                              # B16 : le client et les structures qu'il contrôle, ou qui le contrôlent
+    risque = encours(u, groupe) + m_cdf
     coopec = est_coopec(u)
     depasse = []
     if coopec:
-        if risque * 10 > fp["montant"]:
+        if risque * 10 > fp["montant"]:                            # les ressources affectées comptent (loi 002/2002, art. 60, al. 2 : seulement le 5° et le 6°)
             depasse.append("10 % des fonds propres prudentiels (Instr. BCC 002, art. 29)")
-        if risque * 10 > depots_membres(u):
+        if (encours(u, groupe, hors_affectees=True) + m_cdf) * 10 > depots_membres(u):
             depasse.append("10 % des dépôts des membres (loi 002/2002, art. 59, 6°)")
     elif risque * 20 > fp["montant"]:
         depasse.append("5 % des fonds propres prudentiels (Instr. BCC 002, art. 28)")
@@ -453,7 +455,7 @@ def controler_plafonds(u, tid: int, m_cdf: int, apparente, bcc: str | None, fait
     hors = [] if coopec else ["filiale_ec"]
     if apparente and apparente not in hors:
         ids = [r["id"] for r in lignes("select id from tiers where institution_id = %s and apparente is not null and apparente <> all(%s::text[])", (u["institution_id"], hors))]
-        tot = encours(u, ids) + m_cdf
+        tot = encours(u, ids) + m_cdf                              # ressources affectées comprises (Instr. BCC 002, art. 25 ; loi 002/2002, art. 59, 4°, et art. 60, al. 2)
         fonds, depots = tot * 5 > fp["montant"], coopec and tot * 5 > depots_membres(u)
         if fonds or depots:                                        # dépassement noté, qu'il soit refusé ou couvert par la BCC (Instr. BCC 008, art. 43 et 49)
             from .incidents import noter

@@ -6447,6 +6447,27 @@ describe("journée de guichet", () => {
     c.ligneBudgetId = null;
     expect((await etat()).risques!.numerateur).toBe(n0.risques!.numerateur);
   });
+  it("plafonds par membre d'une COOPEC : le crédit sur ressources affectées compte dans les 10 % des fonds propres, pas dans les 10 % des dépôts (Conformité F3, reprise V044-6, V050-2 ; Instr. BCC 002, art. 29 ; loi 002/2002, art. 59, 6°, et art. 60, al. 2), comme le serveur", async () => {
+    const cid = await creditDebloque();
+    const E = _etat(), c = E.credits.find((x) => x.id === cid)!;
+    const depots = E.ecritures.flatMap((e) => e.lignes).filter((l) => l.contrat?.startsWith("depot:")).reduce((s, l) => s + (l.sens === "C" ? l.montantCdf : -l.montantCdf), 0);
+    expect(depots).toBeGreaterThan(0);
+    c.montant = depots;                                   // le crédit affecté dépasse à lui seul 10 % des dépôts
+    const m = Math.floor(depots / 20);
+    await connecter("bkasongo");
+    const ce = (await api.engagements.beneficiaire(c.tiersId)).comptes.find((x) => x.devise === "CDF")!;
+    const eng = (reference: string) => api.engagements.enregistrer({ tiersId: c.tiersId, reference, type: "caution", description: "Caution", montant: m, duree: 6,
+      pourcentage: "0", forfait: 0, garantie: 0, compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04", consultationCrRef: "CR-F3",
+      consentementLe: "2026-11-03", consentementRef: `CS-${reference}` });
+    c.ligneBudgetId = 1;
+    arreterFondsPropres("2026-10-31", m * 10 + 1);        // l'engagement seul tiendrait sous 10 % des fonds propres
+    await expect(eng("ES-F3-1")).rejects.toThrow("Plafond par emprunteur dépassé : 10 % des fonds propres prudentiels (Instr. BCC 002, art. 29). Il faut l'accord préalable ou la dérogation de la BCC, référence à noter.");
+    arreterFondsPropres("2026-10-31", 100000000000);
+    c.ligneBudgetId = null;
+    await expect(eng("ES-F3-2")).rejects.toThrow("10 % des dépôts des membres (loi 002/2002, art. 59, 6°)");
+    c.ligneBudgetId = 1;
+    expect((await eng("ES-F3-3")).reference).toBe("ES-F3-3");   // hors du 6° : seul l'engagement compte, sous 10 % des dépôts
+  });
   it("réserve légale : au moins 10 % du résultat net positif, suspendue au niveau du capital libéré, hors entreprise de micro-crédit (Conformité F3, V050-3 ; loi 22/069, art. 54), comme le serveur", async () => {
     await connecter("jpmukendi");
     const E = _etat(), j = await api.journees.ouvrir("2026-11-05");

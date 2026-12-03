@@ -8468,6 +8468,43 @@ def test_normes_ressources_affectees(clients, journee):
     assert n1["division_depots"]["numerateur"] == max(apres["groupesHors"].values(), default=0) <= n0["division_depots"]["numerateur"]
 
 
+def test_plafonds_ressources_affectees(clients, journee):
+    """Conformité F3, reprise (V044-6, V050-2 ; registre T395) : à l'engagement par signature (S100) comme à l'approbation (S88), un crédit d'une COOPEC sur
+    ressources affectées compte dans le plafond de 10 % des fonds propres prudentiels (Instr. BCC 002, art. 29) ; il ne sort que du 10 % des dépôts des
+    membres (loi 002/2002, art. 59, 6°, et art. 60, al. 2)"""
+    from noyau.bd import executer, valeur
+    from noyau.dossiers import depots_membres
+    agent = clients["agent"]
+    cid = credit_debloque(clients, journee)
+    i, tid = lignes_bd("select institution_id, tiers_id from credit where id = %s", (cid,))[0]
+    depots = depots_membres({"institution_id": i})
+    assert depots > 0
+    executer("update credit set montant = %s where id = %s", (depots, cid))      # le crédit affecté dépasse à lui seul 10 % des dépôts
+    tc = valeur("insert into budget_type_centre (institution_id, code, libelle) values (%s, 'F3-TC', 'Bailleurs') returning id", (i,))
+    ce = valeur("insert into budget_centre (institution_id, code, libelle, type_id) values (%s, 'F3-C', 'Projet', %s) returning id", (i, tc))
+    pl = valeur("insert into budget_plan (institution_id, annee, code, libelle) values (%s, 2026, 'F3-P', 'Plan 2026') returning id", (i,))
+    lb = valeur("insert into budget_ligne (institution_id, numero, libelle, plan_id, centre_id) values (%s, 'F3-L', 'Fonds affectés', %s, %s) returning id", (i, pl, ce))
+    affecter = lambda oui: executer("update credit set ligne_budget_id = %s where id = %s", (lb if oui else None, cid))
+    m = depots // 20
+    k = next(x for x in agent.get(f"/api/credit/engagements/beneficiaire/{tid}", **H).json()["comptes"] if x["devise"] == "CDF")
+    eng = lambda ref: agent.post("/api/credit/engagements", {"tiersId": tid, "reference": ref, "type": "caution", "description": "Caution", "montant": m, "duree": 6,
+                                                            "pourcentage": "0", "forfait": 0, "garantie": 0, "compteEpargneId": k["id"], "compteGarantiId": k["id"],
+                                                            "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-F3", "consentementLe": "2026-11-03",
+                                                            "consentementRef": f"CS-{ref}"}, **H)
+    affecter(True)
+    arreter_fonds_propres("2026-10-31", m * 10 + 1)                               # l'engagement seul tiendrait sous 10 % des fonds propres
+    r = eng("ES-F3-1")
+    assert r.status_code == 422 and r.json()["message"] == ("Plafond par emprunteur dépassé : 10 % des fonds propres prudentiels (Instr. BCC 002, art. 29). "
+                                                            "Il faut l'accord préalable ou la dérogation de la BCC, référence à noter."), r.content
+    arreter_fonds_propres("2026-10-31", 100000000000)
+    affecter(False)
+    r = eng("ES-F3-2")
+    assert r.status_code == 422 and "10 % des dépôts des membres (loi 002/2002, art. 59, 6°)" in r.json()["message"], r.content
+    affecter(True)
+    r = eng("ES-F3-3")
+    assert r.status_code == 200, r.content                                         # hors du 6° : seul l'engagement compte, sous 10 % des dépôts
+
+
 def test_normes_correspondants_par_banque(clients):
     """Conformité C1 (V031-5, V031-11, V031-12) : une banque est congolaise par défaut ; les avoirs chez un même correspondant s'additionnent (Instr. BCC 002,
     art. 28, al. 4, et art. 29, al. 2) ; ceux d'une banque non congolaise pèsent 100 % (art. 15) ; registre T318"""

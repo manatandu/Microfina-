@@ -3719,11 +3719,12 @@ const entierDossier = (d: Record<string, unknown> | undefined, k: string, nom: s
 const jourDossier = () => journees.courante()?.date ?? aujourdhui();
 const fondsPropresActuels = () => { const f = [...E.fondsPropres].sort((a, b) => b.dateArrete.localeCompare(a.dateArrete))[0];
   return f ? { dateArrete: f.dateArrete, montant: f.montant } : null; };
-/** En CDF au cours du jour : crédits en cours (capital non remboursé) et demandes approuvées pas encore mises en place ; pour une COOPEC, hors ressources
- * affectées des bailleurs (loi 002/2002, art. 60) ; registre S88-4 */
+/** En CDF au cours du jour : crédits en cours (capital non remboursé), demandes approuvées pas encore mises en place et engagements par signature en cours ;
+ * registre S88-4. horsAffectees : pour une COOPEC, sans les crédits sur ressources affectées des bailleurs, qui ne sortent que du 5° et du 6° de l'art. 59
+ * (loi 002/2002, art. 60, al. 2 ; registre T377). Comme dossiers.encours */
 const capitalRembourse = (c: CreditPret) => E.remboursementsCredit.filter((r) => r.creditId === c.id).reduce((s, r) => s + (r.repartition.capital ?? 0), 0);   // S76, S55
-const encoursDossier = (tiersIds?: number[]) =>
-  E.credits.filter((c) => ["mis_en_place", "vise", "debloque"].includes(c.statut) && (!tiersIds || tiersIds.includes(c.tiersId)) && !(estCoopec() && c.ligneBudgetId))
+const encoursDossier = (tiersIds?: number[], horsAffectees = false) =>
+  E.credits.filter((c) => ["mis_en_place", "vise", "debloque"].includes(c.statut) && (!tiersIds || tiersIds.includes(c.tiersId)) && !(horsAffectees && estCoopec() && c.ligneBudgetId))
     .reduce((s, c) => s + Math.round((c.montant - capitalRembourse(c)) * coursDe(c.devise, jourDossier())), 0)
   + E.demandes.filter((x) => x.statut === "approuvee" && (!tiersIds || tiersIds.includes(x.tiersId)))
     .reduce((s, x) => s + Math.round((x.montantApprouve ?? 0) * coursDe(x.devise, jourDossier())), 0)
@@ -3742,11 +3743,11 @@ function groupeSignature(tid: number): number[] {
 function controlerPlafonds(tid: number, mCdf: number, apparente: boolean, bcc: string, faitiereRef?: string) {
   const fp = fondsPropresActuels();
   if (!fp) throw new ErreurMetier("Fonds propres prudentiels non arrêtés : la direction les arrête d'abord dans Normes prudentielles (registre CR-2 ; Instr. BCC 002).");
-  const risque = encoursDossier(groupeSignature(tid)) + mCdf, coopec = estCoopec();   // B16 : le client et les structures liées par le contrôle
+  const groupe = groupeSignature(tid), risque = encoursDossier(groupe) + mCdf, coopec = estCoopec();   // B16 : le client et les structures liées par le contrôle
   const depasse: string[] = [];
-  if (coopec) {
+  if (coopec) {   // les ressources affectées comptent, sauf au 6° (loi 002/2002, art. 60, al. 2). Comme le serveur
     if (risque * 10 > fp.montant) depasse.push("10 % des fonds propres prudentiels (Instr. BCC 002, art. 29)");
-    if (risque * 10 > depotsMembres()) depasse.push("10 % des dépôts des membres (loi 002/2002, art. 59, 6°)");
+    if ((encoursDossier(groupe, true) + mCdf) * 10 > depotsMembres()) depasse.push("10 % des dépôts des membres (loi 002/2002, art. 59, 6°)");
   } else if (risque * 20 > fp.montant) depasse.push("5 % des fonds propres prudentiels (Instr. BCC 002, art. 28)");
   if (depasse.length) noterIncident(`Plafond par emprunteur dépassé, client ${E.tiers.find((y) => y.id === tid)?.numero ?? ""} : ${depasse.join(" ; ")}${bcc ? `. Référence BCC : ${bcc}` : ""}`, risque, "CDF");   // B17
   if (depasse.length && !bcc) throw new ErreurMetier(`Plafond par emprunteur dépassé : ${depasse.join(" ; ")}. Il faut l'accord préalable ou la dérogation de la BCC, référence à noter.`);
