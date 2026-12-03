@@ -273,6 +273,12 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 52, art. 14 ; Instr. BCC 28, annexe | Déclaration d'un compte au SRCC : identité du titulaire (physique ou morale), type, nature, RIB normalisé (23 chiffres, clé modulo 97), code de devise, statut du compte | Conformité > Centrales de la BCC ; Paramétrage > Info société | cip.py (rib, TYPE_COMPTE, NATURE_COMPTE, STATUT_COMPTE), institution.code_etablissement (registre T292) | en place |
 | Instr. BCC 52, art. 26 | Liste des clients personnes politiquement exposées (loi 22/068) déclarée à la CIP, sous-registre LBC/FT ; aucun délai fixé | Conformité > Centrales de la BCC | cip.py (type personne_exposee, sans échéance), conformite.EXPOSE (registre T293) | en place |
 
+## Identification et vigilance (lu le 03/12/2026, domaine B1)
+
+| Réf. | Exigence | Module | Mise en œuvre | Statut |
+|---|---|---|---|---|
+| Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 | Personne qui verse pour un client au seuil de l'examen renforcé : identité, pièce, adresse et copie de la pièce | S74 Dépôt ; S76 Remboursement de crédit | Cadre Remettant, table remettant, services.remettant_de (registre T294) | en place |
+
 ## Sources retenues (21/11/2026)
 
 Décision du porteur : les lois internes et les Instructions de la BCC seulement. Les lignes qui citent l'Acte uniforme OHADA sur les coopératives (AUSCOOP) ne sont plus des exigences ; les règles qui n'avaient que lui pour base sont retirées (registre T63, T68, T73).

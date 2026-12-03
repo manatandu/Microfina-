@@ -464,6 +464,7 @@ export interface Etat {
   impressions?: { document: string; objet: number; exemplaire: number; par: number; le: string }[];   // point bloquant B12 : original puis duplicatas (registre T215)
   declarationsCip: { type: string; objetId: number; dateEvenement: string; declareLe: string; reference: string; declarePar: number }[];
   interdictionsJudiciaires?: InterdictionJudiciaire[];   // loi 18/019, art. 91
+  remettants?: (Omit<Representant, "photo" | "specimen"> & { operationId: number; copiePiece: string; saisiPar: number })[];   // Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32
   consultationsSrcc?: { compteId: number; consulteLe: string; reponse: string; par: number }[];   // registre E06-2 (Instr. BCC 52, art. 13)   // écart E06   // S46, S42, S43
   banques: { id: number; code: string; libelle: string; compteLiaison: string; adresse: string }[];   // S58
   budget: Record<string, LigneBudget[]>;

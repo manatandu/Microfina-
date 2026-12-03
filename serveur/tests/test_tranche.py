@@ -3640,6 +3640,53 @@ def test_profil_imf(clients, journee):
     assert r.status_code == 422 and "micro-crédit ne collecte pas" in r.json()["message"]
 
 
+def examen_autorise(clients, d):
+    """Examen renforcé demandé par le caissier puis autorisé par la conformité (registre E01-2)"""
+    e = clients["caisse"].post("/api/conformite/examens", {**d, "cle": cle()}, **H).json()
+    a = clients["conf"].post(f"/api/conformite/examens/{e['id']}/examen", {"decision": "autorise", "origineFonds": "Vente de stock", "destinationFonds": "Épargne",
+                                                                         "objet": "Versement"}, **H)
+    assert a.status_code == 200, a.content
+
+
+REMETTANT = {**REP, "qualite": "", "nom": "Kabongo", "prenom": "Paul", "pieceType": "Passeport", "pieceNumero": "OP77", "copiePiece": PNG}
+
+
+def test_remettant_identifie(clients, journee):
+    """Celui qui verse des espèces pour le titulaire, au seuil de l'examen renforcé, est identifié comme un client avec la copie de sa pièce
+    (Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 modifié par la loi 25/048)"""
+    from django.db import connection
+    caisse = clients["caisse"]
+    op = {"compteId": C("0412-000318-01"), "montant": 1000000, "coupures": {"100": 100}, "mandataire": "Kabongo Paul"}
+    examen_autorise(clients, {"type": "depot", "tiersId": T("0412-000318"), "compteId": op["compteId"], "montant": 1000000, "devise": "USD"})
+    def refus(corps):
+        r = caisse.post("/api/guichet/depots", {"cle": cle(), **op, **corps}, **H); assert r.status_code == 422, r.content; return r.json()["message"]
+    assert "Remettant : identité et copie de la pièce" in refus({})
+    assert "Remettant : copie de la pièce d'identité à charger" in refus({"remettant": {**REMETTANT, "copiePiece": None}})
+    assert "Remettant : à remplir : date de naissance" in refus({"remettant": {**REMETTANT, "naissance": ""}})
+    o = caisse.post("/api/guichet/depots", {"cle": cle(), **op, "remettant": REMETTANT}, **H)
+    assert o.status_code == 200, o.content
+    assert lignes_bd("select nom, piece_numero, copie_piece is not null from remettant where operation_id = %s", (o.json()["id"],)) == [("Kabongo", "OP77", True)]
+    # versé par le titulaire : pas de remettant
+    examen_autorise(clients, {"type": "depot", "tiersId": T("0412-000318"), "compteId": op["compteId"], "montant": 1000000, "devise": "USD"})
+    assert caisse.post("/api/guichet/depots", {"cle": cle(), **op, "mandataire": ""}, **H).json()["statut"] == "validee"
+    # sous le seuil, un remettant fourni est contrôlé de même
+    sous = {"compteId": C("0412-000318-02"), "montant": 500000, "coupures": {"5000": 1}, "mandataire": "Kabongo Paul"}
+    r = caisse.post("/api/guichet/depots", {"cle": cle(), **sous, "remettant": {**REMETTANT, "copiePiece": None}}, **H)
+    assert r.status_code == 422 and "copie de la pièce" in r.json()["message"], r.content
+    assert caisse.post("/api/guichet/depots", {"cle": cle(), **sous}, **H).status_code == 200
+    # remboursement en espèces (S76) : 9 990 USD déjà versés dans la journée, le remboursement passe le seuil
+    cid = credit_debloque(clients, journee)
+    with connection.cursor() as cur:
+        cur.execute("update echeance set date_due = (date_due - interval '2 months')::date where credit_id = %s", (cid,))
+    assert caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-01"), "montant": 999000, "coupures": {"100": 99, "50": 1, "20": 2},
+                                               "mandataire": ""}, **H).status_code == 200
+    rb = {"montant": 5000000, "coupures": {"20000": 2, "10000": 1}}
+    examen_autorise(clients, {"type": "remboursement_credit", "tiersId": T("0412-000318"), "montant": 5000000, "devise": "CDF"})
+    r = caisse.post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), **rb, "mandataire": "Kabongo Paul"}, **H)
+    assert r.status_code == 422 and "Remettant : identité" in r.json()["message"], r.content
+    assert caisse.post(f"/api/guichet/remboursement/{cid}", {"cle": cle(), **rb, "mandataire": "Le titulaire"}, **H).status_code == 200
+
+
 def test_examen_renforce(clients, journee):
     """Écart E01 : espèces de 10 000 USD ou plus (loi 22/068, art. 23 ; Instr. BCC 15, art. 61 et 62 ; Instr. BCC 15 bis, art. 5 à 7)"""
     caisse, chef = clients["caisse"], clients["chef"]

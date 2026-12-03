@@ -2784,6 +2784,36 @@ describe("journée de guichet", () => {
     expect((await api.remboursementsCredit.ajouterMemo(cid, { texte: "Client prévenu" }))[0]!.texte).toBe("Client prévenu");
   });
 
+  it("remettant (Instr. BCC 15, art. 9, 12, 29 et 61 ; loi 22/068, art. 32) : celui qui verse pour le titulaire au seuil de l'examen est identifié, copie de sa pièce", async () => {
+    const cid = await creditDebloque();
+    const c = _etat().credits.find((x) => x.id === cid)!;
+    for (const e of c.echeancier) { const [a, m, j] = e.date.split("-").map(Number) as [number, number, number]; e.date = new Date(Date.UTC(a, m - 3, j)).toISOString().slice(0, 10); }
+    const autoriser = async (d: { type: "depot" | "remboursement_credit"; montant: number; devise: string; compteId?: number }) => {
+      const e = await api.conformite.demander({ tiersId: 1, ...d, cle: cle() });
+      await connecter("rngoy");
+      await api.conformite.examiner(e.id, { decision: "autorise", origineFonds: "Vente de stock", destinationFonds: "Épargne", objet: "Versement" });
+      await connecter("engalula");
+    };
+    const remettant = { ...REP, qualite: "", nom: "Kabongo", postnom: "", prenom: "Paul", pieceType: "Passeport", pieceNumero: "OP77", copiePiece: PNG };
+    const op = { compteId: 1, montant: 1000000, coupures: { 100: 100 }, mandataire: "Kabongo Paul" };
+    await autoriser({ type: "depot", compteId: 1, montant: 1000000, devise: "USD" });
+    await expect(api.guichet.depot({ cle: cle(), ...op })).rejects.toThrow("Remettant : identité et copie de la pièce");
+    await expect(api.guichet.depot({ cle: cle(), ...op, remettant: { ...remettant, copiePiece: undefined } })).rejects.toThrow("Remettant : copie de la pièce d'identité à charger");
+    await expect(api.guichet.depot({ cle: cle(), ...op, remettant: { ...remettant, naissance: "" } })).rejects.toThrow("Remettant : à remplir : date de naissance");
+    const o = await api.guichet.depot({ cle: cle(), ...op, remettant });
+    expect(_etat().remettants!.filter((x) => x.operationId === o.id).map((x) => [x.nom, x.pieceNumero, !!x.copiePiece])).toEqual([["Kabongo", "OP77", true]]);
+    await autoriser({ type: "depot", compteId: 1, montant: 1000000, devise: "USD" });
+    expect((await api.guichet.depot({ cle: cle(), ...op, mandataire: "" })).statut).toBe("validee");   // versé par le titulaire
+    const cdf = (await api.tiers.comptes(1)).find((x) => x.devise === "CDF")!.id;
+    await expect(api.guichet.depot({ cle: cle(), compteId: cdf, montant: 500000, coupures: { 5000: 1 }, mandataire: "Kabongo Paul", remettant: { ...remettant, copiePiece: undefined } }))
+      .rejects.toThrow("copie de la pièce");   // sous le seuil, un remettant fourni est contrôlé
+    await api.guichet.depot({ cle: cle(), compteId: 1, montant: 999000, coupures: { 100: 99, 50: 1, 20: 2 }, mandataire: "" });   // 9 990 USD : le remboursement passe le seuil
+    const rb = { montant: 5000000, coupures: { 20000: 2, 10000: 1 } as Comptage };
+    await autoriser({ type: "remboursement_credit", montant: 5000000, devise: "CDF" });
+    await expect(api.remboursementsCredit.rembourserCaisse(cid, { cle: cle(), ...rb, mandataire: "Kabongo Paul" })).rejects.toThrow("Remettant : identité");
+    expect((await api.remboursementsCredit.rembourserCaisse(cid, { cle: cle(), ...rb, mandataire: "Le titulaire" })).statut).toBe("validee");
+  });
+
   it("remboursement par banque (S55, p. 63) : compte bancaire dans la devise, date de règlement au plus la journée", async () => {
     const cid = await creditDebloque();
     await connecter("jpmukendi");

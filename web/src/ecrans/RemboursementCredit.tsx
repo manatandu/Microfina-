@@ -14,7 +14,8 @@ import { nouvelleCle } from "../lib/cle";
 import { fr } from "../lib/dates";
 import { coupuresDe, decimal, lireMontant, montant, montantEnLettres, totalComptage, type Comptage, type Devise } from "@design/montant.js";
 import { Attention, Billetage, Champ, ChampDate, Chargement, Dialogue, Fiche, Lecture, Textes, type Boite, Formulaire } from "../composants";
-import { billetageBon, ChampClient, OngletsGuichet, recapitulatif, Recu } from "./Guichet";
+import { billetageBon, CadreRemettant, ChampClient, OngletsGuichet, recapitulatif, Recu, REMETTANT_VIDE, remettantSaisi } from "./Guichet";
+import type { RepresentantSaisi } from "../donnees/api";
 /** Registre S76-8 : le billetage peut dépasser le montant de moins que la plus petite coupure de la devise ; l'appoint va au compte d'épargne */
 const avecAppoint = (c: Comptage, m: number | null | undefined, dv: Devise) => {
   const t = totalComptage(c), plusPetite = Math.min(...coupuresDe(dv).map((v) => Math.round(v * 100)));
@@ -190,6 +191,7 @@ export function RemboursementGuichet() {
   const [fait, setFait] = useState<Operation | null>(null);
   const [fiche, setFiche] = useState<"" | "situation" | "plan" | "reel" | "memo" | "recu" | "recherche">("");
   const [boite, setBoite] = useState<Boite | null>(null);
+  const [remettant, setRemettant] = useState<RepresentantSaisi>(REMETTANT_VIDE);
   const { donnees: g } = useDonnees(async () => {
     const [s, ctx, u, j] = await Promise.all([api.caisses.duCaissier(), api.referentiel.contexte(), api.session.courante(), api.journees.courante()]);
     const dv = (e.donnees?.d?.devise ?? "CDF") as Devise;
@@ -199,14 +201,17 @@ export function RemboursementGuichet() {
   const { s, j, dv, stock, piece } = g;
   if (!s || s.statut !== "ouverte") return <><OngletsGuichet /><Attention>Aucune caisse ouverte à votre nom. <Link to={vers("S09")}>Ouvrir une caisse</Link>.</Attention></>;
   const d = e.donnees?.d ?? null, fige = !!fait;
-  const effacer = () => { e.effacer(); setCoupures({}); setCle(nouvelleCle()); setFait(null); };
+  const effacer = () => { e.effacer(); setCoupures({}); setCle(nouvelleCle()); setFait(null); setRemettant(REMETTANT_VIDE); };
+  // Une autre personne que le titulaire verse : identifiée au seuil de l'examen renforcé (Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32)
+  const autre = !!e.mandataire.trim() && e.mandataire.trim() !== "Le titulaire" && e.mandataire.trim() !== d?.client;
   function enregistrer() {
     const manque = !d ? "N° du client" : !e.m ? "Montant à payer" : !e.mandataire.trim() ? "Versé par" : "";
     if (manque) { setBoite({ type: "erreur", message: `À remplir : ${manque}.` }); return; }
     setBoite({ type: "confirmation", message: recapitulatif(`Remboursement du crédit ${d!.numero}`, [["Client", `${d!.client}${e.t ? ` (${e.t.numero})` : ""}`], ["Montant", montant(e.m!, dv)],
       ["En lettres", montantEnLettres(e.m!, dv)], ["Versé par", e.mandataire.trim()]]), oui: async () => {
       try {
-        const o = await api.remboursementsCredit.rembourserCaisse(d!.id, { cle, mandataire: e.mandataire, montant: e.m!, coupures, repartition: e.modifie });
+        const o = await api.remboursementsCredit.rembourserCaisse(d!.id, { cle, mandataire: e.mandataire, montant: e.m!, coupures, repartition: e.modifie,
+          remettant: autre ? remettantSaisi(remettant) : null });
         setFait(o); setFiche("recu");
       } catch (x) {
         setBoite(boiteOperation(x, { type: "remboursement_credit", tiersId: d!.tiersId, compteId: null, montant: totalComptage(coupures) || e.m!, devise: dv, motif: "" }, setBoite));
@@ -224,6 +229,7 @@ export function RemboursementGuichet() {
           <InfosCredit e={e} fige={fige} action={<div className="champ"><span className="libelle-vide" aria-hidden="true">&nbsp;</span>
             <button className="bouton" type="submit" disabled={!d || fige} aria-disabled={!avecAppoint(coupures, e.m, dv) || undefined} aria-describedby={d && e.m && !avecAppoint(coupures, e.m, dv) ? `ecart-${dv}` : undefined}>Enregistrer</button></div>} />
         </div>
+        {autre ? <CadreRemettant r={remettant} maj={(x) => setRemettant({ ...remettant, ...x })} ctx={g.ctx} fige={fige} erreur={(x) => setBoite({ type: "erreur", message: x })} /> : null}
         {d && e.m && !fige ? <fieldset className="pile cadre-champs"><legend>Billetage</legend>
           <Billetage devise={dv} comptage={coupures} onChange={(c) => { setCoupures(c); setCle(nouvelleCle()); }} cible={e.m} sens="recue" stock={stock} /></fieldset> : null}
         <RepartitionDetail e={e} fige={fige} setBoite={setBoite} replie />

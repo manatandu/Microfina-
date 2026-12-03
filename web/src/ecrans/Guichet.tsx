@@ -1,7 +1,7 @@
 import { vers } from "./registre";
 import { useEffect, useMemo, useRef, useState, useId } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "../donnees/api";
+import { api, type RepresentantSaisi } from "../donnees/api";
 import { boiteOperation } from "../lib/examen";
 import type { Operation, Tiers } from "../donnees/types";
 import { useDonnees } from "../lib/useDonnees";
@@ -9,7 +9,8 @@ import { nouvelleCle } from "../lib/cle";
 import { fr, aujourdhui } from "../lib/dates";
 import { lireMontant, montant, montantEnLettres, totalComptage, type Comptage, type Devise } from "@design/montant.js";
 import { Attention, Billetage, Champ, Chargement, Dialogue, Fiche, Formulaire, Paginee, Silhouette, Specimen, Textes, Touche, type Boite, Lecture, LigneFiltres } from "../composants";
-import { RechercheClient } from "./Visa";
+import { lireImage, RechercheClient } from "./Visa";
+import { ChampsRepresentant } from "./Membres";
 import { EnTeteDocument, MentionExemplaire, useImpression } from "../composants/Documents";
 
 export const titulaireDe = (t: Tiers) => [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ");
@@ -95,6 +96,28 @@ export function SoldesCaisse({ sessionId }: { sessionId: number }) {
   return <>{(donnees ?? []).map(([d, m]) => <div key={d} className="info-ligne"><dt>Solde {d}</dt><dd className="chiffres">{montant(m, d)}</dd></div>)}</>;
 }
 
+export const REMETTANT_VIDE: RepresentantSaisi = { nom: "", postnom: "", prenom: "", pieceType: "", pieceNumero: "", pieceExpire: "" };
+/** Saisi seulement quand quelque chose est rempli : sous le seuil de l'examen renforcé, le relevé reste libre */
+export const remettantSaisi = (r: RepresentantSaisi) => (r.nom.trim() || r.pieceNumero.trim() || r.copiePiece ? r : null);
+/** Celui qui verse des espèces pour le titulaire, identifié comme un client avec la copie de sa pièce ; exigé au seuil de l'examen renforcé
+ *  (Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 modifié par la loi 25/048) */
+export function CadreRemettant({ r, maj, ctx, fige, erreur }: { r: RepresentantSaisi; maj: (p: Partial<RepresentantSaisi>) => void;
+  ctx: Parameters<typeof ChampsRepresentant>[0]["ctx"]; fige: boolean; erreur: (m: string) => void }) {
+  const titre = "Copie de la pièce d'identité";
+  return (
+    <fieldset className="pile cadre-champs" disabled={fige}>
+      <legend>Remettant</legend>
+      <ChampsRepresentant r={r} maj={maj} ctx={ctx} />
+      <fieldset className="pile cadre-champs">
+        <legend>{titre} *</legend>
+        <div className="actions-ligne"><label className="bouton secondaire">Choisir un fichier<input className="sr-only" type="file" accept="image/png,image/jpeg" aria-label={`Choisir : ${titre}`}
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) lireImage(f).then((v) => maj({ copiePiece: v }), (x) => erreur(x instanceof Error ? x.message : String(x))); }} /></label></div>
+        <div className="cadre-signature apercu-grand">{r.copiePiece ? <img src={r.copiePiece} alt={`Aperçu : ${titre}`} /> : <p className="muet">Aucune image déposée</p>}</div>
+      </fieldset>
+    </fieldset>
+  );
+}
+
 /** S74 : Caisse > Opération > Dépôt / Retrait (manuel Microfina++, p. 86) */
 export const MASQUE = "Solde masqué : « Voir solde client » n'est pas coché pour vous (Administration > Journée > Guichets, Affecter un caissier)";
 
@@ -105,6 +128,7 @@ export default function GuichetDepotRetrait() {
   const [compteId, setCompteId] = useState(0);
   const [saisie, setSaisie] = useState("");
   const [mandataire, setMandataire] = useState("");
+  const [remettant, setRemettant] = useState<RepresentantSaisi>(REMETTANT_VIDE);
   const [procurationId, setProcurationId] = useState<number | null>(null);   // E2 : au retrait, le mandataire vient d'une procuration en cours
   const [motif, setMotif] = useState("");
   const [coupures, setCoupures] = useState<Comptage>({});
@@ -127,7 +151,7 @@ export default function GuichetDepotRetrait() {
     return { s, ctx, u, j, comptes, c, stock, img, piece, procurations };
   }, [t?.id, compteId, fait?.id, images, op]);
 
-  const effacer = () => { setT(null); setCompteId(0); setSaisie(""); setMandataire(""); setProcurationId(null); setMotif(""); setCoupures({}); setCle(nouvelleCle()); setFait(null); };
+  const effacer = () => { setT(null); setCompteId(0); setSaisie(""); setMandataire(""); setRemettant(REMETTANT_VIDE); setProcurationId(null); setMotif(""); setCoupures({}); setCle(nouvelleCle()); setFait(null); };
   // Après le reçu, une nouvelle opération : le focus va à « N° client » (plan d'allègement, point 11.1), une fois la fenêtre fermée
   const nouvelleOperation = () => { setRecu(false); effacer(); requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".champ-client input")?.focus()); };
   useEffect(() => { effacer(); }, [op]);   // changer d'onglet repart d'une saisie vierge
@@ -146,6 +170,8 @@ export default function GuichetDepotRetrait() {
   const m = saisie.trim() ? lireMontant(saisie) : null;
   const nouvelle = () => setCle(nouvelleCle());
   const cadre = op === "depot" ? "Dépôt espèce" : "Retrait en espèces";   // registre S74-3 : texte p. 86
+  // Une autre personne que le titulaire verse : identifiée au seuil de l'examen renforcé (Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32)
+  const autre = !!mandataire.trim() && mandataire.trim() !== "Le titulaire" && !!t && mandataire.trim() !== titulaireDe(t);
 
   function enregistrer() {
     if (!t || fait) return;
@@ -156,7 +182,8 @@ export default function GuichetDepotRetrait() {
     setBoite({ type: "confirmation", message: recapitulatif(cadre, [["Client", `${nomComplet(t!)} (${t!.numero})`], ["Compte", c!.numero], ["Montant", montant(m!, devise)], ["En lettres", montantEnLettres(m!, devise)], personne, ["Motif", motif.trim()]]), oui: async () => {
       try {
         const corps = { cle, compteId: c!.id, montant: m!, coupures, mandataire, motif };
-        const o = op === "depot" ? await api.guichet.depot(corps) : await api.guichet.retrait({ ...corps, mandataire: "", procurationId });
+        const o = op === "depot" ? await api.guichet.depot({ ...corps, remettant: autre ? remettantSaisi(remettant) : null })
+          : await api.guichet.retrait({ ...corps, mandataire: "", procurationId });
         if (o.statut === "visa_requis") {   // registre S08-5 : le retrait est enregistré en attente, pas payé ; le refaire après le visa
           setCle(nouvelleCle());
           setBoite({ type: "succes", message: "Enregistré avec succès ! Retrait au-delà du plafond du guichet : il attend le visa « Retrait plafond » (Visa > Retrait plafond). Après le visa, enregistrer de nouveau ce retrait pour le payer.", garder: true });
@@ -231,6 +258,8 @@ export default function GuichetDepotRetrait() {
           </div>
           <p className="montant-lettres zone-lettres">{m ? montantEnLettres(m, devise) : ""}</p>
         </div>
+        {op === "depot" && autre ? <CadreRemettant r={remettant} maj={(x) => setRemettant({ ...remettant, ...x })} ctx={donnees.ctx} fige={!!fait}
+          erreur={(x) => setBoite({ type: "erreur", message: x })} /> : null}
         <Textes sources={["Manuel Microfina++, p. 86 : Info client, Info compte, Info guichet, Dépôt en espèce / Retrait en espèce, Montant*, Total frais, Mandataire, Motif, Frais d'opération, Enregistrer, Imprimer, Effacer, Billetage, Detail, montant en lettres",
           "Manuel Microfina++, p. 10 et 11 : boîtes de confirmation, de succès et d'erreur",
           "Instr. BCC 37, art. 2 et 3, annexe : dépôt et retrait sans frais", "PCCI, comptes 570 (caisse), 330 et 334 (épargnes)",

@@ -737,6 +737,25 @@ function controlerRepresentant(r: RepresentantSaisi, qui: string, jour: string, 
   controlerImage(r.photo, `${qui} : photo`); controlerImage(r.signature, `${qui} : signature`);
 }
 
+/** Celui qui verse des espèces pour le titulaire (dépôt S74, remboursement S76). Au seuil de l'examen renforcé, il est identifié comme un client, avec la copie
+ * de sa pièce (Instr. BCC 15, art. 9, 12, 29 et 61, al. 3 ; loi 22/068, art. 32 modifié par la loi 25/048) ; sous le seuil, un remettant fourni est contrôlé
+ * de même. Comme le serveur (services.remettant_de). */
+function remettantDe(r: RepresentantSaisi | null | undefined, examen: number | null, parLeTitulaire: boolean, jour: string) {
+  if (r) {
+    controlerRepresentant(r, "Remettant", jour);
+    if (!r.copiePiece) throw new ErreurMetier("Remettant : copie de la pièce d'identité à charger (Instr. BCC 15, art. 12 et 29).");
+    controlerImage(r.copiePiece, "Remettant : copie de la pièce d'identité");
+    return r;
+  }
+  if (examen !== null && !parLeTitulaire) throw new ErreurMetier("Remettant : identité et copie de la pièce à relever (versement de 10 000 USD ou plus par une autre personne que le titulaire ; loi 22/068, art. 32 ; Instr. BCC 15, art. 9, 10 et 61).");
+  return null;
+}
+function insererRemettant(operationId: number, r: RepresentantSaisi | null, saisiPar: number) {
+  if (!r) return;
+  const { photo: _p, signature: _s, justificatifAdresse: _j, copieHabilitation: _h, existant: _e, copiePiece, ...reste } = r;
+  (E.remettants ??= []).push({ ...reste, adresse: composerAdresseEcrite(r), operationId, copiePiece: copiePiece!, saisiPar });
+}
+
 /** Une ligne « existant » (déjà enregistrée, gardée à la mise à jour S46) doit exister ; une nouvelle est contrôlée. Identique au serveur (controler_representants). */
 function controlerRepresentants(l: RepresentantSaisi[], qui: string, jour: string, anciens?: Representant[], qualite = false) {
   l.forEach((r, i) => {
@@ -3208,7 +3227,7 @@ const titulaire = (t: Tiers) => [t.nom, t.postnom, t.prenom].filter(Boolean).joi
 
 const guichet = {
   /** S74 : Caisse > Opération > Dépôt / Retrait, onglet Dépôt en espèce (manuel p. 86) : Montant*, Mandataire, Motif. Sans frais (Instr. BCC 37). */
-  depot(p: Commun & { compteId: number; montant: number; mandataire?: string; motif?: string }) {
+  depot(p: Commun & { compteId: number; montant: number; mandataire?: string; motif?: string; remettant?: RepresentantSaisi | null }) {
     const prec = dejaFaite(p.cle); if (prec) return prec;
     const c = E.comptes.find((x) => x.id === p.compteId);
     if (!c) throw new ErreurMetier("Compte introuvable.");
@@ -3221,13 +3240,14 @@ const guichet = {
     if (p.montant <= 0) throw new ErreurMetier("Montant nul.");
     controlerCoupures(p.coupures, p.montant, c.devise);
     const examen = autorisationExamen(t.id, s.journeeId, "depot", p.montant, c.devise);   // écart E01 : examen renforcé
+    const remettant = remettantDe(p.remettant, examen, ["", "Le titulaire", titulaire(t)].includes(p.mandataire?.trim() ?? ""), journees.courante()?.date ?? aujourdhui());   // Instr. BCC 15, art. 9 et 61
     const pc = piece();
     const e = poster({ evenement: "depot", journal: "CA", journeeId: s.journeeId, libelle: `Dépôt espèces ${c.numero}`, piece: pc, saisiPar: u.id, validePar: u.id, lignes: [
       { compte: "570", contrat: guichetDe(s), sens: "D", devise: c.devise, montant: p.montant, montantCdf: cdf(p.montant, c.devise) },
       { compte: c.pcci, contrat: `depot:${c.id}`, sens: "C", devise: c.devise, montant: p.montant, montantCdf: cdf(p.montant, c.devise) },
     ] });
     const o: Operation = { id: prochain(E.operations), cle: p.cle, type: "depot", statut: "validee", sessionId: s.id, tiersId: t.id, compteId: c.id, montant: p.montant, devise: c.devise, coupures: nettoyer(p.coupures), remisPar: p.mandataire?.trim() || titulaire(t), motif: p.motif?.trim() ?? "", saisiPar: u.id, ecritureId: e.id, heure: heure() };
-    E.operations.push(o); lierExamen(examen, o.id); enregistrer(); return avecAvertissement(o, s, c.devise);
+    E.operations.push(o); insererRemettant(o.id, remettant, u.id); lierExamen(examen, o.id); enregistrer(); return avecAvertissement(o, s, c.devise);
   },
 
   /** S74 : onglet Retrait en espèce (manuel p. 86). Sans frais (Instr. BCC 37). */
@@ -5305,7 +5325,7 @@ const remboursementsCredit = {
     const x = controlerRepartition(c, etatCredit(c, dateReglement(p.dateReglement)), p.montant, null); return { ...x.r, modifie: Number(x.modifie) } as Record<string, number>;
   },
   /** S76 : Enregistrer au guichet ; billetage des coupures reçues ; moins que la plus petite coupure en trop : appoint au compte du client (S76-8) */
-  rembourserCaisse(id: number, p: { cle: string; mandataire: string; montant: number; coupures: Comptage; repartition?: Record<string, number> | null }) {
+  rembourserCaisse(id: number, p: { cle: string; mandataire: string; montant: number; coupures: Comptage; repartition?: Record<string, number> | null; remettant?: RepresentantSaisi | null }) {
     const prec = dejaFaite(p.cle); if (prec) return prec;
     const c = creditEnCours(id), mand = mandataireDe(p.mandataire);
     const { u, s } = sessionOuverte(c.devise);
@@ -5319,10 +5339,12 @@ const remboursementsCredit = {
       appoint = [compteAppoint(c), recu - p.montant];
     }
     const examen = autorisationExamen(c.tiersId, s.journeeId, "remboursement_credit", recu, c.devise);   // écart E01 : examen renforcé
+    const tc = E.tiers.find((x) => x.id === c.tiersId);
+    const remettant = remettantDe(p.remettant, examen, mand === "Le titulaire" || (!!tc && mand === titulaire(tc)), journees.courante()?.date ?? aujourdhui());
     const { e, rb } = enregistrerRemboursement(c, jourDeblocage().date, p.montant, p.repartition, { compte: "570", contrat: guichetDe(s) }, "CA", u.id, mand, { mode: "caisse", appoint });
     const o: Operation = { id: prochain(E.operations), cle: p.cle, type: "remboursement_credit", statut: "validee", sessionId: s.id, tiersId: c.tiersId, montant: recu, devise: c.devise,
       coupures: cp, remisPar: mand, motif: `Remboursement ${c.numero}`, saisiPar: u.id, ecritureId: e.id, heure: heure() };
-    E.operations.push(o); rb.operationId = o.id; lierExamen(examen, o.id); enregistrer(); return o;
+    E.operations.push(o); rb.operationId = o.id; insererRemettant(o.id, remettant, u.id); lierExamen(examen, o.id); enregistrer(); return o;
   },
   /** S55 : remboursement sur un compte bancaire de l'institution, date de règlement au plus la journée */
   rembourserBanque(id: number, p: { mandataire?: string; compteBancaireId: number; montant: number; dateReglement?: string; repartition?: Record<string, number> | null }) {

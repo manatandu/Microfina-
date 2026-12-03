@@ -22,7 +22,7 @@ from .deblocage import comptes_credit, jour
 from .modeles_credit import DEGRES
 from .plans_epargne import PERIODICITES
 from .services import (compte_du_produit, controler_coupures, total_comptage, creer_operation, exiger, journee_courante, nettoyer, nouvelle_piece,
-                       json_lu, operation_par_cle, poster, session_ouverte, titulaire, vue_operation)
+                       inserer_remettant, json_lu, operation_par_cle, poster, remettant_de, session_ouverte, titulaire, vue_operation)
 
 ELEMENTS = {"C": "capital", "I": "interet", "P": "penalite", "E": "epargne", "S": "solidarite"}
 CLES = ("capital", "interet", "tva", "epargne", "solidarite", "penalite", "anticipation")
@@ -355,12 +355,15 @@ def rembourser_caisse(u, cid: int, p) -> dict:
             raise ErreurMetier("Le billetage ne fait pas le montant.")
         appoint = (compte_appoint(c), recu - montant)                  # moins que la plus petite coupure : au compte du client (S76-8)
     examen = conformite.autorisation(u, c["tiers_id"], s["journeeId"], "remboursement_credit", recu, dv)     # écart E01
+    # Celui qui verse n'est pas le titulaire : identifié au seuil de l'examen (Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32)
+    remettant = remettant_de(u, (p or {}).get("remettant"), examen, mand in ("Le titulaire", titulaire(c["tiers_id"])))
     d = jour(u)
     eid, rid = enregistrer(u, c, d, montant, (p or {}).get("repartition"), {"compte": "570", "contrat": f"guichet:{s['guichetId']}"}, "CA", cle, mand,
                            {"appoint": appoint} if appoint else None)
     oid = creer_operation(u, s, cle=cle, type_="remboursement_credit", statut="validee", tiers_id=c["tiers_id"], contrat=f"credit:{c['id']}", montant=recu,
                           devise=dv, coupures=coupures, remis_par=mand, ecriture_id=eid, motif=f"Remboursement {c['numero']}")
     executer("update remboursement set operation_id = %s where id = %s", (oid, rid))
+    inserer_remettant(u, oid, remettant)
     conformite.lier(examen, oid)
     return vue_operation(une("select * from operation where id = %s", (oid,)))
 

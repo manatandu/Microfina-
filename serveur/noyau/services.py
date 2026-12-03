@@ -1095,6 +1095,38 @@ def controler_representant(r, qui: str, j: dict | None, qualite: bool = False) -
     return r
 
 
+MSG_REMETTANT = ("Remettant : identité et copie de la pièce à relever (versement de 10 000 USD ou plus par une autre personne que le titulaire ; "
+                 "loi 22/068, art. 32 ; Instr. BCC 15, art. 9, 10 et 61).")
+
+
+def remettant_de(u: dict, r, examen: int | None, par_le_titulaire: bool) -> dict | None:
+    """Celui qui verse des espèces pour le titulaire (dépôt S74, remboursement S76). Au seuil de l'examen renforcé, il est identifié comme un client,
+    avec la copie de sa pièce (Instr. BCC 15, art. 9, al. 1, 2e tiret, art. 12, al. 2, art. 29 et art. 61, al. 3 ; loi 22/068, art. 32 modifié
+    par la loi 25/048). Sous le seuil, un remettant fourni est contrôlé de même."""
+    if r:
+        controler_representant(r, "Remettant", journee_courante(u))
+        if not r.get("copiePiece"):
+            raise ErreurMetier("Remettant : copie de la pièce d'identité à charger (Instr. BCC 15, art. 12 et 29).")
+        controler_image(r.get("copiePiece"), "Remettant : copie de la pièce d'identité")
+        return r
+    if examen is not None and not par_le_titulaire:
+        raise ErreurMetier(MSG_REMETTANT)
+    return None
+
+
+def inserer_remettant(u: dict, oid: int, r: dict | None):
+    from . import adresse
+    if not r:
+        return
+    t = texte_de(r)
+    executer("""insert into remettant (operation_id, nom, postnom, prenom, date_naissance, lieu_naissance, piece_type, piece_numero, piece_delivree_le, piece_lieu,
+                                       piece_autorite, piece_validite, piece_pays, pays, province, ville, commune, quartier, rue, numero_rue, adresse, copie_piece, saisi_par)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+             (oid, t("nom"), t("postnom") or None, t("prenom") or None, t("naissance") or None, t("lieuNaissance") or None, t("pieceType"), t("pieceNumero"),
+              t("pieceDelivreeLe") or None, t("pieceLieu") or None, t("pieceAutorite") or None, t("pieceExpire") or None, t("piecePays") or None,
+              *[t(k) or None for k in ADRESSE_REP], adresse.composer(t) or None, r["copiePiece"], u["id"]))
+
+
 def cle_representant(r) -> tuple[str, str]:
     t = texte_de(r if isinstance(r, dict) else {})
     return (t("pieceType"), t("pieceNumero"))
@@ -2154,6 +2186,7 @@ def depot(u: dict, p: dict) -> dict:
     controler_montant_coupures(coupures, m, c["devise"])
     from . import conformite
     examen = conformite.autorisation(u, c["tiers_id"], s["journeeId"], "depot", m, c["devise"])   # écart E01 : examen renforcé
+    remettant = remettant_de(u, p.get("remettant"), examen, (p.get("mandataire") or "").strip() in ("", "Le titulaire", titulaire(c["tiers_id"])))   # Instr. BCC 15, art. 9 et 61
     j = une("select date_comptable from journee_comptable where id = %s", (s["journeeId"],))
     eid = poster(u, journal="CA", journee_id=s["journeeId"], libelle=f"Dépôt espèces {c['numero']}", piece=nouvelle_piece(u, "CA", j["date_comptable"]),
                  evenement="depot", cle=p["cle"], valide_par=u["id"], lignes_ecr=[
@@ -2162,6 +2195,7 @@ def depot(u: dict, p: dict) -> dict:
     oid = creer_operation(u, s, cle=p["cle"], type_="depot", statut="validee", tiers_id=c["tiers_id"], contrat=f"depot:{c['id']}", montant=m,
                           devise=c["devise"], coupures=coupures, remis_par=(p.get("mandataire") or "").strip() or titulaire(c["tiers_id"]), ecriture_id=eid,
                           motif=(p.get("motif") or "").strip() or None)
+    inserer_remettant(u, oid, remettant)
     conformite.lier(examen, oid)
     return avec_avertissement(vue_operation(une("select * from operation where id = %s", (oid,))), s, c["devise"])
 
