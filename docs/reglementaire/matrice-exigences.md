@@ -283,6 +283,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 15, art. 18, al. 2 | Identité du bénéficiaire effectif vérifiée sur document écrit probant : un prospect sans pièce relevée n'est pas admis | S37 ; S46 | services.controler_base, ctxControle (registre T297) | en place |
 | Instr. BCC 15, art. 33, al. 2 ; loi 22/068, art. 47, al. 1 ; Instr. BCC 008, art. 66 | Profil de risque évalué avant l'entrée en relation ; admission du client à risque élevé approuvée par une autre personne que l'évaluateur | E08 Profil de risque ; S40 Visa | conformite.exiger_profil_admission et profil_approuver, profil_risque.admission_approuvee_par et admission_approuvee_le (registre T298) | en place |
 | Instr. BCC 15, art. 39 | Vigilance renforcée : courrier domicilié chez un tiers, dans une boîte postale ou aux guichets d'un établissement de crédit | S37 ; S46 ; E08 Profil de risque | tiers.courrier_domicilie, services.COURRIER_DOMICILIE, conformite.signaux_profil et profils_lister (registre T299) | en place |
+| Instr. BCC 15, art. 61, al. 2 et 3 ; art. 62 ; art. 63 | Opération conclue atypique : examen renforcé (origine et destination des fonds, objet, acteurs économiques) ; rapport écrit sur les modalités de l'opération et les acteurs | E09 Opérations atypiques | analyse_atypique.origine_fonds, destination_fonds, objet et acteurs ; atypiques.analyser, alertes et rapport (registre T300) | en place |
 
 ## Sources retenues (21/11/2026)
 

@@ -6334,7 +6334,8 @@ const atypiques = {
       const cle = `${m.ecritureId}:${m.rang}`, a = E.analysesAtypiques.find((x) => x.cle === cle), t = E.tiers.find((x) => x.id === m.cpt.tiersId)!;
       const v = { cle, date: m.date, piece: m.piece, libelle: m.libelle, membre: t.numero, client: titulaire(t), compte: m.cpt.numero, devise: m.devise, sens: m.sens, montant: m.montant,
         montantUsd: Math.round(usd * 100) / 100, criteres: a ? a.criteres : motifs, statut: (a?.conclusion ?? "a_analyser") as "a_analyser" | "justifiee" | "atypique", analyse: a?.analyse ?? "",
-        analysePar: E.utilisateurs.find((u) => u.id === a?.analysePar)?.nom ?? "", analyseLe: a?.analyseLe ?? "", declareLe: a?.declareLe ?? "", reference: a?.reference ?? "" };
+        analysePar: E.utilisateurs.find((u) => u.id === a?.analysePar)?.nom ?? "", analyseLe: a?.analyseLe ?? "", declareLe: a?.declareLe ?? "", reference: a?.reference ?? "",
+        origineFonds: a?.origineFonds ?? "", destinationFonds: a?.destinationFonds ?? "", objet: a?.objet ?? "", acteurs: a?.acteurs ?? "" };
       if (statut === "" || v.statut === statut || (statut === "analysee" && v.statut !== "a_analyser")) sortie.push(v);
     }
     return sortie;
@@ -6345,14 +6346,20 @@ const atypiques = {
     return x;
   },
   /** Art. 35 et 36 : justification économique, légitimité apparente ; la conclusion se garde avec les critères */
-  analyser(d: { cle: string; conclusion?: string; analyse?: string }) {
+  analyser(d: { cle: string; conclusion?: string; analyse?: string; origineFonds?: string; destinationFonds?: string; objet?: string; acteurs?: string }) {
     const u = exiger();
     const conclusion = d.conclusion ?? "", analyse = (d.analyse ?? "").trim();
     const manque = ([[conclusion === "justifiee" || conclusion === "atypique", "Conclusion"], [analyse, "Analyse"]] as const).filter(([v]) => !v).map(([, n]) => n);
     if (manque.length) throw new ErreurMetier(`À remplir (Instr. BCC 15, art. 35 et 36) : ${manque.join(", ")}.`);
+    // Art. 61, al. 3, et art. 63 : l'opération conclue atypique passe à l'examen renforcé ; le rapport de l'art. 62 le reprend
+    const ex = (v?: string) => (conclusion === "atypique" ? (v ?? "").trim() : "");
+    const examen = { origineFonds: ex(d.origineFonds), destinationFonds: ex(d.destinationFonds), objet: ex(d.objet), acteurs: ex(d.acteurs) };
+    const manqueEx = conclusion !== "atypique" ? [] : ([[examen.origineFonds, "Origine des fonds"], [examen.destinationFonds, "Destination des fonds"], [examen.objet, "Objet de l'opération"]] as const)
+      .filter(([v]) => !v).map(([, n]) => n);
+    if (manqueEx.length) throw new ErreurMetier(`À remplir (Instr. BCC 15, art. 61 et 63) : ${manqueEx.join(", ")}.`);
     const x = atypiques.alerte(d.cle);
     if (x.statut !== "a_analyser") throw new ErreurMetier("Alerte déjà analysée.");
-    E.analysesAtypiques.push({ cle: x.cle, criteres: x.criteres, conclusion: conclusion as "justifiee" | "atypique", analyse, analysePar: u.id, analyseLe: jourConformite(), declareLe: "", reference: "" });
+    E.analysesAtypiques.push({ cle: x.cle, criteres: x.criteres, conclusion: conclusion as "justifiee" | "atypique", analyse, analysePar: u.id, analyseLe: jourConformite(), declareLe: "", reference: "", ...examen });
     enregistrer(); return atypiques.alerte(x.cle);
   },
   /** Art. 36, 4e tiret : déclaration de soupçon à la CENAREF */

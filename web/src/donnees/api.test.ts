@@ -460,11 +460,21 @@ describe("journée de guichet", () => {
     expect(al.length).toBe(2); expect(al.every((x) => x.criteres.join(" ").includes("2 mouvements ou plus"))).toBe(true);
     await expect(api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "atypique" })).rejects.toThrow("Analyse");
     await expect(api.conformite.declarerAtypique({ cle: al[0]!.cle, date: "2026-11-05", reference: "R" })).rejects.toThrow("Seule une opération conclue atypique");
-    const v = await api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "atypique", analyse: "Dépôts fractionnés sans motif" });
-    expect([v.statut, v.analysePar]).toEqual(["atypique", "Ruth Ngoy"]);
+    // Instr. BCC 15, art. 61, al. 3, et art. 63 : l'opération conclue atypique passe à l'examen renforcé (origine, destination, objet ; acteurs facultatifs)
+    await expect(api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "atypique", analyse: "Dépôts fractionnés sans motif", objet: "Épargne" }))
+      .rejects.toThrow("À remplir (Instr. BCC 15, art. 61 et 63) : Origine des fonds, Destination des fonds.");
+    const examen = { origineFonds: "Vente de marchandises, non justifiée", destinationFonds: "Retrait annoncé en espèces", objet: "Épargne" };
+    const v = await api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "atypique", analyse: "Dépôts fractionnés sans motif", ...examen });
+    expect([v.statut, v.analysePar, v.origineFonds, v.acteurs]).toEqual(["atypique", "Ruth Ngoy", "Vente de marchandises, non justifiée", ""]);
     await expect(api.conformite.analyserAtypique({ cle: al[0]!.cle, conclusion: "justifiee", analyse: "x" })).rejects.toThrow("déjà analysée");
     expect((await api.conformite.declarerAtypique({ cle: al[0]!.cle, date: "2026-11-05", reference: "CENAREF-DOS-03" })).declareLe).toBe("2026-11-05");
-    expect((await api.conformite.rapportAtypiques("2026-01-01", "2026-11-05")).operations.map((x) => x.reference)).toEqual(["CENAREF-DOS-03"]);
+    const r = await api.conformite.rapportAtypiques("2026-01-01", "2026-11-05");
+    expect(r.operations.map((x) => x.reference)).toEqual(["CENAREF-DOS-03"]);
+    const o = r.operations[0]!;                                                        // art. 62 : modalités de l'opération et examen renforcé
+    expect([o.origineFonds, o.destinationFonds, o.objet, !!o.libelle, o.sens]).toEqual([examen.origineFonds, examen.destinationFonds, examen.objet, true, "C"]);
+    // conclusion « justifiée » : pas d'examen renforcé
+    const j = await api.conformite.analyserAtypique({ cle: al[1]!.cle, conclusion: "justifiee", analyse: "Recettes de la boutique", origineFonds: "x" });
+    expect([j.statut, j.origineFonds, j.objet]).toEqual(["justifiee", "", ""]);
     await connecter("bkasongo");
     await expect(api.conformite.atypiques("2026-01-01", "2026-11-05")).rejects.toThrow("Droit manquant");
     await expect(api.conformite.fixerCriteresAtypiques({ montantUsd: 1 })).rejects.toThrow("Droit manquant");

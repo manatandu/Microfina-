@@ -18,6 +18,10 @@ const CRITERES = [["montantUsd", "Montant d'un mouvement égal ou supérieur à 
   // P7 (confrontation du 21/11/2026 ; Instr. BCC 15, art. 36) : plusieurs opérations d'un client dans la journée, chacune sous ce montant, dont le total l'atteint
   ["fractionnementUsd", "Fractionnement : total de la journée d'un client, en opérations chacune plus petite, égal ou supérieur à (USD) :"]] as const;
 type Cle = (typeof CRITERES)[number][0];
+// Instr. BCC 15, art. 61, al. 3, et art. 63 : examen renforcé de l'opération conclue atypique ; libellés repris de l'examen renforcé des opérations en espèces
+const EXAMEN = [["origineFonds", "Origine des fonds"], ["destinationFonds", "Destination des fonds"], ["objet", "Objet de l'opération"],
+  ["acteurs", "Acteurs économiques de l'opération"]] as const;
+const VIDE = { conclusion: "", analyse: "", origineFonds: "", destinationFonds: "", objet: "", acteurs: "" };
 const usd = (v: number) => `${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
 
 export default function OperationsAtypiques({ jour }: { jour: string }) {
@@ -28,7 +32,7 @@ export default function OperationsAtypiques({ jour }: { jour: string }) {
   const { donnees, erreur } = useDonnees(() => (debut && fin ? api.conformite.atypiques(debut, fin, filtre) : Promise.resolve([])), [debut, fin, filtre, relu]);
   const { donnees: criteres } = useDonnees(() => api.conformite.criteresAtypiques(), [relu]);
   const [choisi, setChoisi] = useState<Alerte | null>(null);
-  const [f, setF] = useState({ conclusion: "", analyse: "" });
+  const [f, setF] = useState(VIDE);
   const [decl, setDecl] = useState({ date: "", reference: "" });
   const [saisie, setSaisie] = useState<Record<Cle, string> | null>(null);
   const [rapport, setRapport] = useState<Rapport | null>(null);
@@ -36,7 +40,7 @@ export default function OperationsAtypiques({ jour }: { jour: string }) {
   if (erreur) return <p role="alert" className="erreur-champ">{erreur}</p>;
   if (!donnees || !criteres) return <Chargement />;
   const aucunCritere = Object.values(criteres).every((v) => v === null);
-  const ouvrir = (x: Alerte) => { setChoisi(x); setF({ conclusion: "", analyse: "" }); setDecl({ date: "", reference: "" }); };
+  const ouvrir = (x: Alerte) => { setChoisi(x); setF(VIDE); setDecl({ date: "", reference: "" }); };
   const fermer = () => { setChoisi(null); setRelu((v) => v + 1); };
   const agir = (msg: string, appel: () => Promise<unknown>, apres: () => void) => setBoite({ type: "confirmation", message: msg, oui: async () => {
     try { await appel(); apres(); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
@@ -94,12 +98,15 @@ export default function OperationsAtypiques({ jour }: { jour: string }) {
             <div className="info-ligne"><dt>Montant</dt><dd className="chiffres">{choisi.sens === "C" ? "Crédit" : "Débit"} de {montant(choisi.montant, choisi.devise as Devise)} ({usd(choisi.montantUsd)})</dd></div>
             <div className="info-ligne"><dt>Critères</dt><dd>{choisi.criteres.join(" ; ")}</dd></div>
             {choisi.statut !== "a_analyser" && <div className="info-ligne"><dt>{STATUTS[choisi.statut]}</dt><dd>{choisi.analysePar}, le {fr(choisi.analyseLe)} : {choisi.analyse}</dd></div>}
+            {choisi.statut === "atypique" && EXAMEN.filter(([k]) => choisi[k]).map(([k, l]) => <div key={k} className="info-ligne"><dt>{l}</dt><dd>{choisi[k]}</dd></div>)}
           </dl>
           {choisi.statut === "a_analyser" && <fieldset className="pile cadre-champs">
             <legend>Analyse</legend>
             <Champ libelle="Justification économique et légitimité apparente : *">{(p) => <textarea {...p} className="saisie" rows={3} value={f.analyse} onChange={(e) => setF({ ...f, analyse: e.target.value })} />}</Champ>
             <Champ libelle="Conclusion : *">{(p) => <select {...p} className="saisie" value={f.conclusion} onChange={(e) => setF({ ...f, conclusion: e.target.value })}>
               <option value="" /><option value="justifiee">Justifiée</option><option value="atypique">Atypique</option></select>}</Champ>
+            {f.conclusion === "atypique" && EXAMEN.map(([k, l]) => <Champ key={k} libelle={k === "acteurs" ? `${l} :` : `${l} : *`}>{(p) =>
+              <textarea {...p} className="saisie" rows={2} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />}</Champ>)}
           </fieldset>}
           {choisi.statut === "atypique" && <fieldset className="pile cadre-champs">
             <legend>Déclaration de soupçon à la CENAREF</legend>
@@ -129,7 +136,7 @@ export default function OperationsAtypiques({ jour }: { jour: string }) {
   );
 }
 
-/** Instr. BCC 15, art. 36, 3e tiret : opérations considérées atypiques après analyse et critères retenus. Confidentiel. */
+/** Instr. BCC 15, art. 36, 3e tiret, et art. 62 : opérations considérées atypiques après analyse, critères retenus, modalités de l'opération et examen renforcé. Confidentiel. */
 function RapportAtypiques({ r }: { r: Rapport }) {
   const e = r.entete;
   return (
@@ -140,16 +147,19 @@ function RapportAtypiques({ r }: { r: Rapport }) {
         <div className="releve-logo">{e.logo ? <img src={e.logo} alt={e.nom} /> : <strong>{e.sigle || e.nom}</strong>}<span>{e.nom}</span></div>
       </header>
       <table className="releve-detail">
-        <thead><tr><th scope="col">Date</th><th scope="col">Client</th><th scope="col">Compte</th><th scope="col">Montant</th><th scope="col">Critères</th><th scope="col">Analyse</th><th scope="col">CENAREF</th></tr></thead>
+        <thead><tr><th scope="col">Date</th><th scope="col">Client</th><th scope="col">Compte</th><th scope="col">Mouvement</th><th scope="col">Montant</th><th scope="col">Critères</th>
+          <th scope="col">Analyse</th><th scope="col">Examen renforcé</th><th scope="col">CENAREF</th></tr></thead>
         <tbody>
-          {r.operations.length === 0 && <tr><td colSpan={7}>Aucune opération considérée atypique sur la période.</td></tr>}
+          {r.operations.length === 0 && <tr><td colSpan={9}>Aucune opération considérée atypique sur la période.</td></tr>}
           {r.operations.map((x) => (
             <tr key={x.cle}><td className="chiffres">{fr(x.date)}</td><td>{x.client} ({x.membre})</td><td className="chiffres">{x.compte}</td>
+              <td>{x.libelle}{x.piece ? `, pièce ${x.piece}` : ""} ({x.sens === "C" ? "Crédit" : "Débit"})</td>
               <td className="chiffres">{montant(x.montant, x.devise as Devise)}</td><td>{x.criteres.join(" ; ")}</td><td>{x.analyse} ({x.analysePar}, {fr(x.analyseLe)})</td>
+              <td>{EXAMEN.filter(([k]) => x[k]).map(([k, l]) => <div key={k}>{l} : {x[k]}</div>)}</td>
               <td>{x.declareLe ? `${fr(x.declareLe)}, ${x.reference}` : "Non déclarée"}</td></tr>))}
         </tbody>
       </table>
-      <p>Rapport établi en application de l'Instruction BCC n° 15, art. 36. Conservé dix ans (art. 48).</p>
+      <p>Rapport établi en application de l'Instruction BCC n° 15, art. 36 et 62. Conservé dix ans (art. 48).</p>
       <footer className="releve-pied">
         <strong>{e.nom.toUpperCase()}</strong>
         <span>{[e.adresse, e.commune, e.ville, e.pays].filter(Boolean).join(", ")}</span>

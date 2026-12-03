@@ -310,7 +310,8 @@ export interface LettreInactivite { id: number; compteId: number; derniereOperat
 export interface GelAvoirs { id: number; tiersId: number; source: "onu" | "conasafic" | "bcc" | "judiciaire"; decisionReference: string; decisionLe: string; motif: string;
   gelePar: number; geleLe: string; informeLe: string; referenceInformation: string; leveLe: string; referenceLevee: string; levePar: number | null }
 /** Écart E09 : analyse d'une alerte (Instr. BCC 15, art. 36) ; cle = « écriture:rang » */
-export interface AnalyseAtypique { cle: string; criteres: string[]; conclusion: "justifiee" | "atypique"; analyse: string; analysePar: number; analyseLe: string; declareLe: string; reference: string }
+export interface AnalyseAtypique { cle: string; criteres: string[]; conclusion: "justifiee" | "atypique"; analyse: string; analysePar: number; analyseLe: string; declareLe: string; reference: string;
+  origineFonds?: string; destinationFonds?: string; objet?: string; acteurs?: string }   // Instr. BCC 15, art. 61, al. 3, art. 62 et 63 : examen renforcé de l'opération conclue atypique
 /** Écart E08 : évaluation du profil de risque (Instr. BCC 15, art. 28) */
 export interface ProfilRisque { id: number; tiersId: number; niveau: "faible" | "moyen" | "eleve"; motif: string; evalueLe: string; evaluePar: number;
   admissionApprouveePar?: number; admissionApprouveeLe?: string }   // Instr. BCC 15, art. 33, al. 2 : admission du client à risque élevé

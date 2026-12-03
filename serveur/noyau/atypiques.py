@@ -116,7 +116,9 @@ def alertes(u: dict, du: str, au: str, statut: str = "a_analyser") -> list[dict]
              "client": titulaire(m["tiers_id"]), "compte": m["compte"], "devise": m["devise"], "sens": m["sens"], "montant": m["montant"], "montantUsd": round(usd, 2),
              "criteres": a["criteres"].split("\n") if a else motifs, "statut": a["conclusion"] if a else "a_analyser", "analyse": a["justification"] if a else "",
              "analysePar": nom_utilisateur(a["analyse_par"]) if a else "", "analyseLe": a["analyse_le"].isoformat() if a else "",
-             "declareLe": a["declare_le"].isoformat() if a and a["declare_le"] else "", "reference": (a["reference_cenaref"] or "") if a else ""}
+             "declareLe": a["declare_le"].isoformat() if a and a["declare_le"] else "", "reference": (a["reference_cenaref"] or "") if a else "",
+             "origineFonds": (a["origine_fonds"] or "") if a else "", "destinationFonds": (a["destination_fonds"] or "") if a else "",
+             "objet": (a["objet"] or "") if a else "", "acteurs": (a["acteurs"] or "") if a else ""}
         if statut == "" or v["statut"] == statut or (statut == "analysee" and v["statut"] != "a_analyser"):
             sortie.append(v)
     return sortie
@@ -141,12 +143,21 @@ def analyser(u: dict, d: dict) -> dict:
     manque = [n for v, n in ((conclusion in ("justifiee", "atypique"), "Conclusion"), (analyse, "Analyse")) if not v]
     if manque:
         raise ErreurMetier("À remplir (Instr. BCC 15, art. 35 et 36) : " + ", ".join(manque) + ".")
+    # Art. 61, al. 3, et art. 63 : l'opération conclue atypique passe à l'examen renforcé ; le rapport de l'art. 62 le reprend
+    examen = {k: (str(d.get(k) or "").strip() if conclusion == "atypique" else "") for k in ("origineFonds", "destinationFonds", "objet", "acteurs")}
+    manque = [n for k, n in (("origineFonds", "Origine des fonds"), ("destinationFonds", "Destination des fonds"), ("objet", "Objet de l'opération"))
+              if conclusion == "atypique" and not examen[k]]
+    if manque:
+        raise ErreurMetier("À remplir (Instr. BCC 15, art. 61 et 63) : " + ", ".join(manque) + ".")
     x = _alerte(u, d.get("cle"), jour)
     if x["statut"] != "a_analyser":
         raise ErreurMetier("Alerte déjà analysée.")
     e, r = (int(v) for v in x["cle"].split(":"))
-    executer("""insert into analyse_atypique (institution_id, ecriture_id, rang, criteres, conclusion, justification, analyse_par, analyse_le)
-                values (%s, %s, %s, %s, %s, %s, %s, %s)""", (u["institution_id"], e, r, "\n".join(x["criteres"]), conclusion, analyse, u["id"], jour))
+    executer("""insert into analyse_atypique (institution_id, ecriture_id, rang, criteres, conclusion, justification, analyse_par, analyse_le,
+                                              origine_fonds, destination_fonds, objet, acteurs)
+                values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+             (u["institution_id"], e, r, "\n".join(x["criteres"]), conclusion, analyse, u["id"], jour,
+              examen["origineFonds"] or None, examen["destinationFonds"] or None, examen["objet"] or None, examen["acteurs"] or None))
     return _alerte(u, x["cle"], jour)
 
 
@@ -171,6 +182,7 @@ def declarer(u: dict, d: dict) -> dict:
 
 
 def rapport(u: dict, du: str, au: str) -> dict:
-    """Art. 36, 3e tiret : rapport écrit des opérations considérées atypiques après analyse, avec leurs critères"""
+    """Art. 36, 3e tiret, et art. 62 : rapport écrit des opérations considérées atypiques après analyse, avec leurs critères,
+    le mouvement et l'examen renforcé"""
     from .releves import entete
     return {"entete": entete(u["institution_id"]), "du": du, "au": au, "operations": alertes(u, du, au, "atypique")}

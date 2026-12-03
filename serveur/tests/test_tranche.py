@@ -4003,18 +4003,27 @@ def test_operations_atypiques(clients, journee):
     assert agent.get("/api/conformite/atypiques" + P, **H).status_code == 403
     assert "Analyse" in clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique"}, **H).json()["message"]
     assert "Seule une opération conclue atypique" in clients["conf"].post("/api/conformite/atypiques/declarations", {"cle": al[0]["cle"], "date": "2026-11-05", "reference": "R"}, **H).json()["message"]
-    v = clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique", "analyse": "Dépôts fractionnés sans motif"}, **H).json()
-    assert (v["statut"], v["analysePar"]) == ("atypique", "Ruth Ngoy")
+    # Instr. BCC 15, art. 61, al. 3, et art. 63 : l'opération conclue atypique passe à l'examen renforcé (origine, destination, objet ; acteurs facultatifs)
+    m = clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique", "analyse": "Dépôts fractionnés sans motif", "objet": "Épargne"}, **H).json()["message"]
+    assert m == "À remplir (Instr. BCC 15, art. 61 et 63) : Origine des fonds, Destination des fonds."
+    examen = {"origineFonds": "Vente de marchandises, non justifiée", "destinationFonds": "Retrait annoncé en espèces", "objet": "Épargne"}
+    v = clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "atypique", "analyse": "Dépôts fractionnés sans motif", **examen}, **H).json()
+    assert (v["statut"], v["analysePar"], v["origineFonds"], v["acteurs"]) == ("atypique", "Ruth Ngoy", "Vente de marchandises, non justifiée", "")
     assert "déjà analysée" in clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": al[0]["cle"], "conclusion": "justifiee", "analyse": "x"}, **H).json()["message"]
     d = clients["conf"].post("/api/conformite/atypiques/declarations", {"cle": al[0]["cle"], "date": "2026-11-05", "reference": "CENAREF-DOS-03"}, **H).json()
     assert d["declareLe"] == "2026-11-05"
     r = clients["conf"].get("/api/conformite/atypiques/rapport" + P, **H).json()
     assert [x["reference"] for x in r["operations"]] == ["CENAREF-DOS-03"]
+    o = r["operations"][0]                                                                    # art. 62 : modalités de l'opération et examen renforcé
+    assert {k: o[k] for k in examen} == examen and o["libelle"] and o["sens"] in ("C", "D") and "piece" in o
     assert all(x["statut"] != "a_analyser" for x in clients["conf"].get("/api/conformite/atypiques" + P + "&statut=analysee", **H).json())
     # P7 : fractionnement (deux dépôts de 10 000 CDF, chacun sous 5 USD, 7 USD et plus au total) ; parts sociales surveillées aussi (Instr. BCC 15, art. 36)
     clients["conf"].post("/api/conformite/atypiques/criteres", {"fractionnementUsd": "5"}, **H)
     al = [x for x in clients["conf"].get("/api/conformite/atypiques" + P + "&statut=", **H).json() if x["compte"] == "0412-000318-02" and x["date"] == "2026-11-05"]
     assert al and all("Fractionnement" in " ".join(x["criteres"]) for x in al if x["statut"] == "a_analyser"), al
+    j = next(x for x in al if x["statut"] == "a_analyser")                                   # conclusion « justifiée » : pas d'examen renforcé
+    v = clients["conf"].post("/api/conformite/atypiques/analyses", {"cle": j["cle"], "conclusion": "justifiee", "analyse": "Recettes de la boutique", "origineFonds": "x"}, **H).json()
+    assert (v["statut"], v["origineFonds"], v["objet"]) == ("justifiee", "", "")
     clients["conf"].post("/api/conformite/atypiques/criteres", {"montantUsd": "0.01"}, **H)
     assert caisse.post("/api/guichet/parts", {"cle": cle(), "tiersId": T("0412-000318"), "sens": "achat", "nombre": 1, "coupures": {"1000": 4}}, **H).status_code == 200
     assert any(x["compte"] == "Parts sociales" for x in clients["conf"].get("/api/conformite/atypiques" + P + "&statut=", **H).json())
