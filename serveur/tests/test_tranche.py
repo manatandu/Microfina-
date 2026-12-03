@@ -2110,8 +2110,8 @@ def infos_credit(chef, k) -> dict:
     return {"objetId": objet_credit(chef), "compteEpargneId": ident("select id from compte_depot where tiers_id = %s and statut = 'ouvert' and devise = 'CDF' order by numero limit 1", (k,))}
 
 
-def demande_verifiee(clients, produit=None):
-    """Produit, demande complète de Kalala (1 000 000 CDF sur 12 mois), vérifiée par le responsable crédit"""
+def demande_verifiee(clients, produit=None, infos=None):
+    """Produit, demande complète de Kalala (1 000 000 CDF sur 12 mois), vérifiée par le responsable crédit ; infos : champs de la demande en plus"""
     chef, agent = clients["chef"], clients["agent"]
     pid = chef.post("/api/produits-credit", produit or PRODUIT, **H).json()["produits"][0]["id"]
     ctx = agent.get("/api/credit/dossiers/contexte", **H).json()
@@ -2119,7 +2119,7 @@ def demande_verifiee(clients, produit=None):
     k = T("0412-000318")
     e = {"nbHommes": 0, "nbFemmes": 1, "montantHommes": 0, "montantFemmes": 100000000, "nbGroupes": 0}
     x = agent.post("/api/credit/dossiers", {"produitId": pid, "tiersId": k, "duree": 12, "provinceId": pr, "villeId": vi, **e, "ressaisie": e, "consentementLe": "2026-11-01",
-                                            "consentementRef": "CR-1", **infos_credit(chef, k)}, **H)
+                                            "consentementRef": "CR-1", **infos_credit(chef, k), **(infos or {})}, **H)
     assert x.status_code == 200, x.content
     v = clients["resp"].post(f"/api/credit/dossiers/{x.json()['id']}/controle", VERIF, **H)
     assert v.status_code == 200, v.content
@@ -2128,9 +2128,9 @@ def demande_verifiee(clients, produit=None):
     return pid, x.json()["id"], k
 
 
-def credit_approuve(clients, produit=None):
+def credit_approuve(clients, produit=None, infos=None):
     """Demande vérifiée puis décidée par la commission : le crédit naît à la décision (plan 6.1)"""
-    pid, did, k = demande_verifiee(clients, produit)
+    pid, did, k = demande_verifiee(clients, produit, infos)
     a = clients["chef"].post(f"/api/credit/dossiers/{did}/approbation", {"montantApprouve": 100000000, **DECISION}, **H)
     assert a.status_code == 200, a.content
     return pid, did, k
@@ -2144,9 +2144,9 @@ def objet_credit(chef) -> int:
     return ident("select id from credit_objet where libelle = 'Achat de marchandises'")
 
 
-def credit_mis_en_place(clients, produit=None) -> int:
+def credit_mis_en_place(clients, produit=None, infos=None) -> int:
     """Crédit de Kalala né à la décision, en attente du visa du service financier (plan 6.1)"""
-    _, did, _ = credit_approuve(clients, produit)
+    _, did, _ = credit_approuve(clients, produit, infos)
     return ident("select id from credit where demande_id = %s", (did,))
 
 
@@ -2225,10 +2225,10 @@ def test_appel_au_conseil(clients, journee):
     assert clients["cc"].post(f"/api/credit/visas/{r['creditId']}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
 
 
-def credit_vise(clients, produit=None) -> int:
+def credit_vise(clients, produit=None, infos=None) -> int:
     """Crédit de Kalala vérifié, décidé (plan 6.1) et visé par le service financier : prêt au déblocage"""
     chef, compta = clients["chef"], clients["compta"]
-    cid = credit_mis_en_place(clients, produit)
+    cid = credit_mis_en_place(clients, produit, infos)
     # le service financier : le chef comptable ; ni le chef, qui a décidé, ni le comptable, qui débloque, ne vise (Instr. BCC 008, art. 66 ; registre T271)
     assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
     return cid
@@ -2311,6 +2311,37 @@ def test_frais_garanties_hors_teg(clients, journee):
     assert c["tegR"] > a["tegR"]                                          # les frais de dossier, eux, entrent dans le TEG
     k = chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()
     assert (k["retenues"]["total"], k["retenues"]["fraisHorsTeg"], k["credit"]["tegR"]) == (3000000, 1000000, a["tegR"])
+
+
+def test_fonds_solidarite_membre_depose(clients, journee):
+    """V021-6, V021-12 : le fonds de solidarité rendu au membre est une épargne forcée : l'emprunteur le dépose d'abord, il n'est pas déduit du
+    prêt et reste bloqué en garantie ; fonds et épargne obligatoire sur le même compte, le disponible exigé est la somme (Instr. BCC 40, art. 10
+    et 19 ; Instr. BCC 38, art. 9 ; registre T353)"""
+    from noyau.bd import executer
+    from noyau.depots_terme import disponible
+    caisse, chef = clients["caisse"], clients["chef"]
+    k = T("0412-000318")
+    cpt = ident("select id from compte_depot where tiers_id = %s and statut = 'ouvert' and devise = 'CDF' order by numero limit 1", (k,))
+    num = ident("select numero from compte_depot where id = %s", (cpt,))
+    P = {**PRODUIT, "solidariteNature": "Taux", "solidariteValeur": 1, "solidariteDestination": "membre"}
+    cid = credit_vise(clients, P, {"compteSolidariteId": cpt})
+    r = caisse.get(f"/api/credit/deblocage/{cid}", **H).json()["retenues"]
+    assert (r["fondsSolidarite"], r["fondsCommun"], r["compteFonds"], r["total"], r["net"]) == (1000000, False, num, 1000000, 99000000)   # frais seuls
+    # disponible de 105 000 CDF : l'épargne (100 000) y tient, pas l'épargne et le fonds (110 000)
+    executer("insert into blocage (compte_id, montant, motif, pose_par) values (%s, %s, 'Essai', (select id from utilisateur where login = 'jpmukendi'))",
+             (cpt, disponible(cpt, "CDF") - 10500000))
+    cp, _ = billets(caisse.get(f"/api/caisses/{journee[1]['id']}/theorique?devise=CDF", **H).json(), 99000000)
+    o = caisse.post(f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp}, **H)
+    assert o.status_code == 422 and o.json()["message"] == (f"Fonds de solidarité : l'emprunteur dépose d'abord 10 000 CDF sur le compte {num}, en plus de "
+                                                            "l'épargne obligatoire ; il n'est pas retenu sur le prêt (Instr. BCC 40, art. 10 et 19).")
+    executer("update blocage set montant = montant - 500000 where compte_id = %s and motif = 'Essai'", (cpt,))     # 110 000 disponibles
+    o = caisse.post(f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp}, **H)
+    assert o.status_code == 200 and o.json()["montant"] == 99000000, o.content
+    assert sorted(lignes_bd("select montant from blocage where garantie_de = %s", (cid,))) == [(1000000,), (10000000,)]
+    assert ident("""select count(*) from ligne_ecriture l join credit c on c.ecriture_deblocage_id = l.ecriture_id where c.id = %s and l.contrat_ref = %s""",
+                 (cid, f"depot:{cpt}")) == 0                                  # rien n'est versé au compte du membre sur le prêt
+    k2 = chef.get(f"/api/credit/credits/{cid}/contrat", **H).json()["retenues"]
+    assert (k2["fondsCommun"], k2["compteFonds"], k2["net"]) == (False, num, 99000000)
 
 
 def par_la_file(clients, r):

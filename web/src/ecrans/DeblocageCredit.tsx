@@ -58,7 +58,7 @@ function Retenues({ d }: { d: Detail }) {
       <dl className="infos">
         <div className="info-ligne"><dt>Assurance</dt><dd className="chiffres">{montant(r.assurance, dv)}</dd></div>
         <div className="info-ligne"><dt>Épargne obligatoire, déposée et bloquée (non retenue)</dt><dd className="chiffres">{montant(r.epargneObligatoire, dv)}</dd></div>
-        <div className="info-ligne"><dt>Fonds de solidarité</dt><dd className="chiffres">{montant(r.fondsSolidarite, dv)}</dd></div>
+        <div className="info-ligne"><dt>{r.fondsSolidarite && !r.fondsCommun ? "Fonds de solidarité, déposé et bloqué (non retenu)" : "Fonds de solidarité"}</dt><dd className="chiffres">{montant(r.fondsSolidarite, dv)}</dd></div>
         <div className="info-ligne"><dt>Montant remis</dt><dd className="chiffres"><strong>{montant(r.net, dv)}</strong></dd></div>
       </dl>
       <p className="montant-lettres">{montantEnLettres(r.net, dv)}</p>
@@ -141,7 +141,7 @@ export function DeblocageGuichet() {
           </div>
         </div>
         <Textes sources={["Manuel Microfina++, p. 86 : sélectionner le crédit à décaisser, Débloquer ; visualiser l'échéancier et le contrat de prêt ; capture p. 87. L'étape « Encaisser frais », qui n'écrivait rien, disparaît (plan d'allègement, point 4.7)",
-          "Registre CR-6 : frais, assurance, épargne obligatoire et fonds de solidarité retenus sur le prêt ; l'épargne obligatoire est bloquée en garantie (Instr. BCC 38, art. 9)",
+          "Registre CR-6 : frais, assurance et fonds de solidarité mis en commun retenus sur le prêt ; l'épargne obligatoire et le fonds de solidarité rendu au membre, déposés, sont bloqués en garantie (Instr. BCC 38, art. 9 ; Instr. BCC 40, art. 10 et 19 ; registre T353)",
           "Registre S75-1 : échéance d'un jour non ouvré reportée au premier jour ouvré ; CR-10 : octroi à déclarer à la Centrale des risques (Instr. BCC 05, art. 10) ; billetage (S75-5)"]} />
       </Formulaire>
       <Fiche titre="Reçu" ouverte={fiche === "recu"} fermer={() => setFiche("")}>{fait && <Recu id={fait.id} onNouveau={() => { setFiche(""); effacer(); }} />}</Fiche>

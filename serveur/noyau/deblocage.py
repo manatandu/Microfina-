@@ -89,10 +89,14 @@ def frais_du(c: dict) -> list[dict]:
 def retenues(c: dict) -> dict:
     fr = frais_du(c)
     # L'épargne obligatoire n'est pas retenue sur le prêt : l'emprunteur la dépose, elle est bloquée au déblocage (Instr. BCC 40, art. 10 ;
-    # Instr. BCC 38, art. 9 ; registre T136)
-    total = sum(x["montant"] for x in fr) + c["assurance"] + c["fonds_solidarite"]
+    # Instr. BCC 38, art. 9 ; registre T136). Le fonds de solidarité rendu au membre, épargne forcée, suit la même règle (Instr. BCC 40, art. 10
+    # et 19 ; registre T353) ; mis en commun, il est retenu et porté au compte 172 (registre T143)
+    commun = bool(c["fonds_solidarite"]) and not c["compte_solidarite_id"]
+    total = sum(x["montant"] for x in fr) + c["assurance"] + (c["fonds_solidarite"] if commun else 0)
+    compte_fonds = valeur("select numero from compte_depot where id = %s", (c["compte_solidarite_id"],)) if c["fonds_solidarite"] and c["compte_solidarite_id"] else ""
     from .simulation_credit import FRAIS_GARANTIES                      # retenus, hors du TEG (Instr. BCC 38, art. 10, al. 2 ; registre T352)
-    return {"frais": fr, "fraisHorsTeg": sum(x["montant"] for x in fr if x["libelle"] in FRAIS_GARANTIES), "assurance": c["assurance"], "epargneObligatoire": c["epargne_obligatoire"], "fondsSolidarite": c["fonds_solidarite"],
+    return {"frais": fr, "fraisHorsTeg": sum(x["montant"] for x in fr if x["libelle"] in FRAIS_GARANTIES), "assurance": c["assurance"],
+            "epargneObligatoire": c["epargne_obligatoire"], "fondsSolidarite": c["fonds_solidarite"], "fondsCommun": commun, "compteFonds": compte_fonds or "",
             "total": total, "net": c["montant"] - total}
 
 
@@ -153,19 +157,23 @@ def ecriture(u, c: dict, d: date, contrepartie: dict, journal: str, cle: str) ->
         if not ca:
             raise ErreurMetier("L'assureur n'a pas de compte (Paramétrage > Crédit > Assureur crédit).")
         l.append({"compte": ca, "sens": "C", "devise": dv, "montant": c["assurance"]})
-    from .services import compte_du_produit
     if c["epargne_obligatoire"]:                     # déposée d'abord par l'emprunteur (Instr. BCC 40, art. 10 ; registre T136)
         from .depots_terme import disponible
         if not c["compte_epargne_id"] or disponible(c["compte_epargne_id"], dv) < c["epargne_obligatoire"]:
             num = valeur("select numero from compte_depot where id = %s", (c["compte_epargne_id"],)) or ""
             raise ErreurMetier(f"Épargne obligatoire : l'emprunteur dépose d'abord {c['epargne_obligatoire'] / 100:,.2f} {dv}".replace(",", " ").replace(".", ",")
                                + (f" sur le compte {num}" if num else "") + " ; elle n'est pas retenue sur le prêt (Instr. BCC 40, art. 10).")
-    for cid_, m in ((c["compte_solidarite_id"], c["fonds_solidarite"]),):
-        if m and not cid_:     # registre T143 : fonds mis en commun, au compte 172 du produit (PCCI, compte 17)
-            l.append({"compte": fonds_commun(c), "sens": "C", "devise": dv, "montant": m})
-        elif m:
-            p = une("""select p.famille, p.compte_lie from compte_depot cd join produit_epargne p on p.id = cd.produit_id where cd.id = %s""", (cid_,))
-            l.append({"compte": compte_du_produit(p), "contrat": f"depot:{cid_}", "sens": "C", "devise": dv, "montant": m})
+    if c["fonds_solidarite"] and c["compte_solidarite_id"]:          # rendu au membre : déposé d'abord, comme l'épargne obligatoire, puis bloqué
+        from .depots_terme import disponible                          # (Instr. BCC 40, art. 10 et 19 ; registre T353)
+        from .services import montant_lisible
+        meme = bool(c["epargne_obligatoire"]) and c["compte_solidarite_id"] == c["compte_epargne_id"]
+        if disponible(c["compte_solidarite_id"], dv) < c["fonds_solidarite"] + (c["epargne_obligatoire"] if meme else 0):
+            num = valeur("select numero from compte_depot where id = %s", (c["compte_solidarite_id"],)) or ""
+            plus = ", en plus de l'épargne obligatoire" if meme else ""
+            raise ErreurMetier(f"Fonds de solidarité : l'emprunteur dépose d'abord {montant_lisible(c['fonds_solidarite'], dv)} sur le compte {num}{plus} ; "
+                               f"il n'est pas retenu sur le prêt (Instr. BCC 40, art. 10 et 19).")
+    elif c["fonds_solidarite"]:      # registre T143 : fonds mis en commun, retenu, au compte 172 du produit (PCCI, compte 17)
+        l.append({"compte": fonds_commun(c), "sens": "C", "devise": dv, "montant": c["fonds_solidarite"]})
     if r["net"] <= 0:
         raise ErreurMetier("Les retenues dépassent le montant du prêt.")
     eid = poster(u, journal=journal, journee_id=journee_courante(u)["id"], libelle=f"Déblocage du crédit {c['numero']}",

@@ -4566,8 +4566,13 @@ function separerCredit(uid: number, tache: TacheCredit, demandeId: number | null
 const fraisDuCredit = (c: CreditPret) => c.fraisDetail ?? ((E.produitsCredit.find((p) => p.id === c.produitId)?.frais ?? []) as FraisProduit[])
   .map((f) => ({ libelle: f.typeFrais, compte: f.compte, montant: chargeCredit(f.nature, f.valeur, c.montant) }));
 const retenuesCredit = (c: CreditPret) => { const frais = fraisDuCredit(c);
-  const total = frais.reduce((s, x) => s + x.montant, 0) + c.assurance + c.fondsSolidarite;   // épargne obligatoire déposée, non retenue (Instr. BCC 40, art. 10 ; T136)
-  return { frais, fraisHorsTeg: fraisHorsTegDe(frais), assurance: c.assurance, epargneObligatoire: c.epargneObligatoire, fondsSolidarite: c.fondsSolidarite, total, net: c.montant - total }; };
+  // Épargne obligatoire déposée, non retenue (Instr. BCC 40, art. 10 ; T136) ; le fonds de solidarité rendu au membre, épargne forcée, de même
+  // (Instr. BCC 40, art. 10 et 19 ; registre T353) ; mis en commun, il est retenu et porté au compte 172 (T143). Comme le serveur (deblocage.retenues).
+  const fondsCommun = !!c.fondsSolidarite && !c.compteSolidariteId;
+  const total = frais.reduce((s, x) => s + x.montant, 0) + c.assurance + (fondsCommun ? c.fondsSolidarite : 0);
+  const compteFonds = c.fondsSolidarite && c.compteSolidariteId ? E.comptes.find((x) => x.id === c.compteSolidariteId)?.numero ?? "" : "";
+  return { frais, fraisHorsTeg: fraisHorsTegDe(frais), assurance: c.assurance, epargneObligatoire: c.epargneObligatoire, fondsSolidarite: c.fondsSolidarite, fondsCommun, compteFonds,
+    total, net: c.montant - total }; };
 const echeancierRecale = (c: CreditPret, d: string) => { const nd = Math.round(c.differe * Number(periodicitePlan(c.periodicite)!.denominateur) / 12);
   return c.echeancier.map((e) => ({ ...e, date: jourOuvre(dateRangPlan(d, c.periodicite, nd + e.rang)) })); };
 const jourDeblocage = () => { const j = journees.courante(); if (!j || j.statut !== "ouverte") throw new ErreurMetier("Aucune journée ouverte (Administration > Journée)."); return j; };
@@ -4587,10 +4592,12 @@ function ecritureDeblocage(c: CreditPret, contrepartie: { compte: string; contra
     const dispo = ce ? soldeContrat(`depot:${ce.id}`, ce.devise, "C") - bloqueDe(ce) - sortiesEnAttente(ce) : 0;
     if (!ce || dispo < c.epargneObligatoire) throw new ErreurMetier(`Épargne obligatoire : l'emprunteur dépose d'abord ${montantLisible(c.epargneObligatoire, dv)}${ce ? ` sur le compte ${ce.numero}` : ""} ; elle n'est pas retenue sur le prêt (Instr. BCC 40, art. 10).`);
   }
-  for (const [cid, m] of [[c.compteSolidariteId, c.fondsSolidarite]] as [number | null, number][]) if (m && cid) {
-    const cp = E.comptes.find((x) => x.id === cid)!;
-    l.push({ compte: cp.pcci, contrat: `depot:${cid}`, sens: "C", devise: dv, montant: m, montantCdf: cdf(m, dv) });
-  } else if (m) l.push({ compte: fondsCommun(c), sens: "C", devise: dv, montant: m, montantCdf: cdf(m, dv) });   // registre T143 : fonds mis en commun
+  if (c.fondsSolidarite && c.compteSolidariteId) {   // rendu au membre : déposé d'abord, comme l'épargne obligatoire, puis bloqué (Instr. BCC 40, art. 10 et 19 ; registre T353)
+    const cs = E.comptes.find((x) => x.id === c.compteSolidariteId)!, meme = !!c.epargneObligatoire && c.compteSolidariteId === c.compteEpargneId;
+    const dispo = soldeContrat(`depot:${cs.id}`, cs.devise, "C") - bloqueDe(cs) - sortiesEnAttente(cs);
+    if (dispo < c.fondsSolidarite + (meme ? c.epargneObligatoire : 0))
+      throw new ErreurMetier(`Fonds de solidarité : l'emprunteur dépose d'abord ${montantLisible(c.fondsSolidarite, dv)} sur le compte ${cs.numero}${meme ? ", en plus de l'épargne obligatoire" : ""} ; il n'est pas retenu sur le prêt (Instr. BCC 40, art. 10 et 19).`);
+  } else if (c.fondsSolidarite) l.push({ compte: fondsCommun(c), sens: "C", devise: dv, montant: c.fondsSolidarite, montantCdf: cdf(c.fondsSolidarite, dv) });   // registre T143 : fonds mis en commun, retenu
   return poster({ evenement: "deblocage_credit", journal, journeeId: j.id, libelle: `Déblocage du crédit ${c.numero}`, piece: piece(journal), saisiPar, validePar: saisiPar, lignes: l });
 }
 /** Registre T143 : le compte de l'institution sous 172 « Fonds de garantie mutuels » qui reçoit le fonds de solidarité mis en commun (comme le serveur) */

@@ -71,7 +71,7 @@ function arreterFondsPropres(dateArrete: string, montant: number) {
   _etat().fondsPropres = [..._etat().fondsPropres.filter((f) => f.dateArrete !== dateArrete), { dateArrete, montant, saisiPar: 2 }];
 }
 /** Journée ouverte, demande complète de Kalala (1 000 000 CDF sur 12 mois), vérifiée par la responsable crédit */
-async function demandeVerifiee(produit: Record<string, unknown> = PRODUIT_CREDIT) {
+async function demandeVerifiee(produit: Record<string, unknown> = PRODUIT_CREDIT, infos: Record<string, unknown> = {}) {
   await journeeOuverte();
   await connecter("jpmukendi");
   const pid = (await api.produitsCredit.enregistrer(produit)).produits[0]!.id;
@@ -82,14 +82,14 @@ async function demandeVerifiee(produit: Record<string, unknown> = PRODUIT_CREDIT
   const ctx = await api.dossiers.contexte();
   const pr = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, vi = ctx.villes.find((x) => x.provinceId === pr)!.id;
   const e = { nbHommes: 0, nbFemmes: 1, montantHommes: 0, montantFemmes: 100000000, nbGroupes: 0 };
-  const x = await api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1", ...(await infosCredit(objet)) });
+  const x = await api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1", ...(await infosCredit(objet)), ...infos });
   await connecter("stshibanda");   // la responsable crédit vérifie, le chef décide (Instr. BCC 008, art. 66 ; registre CR-28)
   await api.dossiers.controler(x.id, VERIF);
   return x.id;
 }
 /** Demande vérifiée puis décidée : le crédit naît à la décision et attend le visa du service financier (plan 6.1) */
-async function creditMisEnPlace(produit: Record<string, unknown> = PRODUIT_CREDIT) {
-  const did = await demandeVerifiee(produit);
+async function creditMisEnPlace(produit: Record<string, unknown> = PRODUIT_CREDIT, infos: Record<string, unknown> = {}) {
+  const did = await demandeVerifiee(produit, infos);
   await connecter("jpmukendi");
   return (await api.dossiers.approuver(did, { montantApprouve: 100000000, ...DECISION })).creditId!;
 }
@@ -2968,8 +2968,8 @@ describe("journée de guichet", () => {
   });
 
   /** Crédit mis en place puis visé aux trois niveaux (S90) : prêt au déblocage */
-  async function creditVise(produit: Record<string, unknown> = PRODUIT_CREDIT) {
-    const cid = await creditMisEnPlace(produit);
+  async function creditVise(produit: Record<string, unknown> = PRODUIT_CREDIT, infos: Record<string, unknown> = {}) {
+    const cid = await creditMisEnPlace(produit, infos);
     await connecter("lkabeya");   // le service financier autorise, comme la décision ; le comptable, qui débloque, ne vise pas (Instr. BCC 008, art. 66)
     await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" });
     return cid;
@@ -3035,6 +3035,29 @@ describe("journée de guichet", () => {
     expect(c.tegR! > a.tegR!).toBe(true);   // les frais de dossier, eux, entrent dans le TEG
     const k = await api.deblocage.contrat(cid);
     expect([k.retenues.total, k.retenues.fraisHorsTeg, k.credit.tegR]).toEqual([3000000, 1000000, a.tegR]);
+  });
+  it("V021-6, V021-12 : fonds de solidarité rendu au membre déposé d'abord, non déduit, bloqué ; même compte que l'épargne : la somme (Instr. BCC 40, art. 10 et 19 ; registre T353), comme le serveur", async () => {
+    const cpt = _etat().comptes.filter((c) => c.tiersId === 1 && !c.closLe && c.devise === "CDF").sort((a, b) => a.numero.localeCompare(b.numero))[0]!;
+    const cid = await creditVise({ ...PRODUIT_CREDIT, solidariteNature: "Taux", solidariteValeur: 1, solidariteDestination: "membre" }, { compteSolidariteId: cpt.id });
+    await connecter("engalula");
+    const r = (await api.deblocage.detail(cid)).retenues;
+    expect([r.fondsSolidarite, r.fondsCommun, r.compteFonds, r.total, r.net]).toEqual([1000000, false, cpt.numero, 1000000, 99000000]);   // frais seuls
+    const dispo = (await api.tiers.comptes(1)).find((x) => x.id === cpt.id)!.disponible;
+    expect(dispo).toBeGreaterThan(11000000);
+    const essai = { id: 9999, compteId: cpt.id, montant: dispo - 10500000, motif: "Essai", debut: "2026-11-05", posePar: 2, fin: "", levePar: null, motifLevee: "", garantieDe: null };
+    _etat().blocages.push(essai);   // 105 000 CDF disponibles : l'épargne (100 000) y tient, pas l'épargne et le fonds (110 000)
+    const s = (await api.caisses.duCaissier())!, stock = await api.caisses.theorique(s.id, "CDF");
+    const cp: Comptage = {}; let reste = 990000;
+    for (const v of Object.keys(stock).map(Number).sort((a, b) => b - a)) { const n = Math.min(stock[v] ?? 0, Math.floor(reste / v)); if (n) { cp[v] = n; reste -= n * v; } }
+    await expect(api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: cp })).rejects.toThrow(`Fonds de solidarité : l'emprunteur dépose d'abord 10 000 CDF sur le compte ${cpt.numero}, en plus de l'épargne obligatoire ; il n'est pas retenu sur le prêt (Instr. BCC 40, art. 10 et 19).`);
+    essai.montant -= 500000;   // 110 000 disponibles
+    const o = await api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: cp });
+    expect(o.montant).toBe(99000000);
+    expect(_etat().blocages.filter((b) => b.garantieDe === cid).map((b) => b.montant ?? 0).sort((a, b) => a - b)).toEqual([1000000, 10000000]);
+    const c = _etat().credits.find((x) => x.id === cid)!, e = _etat().ecritures.find((x) => x.id === c.ecritureDeblocageId)!;
+    expect(e.lignes.filter((l) => l.contrat === `depot:${cpt.id}`)).toEqual([]);   // rien n'est versé au compte du membre sur le prêt
+    const kk = await api.deblocage.contrat(cid);
+    expect([kk.retenues.fondsCommun, kk.retenues.compteFonds, kk.retenues.net]).toEqual([false, cpt.numero, 99000000]);
   });
   it("fonds de solidarité mis en commun (plan d'allègement, point 10.4 ; registre T143) : au compte 172 de l'institution, sans compte du membre ni blocage, comme le serveur", async () => {
     await connecter("jpmukendi");
