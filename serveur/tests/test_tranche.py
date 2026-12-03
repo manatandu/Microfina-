@@ -2651,6 +2651,39 @@ def test_nantissement_materiel(clients, journee):
     assert clients["caisse"].post(route, b, **H).status_code == 403
 
 
+def test_hypotheque(clients, journee):
+    """V046-10 : hypothèque enregistrée sur le crédit qu'elle couvre (PCCI § 10.8), avec son inscription (Instr. BCC 34, tableau, V.7) ; engagement de garantie
+    reçu au hors bilan (0112/091) comme la caution ; rapport ; libération (registre T347)"""
+    agent = clients["agent"]
+    cid = credit_debloque(clients, journee)
+    def refus(route, corps):
+        r = agent.post(route, corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
+    route = f"/api/credit/garanties/{cid}/hypotheque"
+    b = {"description": "Parcelle, avenue Kasa-Vubu", "montant": 30000000, "inscriptionNumero": "HY-0012", "inscritLe": "2026-11-02"}
+    assert "N° d'inscription" in refus(route, {**b, "inscriptionNumero": " "})
+    assert "Date d'inscription" in refus(route, {**b, "inscritLe": ""})
+    assert "pas après la journée ouverte" in refus(route, {**b, "inscritLe": "2099-01-01"})
+    assert "Montant garanti" in refus(route, {**b, "montant": 0})
+    assert "Description du bien" in refus(route, {**b, "description": ""})
+    hb = """select coalesce(sum(case when l.sens = 'C' then l.montant_devise else -l.montant_devise end), 0) from ligne_ecriture l join compte c on c.id = l.compte_id
+            where c.numero like '0112%%'"""
+    avant = ident(hb)
+    r = agent.post(route, b, **H)
+    assert r.status_code == 200, r.content
+    s = r.json()
+    assert (s["total"], s["piece"] != "", ident(hb) - avant) == (30000000, True, 30000000)
+    h = next(x for x in agent.get(f"/api/credit/garanties/{cid}/ensemble", **H).json()["garanties"] if x["nature"] == "hypotheque")
+    assert (h["libelle"], h["compte"], h["ajoute"], h["reste"], h["inscriptionNumero"]) == ("Hypothèque", "Parcelle, avenue Kasa-Vubu", 30000000, 30000000, "HY-0012")
+    l = agent.get("/api/credit/garanties-rapport", {"type": "hypotheque", "du": "2026-11-01", "au": "2026-11-05"}, **H).json()
+    assert [(x["compte"], x["ajoute"]) for x in l] == [("HY-0012", 30000000)]
+    r = agent.post(f"/api/credit/garanties/liberation/{h['id']}", {"montant": 30000000}, **H)
+    assert r.status_code == 200, r.content
+    assert ident(hb) - avant == 0
+    assert next(x for x in agent.get(f"/api/credit/garanties/{cid}/ensemble", **H).json()["garanties"] if x["nature"] == "hypotheque")["reste"] == 0
+    assert balance_equilibree(agent)
+    assert clients["caisse"].post(route, b, **H).status_code == 403
+
+
 def test_consulter_pret(clients, journee):
     """S95 (p. 118 et 119) : situation du crédit et champs de la capture (registre S95-1 à S95-3)"""
     agent = clients["agent"]
@@ -5800,7 +5833,7 @@ def test_hors_bilan_cloture(clients, journee):
     from noyau import decouverts as dc
     from noyau.bd import executer, une
     compta, chef, agent = clients["compta"], clients["chef"], clients["agent"]
-    A, q, ctl = "/api/autres", {"exercice": 2026, "mois": 11}, "Cautions reçues au plus égales au restant dû"
+    A, q, ctl = "/api/autres", {"exercice": 2026, "mois": 11}, "Cautions et hypothèques reçues au plus égales au restant dû"
     cid = credit_mis_en_place(clients)                                                   # pas encore débloqué : restant dû nul
     r = agent.post(f"/api/credit/garanties/{cid}/ajout", {"type": "caution", "cautionId": T("0412-000319"), "compteId": C("0412-000319-02"), "montant": 1000000}, **H)
     assert r.status_code == 200, r.content

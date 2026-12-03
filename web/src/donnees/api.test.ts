@@ -3417,6 +3417,25 @@ describe("journée de guichet", () => {
     await api.garanties.libererMateriel(n.id, {});
     await expect(api.garanties.renouvelerMateriel(n.id, { inscriptionNumero: "NM-0043", inscriptionLe: j })).rejects.toThrow("déjà libéré");
   });
+  it("hypothèque sur le crédit qu'elle couvre (PCCI § 10.8 ; Instr. BCC 34, tableau, V.7 ; registre T347) : inscription, hors bilan, rapport, libération", async () => {
+    const cid = await creditDebloque();
+    await connecter("bkasongo");
+    const E = _etat(), j = (await api.journees.courante())!.date;
+    const hb = () => E.ecritures.flatMap((e) => e.lignes).filter((l) => l.compte.startsWith("0112")).reduce((t, l) => t + (l.sens === "C" ? l.montant : -l.montant), 0), avant = hb();
+    const b = { description: "Parcelle, avenue Kasa-Vubu", montant: 30000000, inscriptionNumero: "HY-0012", inscritLe: j };
+    await expect(api.garanties.ajouterHypotheque(cid, { ...b, inscriptionNumero: " " })).rejects.toThrow("N° d'inscription");
+    await expect(api.garanties.ajouterHypotheque(cid, { ...b, inscritLe: "" })).rejects.toThrow("Date d'inscription");
+    await expect(api.garanties.ajouterHypotheque(cid, { ...b, inscritLe: "2099-01-01" })).rejects.toThrow("pas après la journée ouverte");
+    await expect(api.garanties.ajouterHypotheque(cid, { ...b, montant: 0 })).rejects.toThrow("Montant garanti");
+    await expect(api.garanties.ajouterHypotheque(cid, { ...b, description: "" })).rejects.toThrow("Description du bien");
+    const s = await api.garanties.ajouterHypotheque(cid, b);
+    expect([s.total, s.piece !== "", hb() - avant]).toEqual([30000000, true, 30000000]);   // comme le serveur
+    const h = (await api.garanties.ensemble(cid)).garanties.find((x) => x.nature === "hypotheque")!;
+    expect([h.libelle, h.compte, h.ajoute, h.reste, h.inscriptionNumero]).toEqual(["Hypothèque", "Parcelle, avenue Kasa-Vubu", 30000000, 30000000, "HY-0012"]);
+    expect((await api.garanties.rapport("hypotheque", j, j)).map((x) => [x.compte, x.ajoute])).toEqual([["HY-0012", 30000000]]);
+    await api.garanties.liberer(h.id!, { montant: 30000000 });
+    expect([(await api.garanties.ensemble(cid)).garanties.find((x) => x.nature === "hypotheque")!.reste, hb() - avant]).toEqual([0, 0]);
+  });
   it("caution et nantissement (S94, p. 116 à 118) : blocage chez la caution, hors bilan 0112/091, dépôt de garantie, libération partielle et totale, rapport", async () => {
     const cid = await creditDebloque();
     await connecter("bkasongo");
@@ -4497,7 +4516,7 @@ describe("journée de guichet", () => {
     await connecter("jpmukendi"); await api.journees.ouvrir("2026-12-01");
     E.coursListe.push({ id: 999, devise: "USD", jour: "2026-11-30", cours: 2900 } as (typeof E.coursListe)[number]);
     await connecter("plumbala");
-    const q = { exercice: 2026, mois: 11 }, ctl = "Cautions reçues au plus égales au restant dû";
+    const q = { exercice: 2026, mois: 11 }, ctl = "Cautions et hypothèques reçues au plus égales au restant dû";
     const v = await api.finPeriode.apercuCloture(q);
     expect(v.mois!.controles.find((x) => x.libelle === ctl)).toMatchObject({ ok: false, bloquant: true });
     const ecart = 100000 * 2900 - Math.round(100000 * c0);

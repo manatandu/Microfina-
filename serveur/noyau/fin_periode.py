@@ -696,16 +696,16 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
     ajouter("Comptes courants débiteurs sans versement depuis plus de 30 jours", not deb,
             "À classer en crédits douteux (Instr. BCC 003, art. 7, al. 2) : " + ", ".join(deb))
     # B25 : les engagements de garantie reçus « sont corrigés lors des clôtures successives » en fonction des sommes restant dues (PCCI § 7.3.1.2, al. 4) :
-    # une caution qui reste engagée au-delà du capital restant dû du crédit bloque la clôture ; elle se ramène par Libérer caution (S94)
+    # une caution (ou une hypothèque, registre T347) qui reste engagée au-delà du capital restant dû du crédit bloque la clôture ; elle se ramène par Libérer (S94)
     from .remboursements import etat as etat_credit
-    trop = []
-    for g in lignes("""select g.credit_id, sum(g.montant - g.libere) as reste from garantie g join credit c on c.id = g.credit_id
-                       where c.institution_id = %s and g.type = 'caution' and g.montant > g.libere group by 1""", (i,)):
+    trop = set()
+    for g in lignes("""select g.credit_id, g.type, sum(g.montant - g.libere) as reste from garantie g join credit c on c.id = g.credit_id
+                       where c.institution_id = %s and g.type in ('caution', 'hypotheque') and g.montant > g.libere group by 1, 2""", (i,)):
         c = une("select * from credit where id = %s", (g["credit_id"],))
         if c["statut"] != "debloque" or int(g["reste"]) > etat_credit(c, fin)["capitalRestant"]:
-            trop.append(c["numero"])
-    ajouter("Cautions reçues au plus égales au restant dû", not trop, "À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : " + ", ".join(sorted(trop)),
-            True)
+            trop.add(c["numero"])
+    ajouter("Cautions et hypothèques reçues au plus égales au restant dû", not trop,
+            "À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : " + ", ".join(sorted(trop)), True)
     from .incidents import ouverts                                     # B17 : traitement des incidents et dépassements (Instr. BCC 008, art. 49)
     no = ouverts(i)
     ajouter("Incidents et dépassements régularisés", no == 0, f"{no} incident(s) ou dépassement(s) à traiter (Administration > Sécurité > Incidents et dépassements)")

@@ -7,6 +7,8 @@ Registre S94-1 à S94-7, CR-21.
   hors bilan 01 et 09 ; CR-21).
 - Dépôt de garantie (nantissement) : bloqué sur un compte du client emprunteur (loi 11/020, art. 43 et 48 ; Instr. BCC 38, art. 9). La case « Convention de
   fusion de compte en cas d'impayés » le fait déduire des crédits dans la solvabilité (Instr. BCC 002, art. 15 ; registre T318).
+- Hypothèque : description du bien, montant garanti, N° et date d'inscription (PCCI § 10.8 ; Instr. BCC 34, tableau, V.7) ; engagement de garantie reçu
+  (PCCI § 7.3.1.2), suivi en hors bilan comme la caution (C 0112, D 091), sans blocage d'épargne (registre T347).
 - Libération, totale ou partielle, par cet écran seulement (S71-5) ; elle ne dépasse pas ce qui reste engagé."""
 import uuid
 from datetime import date
@@ -15,7 +17,7 @@ from .cloison import clause
 from .bd import ErreurMetier, executer, lignes, une, valeur
 from .services import comptes_du_tiers, exiger, journee_courante, nouvelle_piece, poster, titulaire
 
-TYPES = {"caution": "Caution", "depot_garantie": "Dépôt de garantie"}
+TYPES = {"caution": "Caution", "depot_garantie": "Dépôt de garantie", "hypotheque": "Hypothèque"}
 
 
 def jour(u) -> date:
@@ -56,7 +58,9 @@ def credit_de(u, cid) -> dict:
 def vue_garantie(g: dict) -> dict:
     cpt = une("select numero, tiers_id from compte_depot where id = %s", (g["compte_id"],))
     return {"id": g["id"], "type": g["type"], "ajoute": g["montant"], "libere": g["libere"], "reste": g["montant"] - g["libere"], "date": g["ajoute_le"].isoformat() if g["ajoute_le"] else "",
-            "membre": titulaire(cpt["tiers_id"]) if cpt else "", "compte": cpt["numero"] if cpt else "", "fusionCompte": bool(g.get("fusion_compte"))}
+            "membre": titulaire(cpt["tiers_id"]) if cpt else "", "compte": cpt["numero"] if cpt else (g.get("inscription_numero") or ""), "fusionCompte": bool(g.get("fusion_compte")),
+            "description": g.get("description") or "", "inscriptionNumero": g.get("inscription_numero") or "",
+            "inscritLe": g["inscrit_le"].isoformat() if g.get("inscrit_le") else ""}
 
 
 def credits(u, tid: int) -> list[dict]:
@@ -77,7 +81,7 @@ def situation(u, cid: int, type_: str) -> dict:
 
 
 def hors_bilan(u, c: dict, d: date, montant: int, sens: str, libelle: str) -> int:
-    """Caution reçue : C 0112 / D 091 à l'ajout ; l'inverse à la libération (PCCI, comptes 01 et 09)"""
+    """Caution ou hypothèque reçue : C 0112 / D 091 à l'ajout ; l'inverse à la libération (PCCI, comptes 01 et 09 ; § 7.3.1.2)"""
     dv = c["devise"].strip()
     a, b = ("091", "0112") if sens == "ajout" else ("0112", "091")
     return poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=libelle, piece=nouvelle_piece(u, "OD", d), evenement="garantie_caution", date_valeur=d,
@@ -90,6 +94,8 @@ def ajouter(u, cid: int, p) -> dict:
     exiger(u)
     p = p if isinstance(p, dict) else {}
     t = type_ok(p.get("type"))
+    if t == "hypotheque":
+        return ajouter_hypotheque(u, cid, p)
     c = credit_de(u, cid)
     d = date_op(u, p.get("dateOperation"))
     m = p.get("montant")
@@ -114,6 +120,29 @@ def ajouter(u, cid: int, p) -> dict:
                     values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (c["id"], t, p.get("cautionId") if t == "caution" else None, k["id"], m, bid, d, u["id"], eid, t == "depot_garantie" and p.get("fusionCompte") is True))
     return {**situation(u, c["id"], t), "piece": piece(eid), "garantieId": gid}
+
+
+def ajouter_hypotheque(u, cid: int, p) -> dict:
+    """V046-10 : l'hypothèque s'enregistre sur le crédit qu'elle couvre (PCCI § 10.8) avec son inscription (Instr. BCC 34, tableau, V.7) ; engagement de
+    garantie reçu au hors bilan (PCCI § 7.3.1.2 ; compte 0112), sans blocage d'épargne"""
+    exiger(u)
+    p = p if isinstance(p, dict) else {}
+    texte = lambda k: p.get(k).strip() if isinstance(p.get(k), str) else ""
+    c = credit_de(u, cid)
+    if not texte("description"):
+        raise ErreurMetier("À remplir : Description du bien.")
+    m = p.get("montant")
+    if not isinstance(m, int) or isinstance(m, bool) or m <= 0:
+        raise ErreurMetier("À remplir : Montant garanti.")
+    if not texte("inscriptionNumero"):
+        raise ErreurMetier("À remplir : N° d'inscription (Instr. BCC 34, tableau, V.7).")
+    di = date_inscription(u, p.get("inscritLe"), ref="Instr. BCC 34, tableau, V.7")
+    d = jour(u)
+    eid = hors_bilan(u, c, d, m, "ajout", f"Hypothèque reçue, crédit {c['numero']}")
+    gid = valeur("""insert into garantie (credit_id, type, montant, ajoute_le, ajoute_par, ecriture_id, description, inscription_numero, inscrit_le)
+                    values (%s, 'hypotheque', %s, %s, %s, %s, %s, %s, %s) returning id""",
+                 (c["id"], m, d, u["id"], eid, texte("description"), texte("inscriptionNumero"), di))
+    return {**situation(u, c["id"], "hypotheque"), "piece": piece(eid), "garantieId": gid}
 
 
 def piece(eid) -> str:
@@ -143,7 +172,7 @@ def liberer(u, gid: int, p) -> dict:
         if reste - m > 0:
             nb = valeur("insert into blocage (compte_id, montant, motif, garantie_de, pose_par) values (%s, %s, %s, %s, %s) returning id",
                         (b["compte_id"], reste - m, b["motif"], c["id"], u["id"]))
-    eid = hors_bilan(u, c, d, m, "liberation", f"Caution libérée, crédit {c['numero']}") if g["type"] == "caution" else None
+    eid = hors_bilan(u, c, d, m, "liberation", f"{TYPES[g['type']]} libérée, crédit {c['numero']}") if g["type"] in ("caution", "hypotheque") else None
     executer("update garantie set libere = libere + %s, blocage_id = %s, liberee_le = %s where id = %s", (m, nb, d if reste - m == 0 else None, g["id"]))
     executer("insert into garantie_liberation (garantie_id, montant, date_op, ecriture_id, par) values (%s, %s, %s, %s, %s)", (g["id"], m, d, eid, u["id"]))
     return {**(situation(u, c["id"], g["type"]) if c["statut"] in ("mis_en_place", "vise", "debloque") else {}), "piece": piece(eid)}
@@ -204,11 +233,11 @@ def materiel(u, cid: int) -> dict:
             "nantissements": [vue_nantissement(n, j) for n in lignes("select * from nantissement_materiel where credit_id = %s order by id", (c["id"],))]}
 
 
-def date_inscription(u, v, quoi="Date d'inscription") -> date:
+def date_inscription(u, v, quoi="Date d'inscription", ref="loi 11/020, art. 51") -> date:
     try:
         d = date.fromisoformat(v)
     except (TypeError, ValueError):
-        raise ErreurMetier(f"À remplir : {quoi} (loi 11/020, art. 51).")
+        raise ErreurMetier(f"À remplir : {quoi} ({ref}).")
     if d > jour(u):
         raise ErreurMetier(f"{quoi} : pas après la journée ouverte.")
     return d
@@ -295,8 +324,10 @@ def ensemble(u, cid: int) -> dict:
                     "ajoute": b["montant"], "libere": b["montant"] if b["fin"] else 0, "reste": 0 if b["fin"] else b["montant"]})
     for g in lignes("select * from garantie where credit_id = %s order by id", (c["id"],)):
         v = vue_garantie(g)
-        out.append({"id": g["id"], "nature": g["type"], "libelle": "Caution" if g["type"] == "caution" else "Dépôt complémentaire", "garant": v["membre"],
-                    "compte": v["compte"], "date": v["date"], "ajoute": v["ajoute"], "libere": v["libere"], "reste": v["reste"]})
+        h = g["type"] == "hypotheque"
+        out.append({"id": g["id"], "nature": g["type"], "libelle": {"caution": "Caution", "hypotheque": "Hypothèque"}.get(g["type"], "Dépôt complémentaire"),
+                    "garant": titulaire(c["tiers_id"]) if h else v["membre"], "compte": v["description"] if h else v["compte"], "date": v["date"], "ajoute": v["ajoute"],
+                    "libere": v["libere"], "reste": v["reste"], **({"inscriptionNumero": v["inscriptionNumero"]} if h else {})})
     j = jour(u)
     for n in lignes("select * from nantissement_materiel where credit_id = %s order by id", (c["id"],)):
         v = vue_nantissement(n, j)

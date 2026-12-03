@@ -3000,8 +3000,9 @@ function derniereOperation(c: CompteDepot, jusqua: string) {
   return dates.at(-1) ?? "";
 }
 const soldeAu = (c: CompteDepot, jusqua: string) => lignesDepot(jusqua).filter(({ l }) => l.contrat === `depot:${c.id}`).reduce((s, { l }) => s + (l.sens === "C" ? l.montant : -l.montant), 0);
-/** Garanties S94 posées au plus tard le jour d, et ce qui en reste à ce jour (dates comptables : ajout et libérations) ; registre S72-2 */
-const garantiesA = (creditId: number, d: string) => E.garanties.filter((g) => g.creditId === creditId && g.ajouteLe <= d)
+/** Garanties S94 sur l'épargne posées au plus tard le jour d, et ce qui en reste à ce jour (dates comptables : ajout et libérations) ; registre S72-2.
+ *  L'hypothèque, qui ne bloque pas d'épargne, n'y est pas (registre T347) */
+const garantiesA = (creditId: number, d: string) => E.garanties.filter((g) => g.creditId === creditId && g.ajouteLe <= d && g.type !== "hypotheque")
   .map((g) => ({ ...g, reste: g.montant - E.liberationsGarantie.filter((l) => l.garantieId === g.id && l.date <= d).reduce((t, l) => t + l.montant, 0) }));
 /** Indicateurs crédit épargne lus du module Crédit (registre S72-4) : E. garantie et Caution en CDF au cours du jour ; crédits en cours par produit et devise */
 function creditsIndicateurs(d: string) {
@@ -4110,9 +4111,10 @@ const visasCredit = {
 
 // ---------- S94 : Crédit > Caution et nantissement (manuel p. 116 à 118). Mêmes règles que serveur/noyau/garanties.py.
 // Caution bloquée sur le compte d'un autre client, suivie en hors bilan (C 0112, D 091) ; dépôt de garantie bloqué sur le compte du client ;
-// libération totale ou partielle par cet écran seulement (S71-5) ; rapport. Registre S94-1 à S94-7, CR-21. ----------
-const TYPES_GARANTIE: Record<GarantieCredit["type"], string> = { caution: "Caution", depot_garantie: "Dépôt de garantie" };
-function typeGarantie(t: unknown) { if (t !== "caution" && t !== "depot_garantie") throw new ErreurMetier("Type de garantie inconnu."); return t as GarantieCredit["type"]; }
+// libération totale ou partielle par cet écran seulement (S71-5) ; rapport. Registre S94-1 à S94-7, CR-21. Hypothèque : bien, inscription, hors bilan comme la
+// caution, sans blocage d'épargne (PCCI § 10.8 et § 7.3.1.2 ; Instr. BCC 34, tableau, V.7 ; registre T347). ----------
+const TYPES_GARANTIE: Record<GarantieCredit["type"], string> = { caution: "Caution", depot_garantie: "Dépôt de garantie", hypotheque: "Hypothèque" };
+function typeGarantie(t: unknown) { if (t !== "caution" && t !== "depot_garantie" && t !== "hypotheque") throw new ErreurMetier("Type de garantie inconnu."); return t as GarantieCredit["type"]; }
 function dateOperation(v?: string) {
   const j = jourDeblocage().date;
   if (!v) return j;
@@ -4127,8 +4129,8 @@ function creditGarantie(id: number) {
   return c;
 }
 const vueGarantie = (g: GarantieCredit) => { const k = E.comptes.find((x) => x.id === g.compteId);
-  return { id: g.id, type: g.type, ajoute: g.montant, libere: g.libere, reste: g.montant - g.libere, date: g.ajouteLe, membre: k ? titulaire(E.tiers.find((t) => t.id === k.tiersId)!) : "", compte: k?.numero ?? "",
-    fusionCompte: !!g.fusionCompte }; };
+  return { id: g.id, type: g.type, ajoute: g.montant, libere: g.libere, reste: g.montant - g.libere, date: g.ajouteLe, membre: k ? titulaire(E.tiers.find((t) => t.id === k.tiersId)!) : "",
+    compte: k?.numero ?? g.inscriptionNumero ?? "", fusionCompte: !!g.fusionCompte, description: g.description ?? "", inscriptionNumero: g.inscriptionNumero ?? "", inscritLe: g.inscritLe ?? "" }; };
 function horsBilanGarantie(c: CreditPret, montant: number, sens: "ajout" | "liberation", libelle: string, u: number, valeur: string) {
   const [a, b] = sens === "ajout" ? ["091", "0112"] : ["0112", "091"];
   return poster({ evenement: "garantie_caution", journal: "OD", journeeId: jourDeblocage().id, libelle, valeur, piece: piece("OD"), saisiPar: u, validePar: u, lignes: [
@@ -4148,8 +4150,8 @@ const vueNantissement = (n: NantissementMateriel, j: string) => { const ins = [.
   return { id: n.id, acte: n.acte as string, requerant: n.requerant, description: n.description, emplacement: n.emplacement, deplacable: n.deplacable, montant: n.montant,
     exigibilite: n.exigibilite, registre: n.registre, inscriptionNumero: der.numero, inscriptionLe: der.date, echeance: ech, perimee: !n.libereLe && j >= ech,
     inscriptions: ins.map((x) => ({ numero: x.numero, date: x.date })), date: n.ajouteLe, libereLe: n.libereLe }; };
-function dateInscription(v: unknown, quoi = "Date d'inscription") {
-  if (typeof v !== "string" || !DATE_ISO.test(v)) throw new ErreurMetier(`À remplir : ${quoi} (loi 11/020, art. 51).`);
+function dateInscription(v: unknown, quoi = "Date d'inscription", ref = "loi 11/020, art. 51") {
+  if (typeof v !== "string" || !DATE_ISO.test(v)) throw new ErreurMetier(`À remplir : ${quoi} (${ref}).`);
   if (v > jourDeblocage().date) throw new ErreurMetier(`${quoi} : pas après la journée ouverte.`);
   return v;
 }
@@ -4182,8 +4184,9 @@ const garanties = {
     const out: L[] = E.blocages.filter((b) => b.garantieDe === c.id && b.motif.startsWith("Épargne obligatoire")).sort((a, b) => a.id - b.id).map((b) => ({ id: null,
       nature: "epargne_obligatoire", libelle: "Épargne obligatoire", garant: titulaire(t), compte: E.comptes.find((k) => k.id === b.compteId)?.numero ?? "", date: b.debut,
       ajoute: b.montant ?? 0, libere: b.fin ? b.montant ?? 0 : 0, reste: b.fin ? 0 : b.montant ?? 0 }));
-    for (const g of E.garanties.filter((x) => x.creditId === c.id).sort((a, b) => a.id - b.id)) { const v = vueGarantie(g);
-      out.push({ id: g.id, nature: g.type, libelle: g.type === "caution" ? "Caution" : "Dépôt complémentaire", garant: v.membre, compte: v.compte, date: v.date, ajoute: v.ajoute, libere: v.libere, reste: v.reste }); }
+    for (const g of E.garanties.filter((x) => x.creditId === c.id).sort((a, b) => a.id - b.id)) { const v = vueGarantie(g), h = g.type === "hypotheque";
+      out.push({ id: g.id, nature: g.type, libelle: g.type === "caution" ? "Caution" : h ? "Hypothèque" : "Dépôt complémentaire", garant: h ? titulaire(t) : v.membre,
+        compte: h ? v.description : v.compte, date: v.date, ajoute: v.ajoute, libere: v.libere, reste: v.reste, ...(h ? { inscriptionNumero: v.inscriptionNumero } : {}) }); }
     for (const n of (E.nantissementsMateriel ?? []).filter((x) => x.creditId === c.id).sort((a, b) => a.id - b.id)) { const v = vueNantissement(n, j);
       out.push({ id: n.id, nature: "materiel", libelle: "Matériel professionnel", garant: titulaire(t), compte: v.description, date: v.date, ajoute: v.montant,
         libere: v.libereLe ? v.montant : 0, reste: v.libereLe ? 0 : v.montant, inscriptionNumero: v.inscriptionNumero, echeance: v.echeance, perimee: v.perimee }); }
@@ -4191,8 +4194,10 @@ const garanties = {
       garanties: out, total: out.reduce((s, x) => s + x.reste, 0), proposees: garantiesProposees(c) };
   },
   ajouter(id: number, p: { type: string; cautionId?: number | null; compteId?: number | null; montant?: number | null; dateOperation?: string; fusionCompte?: boolean }) {
+    const t = typeGarantie(p.type);
+    if (t === "hypotheque") return garanties.ajouterHypotheque(id, p as Parameters<typeof garanties.ajouterHypotheque>[1]);
     const u = exiger();
-    const t = typeGarantie(p.type), c = creditGarantie(id), d = dateOperation(p.dateOperation);
+    const c = creditGarantie(id), d = dateOperation(p.dateOperation);
     if (!Number.isInteger(p.montant) || p.montant! <= 0) throw new ErreurMetier("À remplir : Montant " + (t === "caution" ? "caution." : "dépôt de garantie."));
     const titulaireId = t === "depot_garantie" ? c.tiersId : (p.cautionId ?? 0);
     const k = E.comptes.find((x) => x.id === p.compteId && x.tiersId === titulaireId && !x.closLe);
@@ -4212,6 +4217,21 @@ const garanties = {
     E.garanties.push(g); enregistrer();
     return { ...garanties.situation(c.id, t), piece: pieceDe(g.ecritureId), garantieId: g.id };
   },
+  /** V046-10 : l'hypothèque s'enregistre sur le crédit qu'elle couvre (PCCI § 10.8) avec son inscription (Instr. BCC 34, tableau, V.7) ; engagement de garantie
+   *  reçu au hors bilan (PCCI § 7.3.1.2 ; compte 0112), sans blocage d'épargne. Comme garanties.ajouter_hypotheque */
+  ajouterHypotheque(id: number, p: { description?: string; montant?: number | null; inscriptionNumero?: string; inscritLe?: string }) {
+    const u = exiger();
+    const c = creditGarantie(id), texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    if (!texte(p.description)) throw new ErreurMetier("À remplir : Description du bien.");
+    if (!Number.isInteger(p.montant) || p.montant! <= 0) throw new ErreurMetier("À remplir : Montant garanti.");
+    if (!texte(p.inscriptionNumero)) throw new ErreurMetier("À remplir : N° d'inscription (Instr. BCC 34, tableau, V.7).");
+    const di = dateInscription(p.inscritLe, "Date d'inscription", "Instr. BCC 34, tableau, V.7"), d = jourDeblocage().date;
+    const e = horsBilanGarantie(c, p.montant!, "ajout", `Hypothèque reçue, crédit ${c.numero}`, u.id, d);
+    const g: GarantieCredit = { id: prochain(E.garanties), creditId: c.id, type: "hypotheque", cautionId: null, compteId: null, montant: p.montant!, libere: 0, blocageId: null,
+      ajouteLe: d, ajoutePar: u.id, ecritureId: e.id, libereeLe: "", description: texte(p.description), inscriptionNumero: texte(p.inscriptionNumero), inscritLe: di };
+    E.garanties.push(g); enregistrer();
+    return { ...garanties.situation(c.id, "hypotheque"), piece: pieceDe(g.ecritureId), garantieId: g.id };
+  },
   liberer(gid: number, p: { montant?: number | null; dateOperation?: string }) {
     const u = exiger();
     const g = E.garanties.find((x) => x.id === gid);
@@ -4225,7 +4245,7 @@ const garanties = {
       Object.assign(b, { fin: d, levePar: u.id, motifLevee: `${TYPES_GARANTIE[g.type]} libérée : ${(p.montant! / 100).toFixed(2)}` });
       if (reste - p.montant! > 0) { nb = prochain(E.blocages); E.blocages.push({ ...b, id: nb, montant: reste - p.montant!, debut: d, posePar: u.id, fin: "", levePar: null, motifLevee: "" }); }
     }
-    const e = g.type === "caution" ? horsBilanGarantie(c, p.montant!, "liberation", `Caution libérée, crédit ${c.numero}`, u.id, d) : null;
+    const e = g.type === "caution" || g.type === "hypotheque" ? horsBilanGarantie(c, p.montant!, "liberation", `${TYPES_GARANTIE[g.type]} libérée, crédit ${c.numero}`, u.id, d) : null;
     Object.assign(g, { libere: g.libere + p.montant!, blocageId: nb, libereeLe: reste - p.montant! === 0 ? d : "" });
     E.liberationsGarantie.push({ id: prochain(E.liberationsGarantie), garantieId: g.id, montant: p.montant!, date: d, ecritureId: e?.id ?? null, par: u.id });
     enregistrer();
@@ -9560,11 +9580,13 @@ function controlesFin(a: number, m: number | null) {
     if (solde > 0 && (!dernier || (Date.parse(fin) - Date.parse(dernier)) / 86400000 > 30)) deb.push(`${k.numero} (dernier versement : ${dernier ? frDate(dernier) : "aucun"})`);
   }
   ajouter("Comptes courants débiteurs sans versement depuis plus de 30 jours", deb.length === 0, `À classer en crédits douteux (Instr. BCC 003, art. 7, al. 2) : ${deb.join(", ")}`);
-  // B25 : une caution reçue reste engagée au plus pour le capital restant dû du crédit à la clôture, sinon la clôture est refusée (PCCI § 7.3.1.2, al. 4)
-  const parCredit = new Map<number, number>();
-  for (const g of E.garanties) if (g.type === "caution" && g.montant > g.libere) parCredit.set(g.creditId, (parCredit.get(g.creditId) ?? 0) + g.montant - g.libere);
-  const trop = [...parCredit].map(([cid, reste]) => ({ c: E.credits.find((x) => x.id === cid)!, reste })).filter(({ c, reste }) => c.statut !== "debloque" || reste > etatCredit(c, fin).capitalRestant).map(({ c }) => c.numero).sort();
-  ajouter("Cautions reçues au plus égales au restant dû", trop.length === 0, `À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : ${trop.join(", ")}`, true);
+  // B25 : une caution (ou une hypothèque, registre T347) reçue reste engagée au plus pour le capital restant dû du crédit à la clôture, sinon la clôture est
+  // refusée (PCCI § 7.3.1.2, al. 4)
+  const parCredit = new Map<string, number>();
+  for (const g of E.garanties) if ((g.type === "caution" || g.type === "hypotheque") && g.montant > g.libere) { const k = `${g.creditId}:${g.type}`; parCredit.set(k, (parCredit.get(k) ?? 0) + g.montant - g.libere); }
+  const trop = [...new Set([...parCredit].map(([k, reste]) => ({ c: E.credits.find((x) => x.id === Number(k.split(":")[0]))!, reste }))
+    .filter(({ c, reste }) => c.statut !== "debloque" || reste > etatCredit(c, fin).capitalRestant).map(({ c }) => c.numero))].sort();
+  ajouter("Cautions et hypothèques reçues au plus égales au restant dû", trop.length === 0, `À ramener au restant dû (Crédit > Garanties, bouton Libérer ; PCCI § 7.3.1.2) : ${trop.join(", ")}`, true);
   const incidentsOuverts = (E.incidents ?? []).filter((x) => !x.regulariseLe).length;   // B17 : Instr. BCC 008, art. 49
   ajouter("Incidents et dépassements régularisés", incidentsOuverts === 0, `${incidentsOuverts} incident(s) ou dépassement(s) à traiter (Administration > Sécurité > Incidents et dépassements)`);
   ajouter("Intérêts courus des dépôts à terme", reste === 0, "À passer : Épargne > Dépôts à terme");

@@ -645,6 +645,12 @@ def garanties_ajout(request, cid: int, corps: dict = Body(...)):
     return g.ajouter(u(request), cid, corps)
 
 
+@api.post("/credit/garanties/{cid}/hypotheque")
+def garanties_hypotheque(request, cid: int, corps: dict = Body(...)):
+    from . import garanties as g
+    return g.ajouter_hypotheque(u(request), cid, corps)
+
+
 @api.post("/credit/garanties/liberation/{gid}")
 def garanties_liberation(request, gid: int, corps: dict = Body(...)):
     from . import garanties as g

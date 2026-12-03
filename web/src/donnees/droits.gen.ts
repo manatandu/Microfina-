@@ -421,6 +421,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "garanties.ajouter": [
 "S94"
 ],
+"garanties.ajouterHypotheque": [
+"S94"
+],
 "garanties.ajouterMateriel": [
 "S94"
 ],

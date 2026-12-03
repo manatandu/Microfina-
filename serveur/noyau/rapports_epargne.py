@@ -45,9 +45,10 @@ def virements(u, du: str, au: str) -> list[dict]:
 
 
 def garanties_a(credit_id: int, d: date) -> list[dict]:
-    """Garanties S94 posées au plus tard le jour d, et ce qui en reste à ce jour (dates comptables : ajout et libérations)"""
+    """Garanties S94 sur l'épargne posées au plus tard le jour d, et ce qui en reste à ce jour (dates comptables : ajout et libérations) ; l'hypothèque,
+    qui ne bloque pas d'épargne, n'y est pas (registre T347)"""
     return [{**g, "reste": g["montant"] - int(valeur("select coalesce(sum(montant), 0) from garantie_liberation where garantie_id = %s and date_op <= %s", (g["id"], d)))}
-            for g in lignes("select * from garantie where credit_id = %s and ajoute_le <= %s", (credit_id, d))]
+            for g in lignes("select * from garantie where credit_id = %s and ajoute_le <= %s and type <> 'hypotheque'", (credit_id, d))]
 
 
 def garanties(u, du: str, au: str, produit_id: int | None = None, agent_id: int | None = None) -> list[dict]:

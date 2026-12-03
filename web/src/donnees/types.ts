@@ -675,9 +675,10 @@ export interface NantissementMateriel {
   exigibilite: string; registre: string; inscriptions: { numero: string; date: string; par: number }[]; ajouteLe: string; ajoutePar: number; libereLe: string; liberePar: number | null;
 }
 export interface GarantieCredit {
-  id: number; creditId: number; type: "caution" | "depot_garantie"; cautionId: number | null; compteId: number; montant: number; libere: number;
+  id: number; creditId: number; type: "caution" | "depot_garantie" | "hypotheque"; cautionId: number | null; compteId: number | null; montant: number; libere: number;
   blocageId: number | null; ajouteLe: string; ajoutePar: number; ecritureId: number | null; libereeLe: string;
   fusionCompte?: boolean;   // dépôt de garantie sous convention de fusion de compte en cas d'impayés (Instr. BCC 002, art. 15 ; T318)
+  description?: string; inscriptionNumero?: string; inscritLe?: string;   // hypothèque : bien, inscription (PCCI § 10.8 ; Instr. BCC 34, tableau, V.7 ; T347)
 }
 
 /** S90 : visa d'un niveau (registre S90, CR-4, CR-5) */

@@ -1,7 +1,7 @@
 // S94 : Crédit > Garanties du crédit (manuel Microfina++, p. 116 à 118, six captures). Plan d'allègement, point 6.12 : les six onglets deviennent un écran ;
 // le crédit choisi une fois, le tableau de toutes ses garanties (ajouté, libéré, reste), Ajouter une caution, Ajouter un nantissement, Libérer. L'épargne
 // obligatoire bloquée au déblocage s'y lit ; seul un dépôt complémentaire s'y ajoute. Registre S94-1 à S94-8, CR-21 ; Instr. BCC 38, art. 9 ;
-// loi 11/020, art. 43 et 49 à 51 (nantissement du matériel professionnel, registre T72).
+// loi 11/020, art. 43 et 49 à 51 (nantissement du matériel professionnel, registre T72) ; hypothèque (PCCI § 10.8 ; Instr. BCC 34, tableau, V.7 ; registre T347).
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../donnees/api";
@@ -44,7 +44,7 @@ export function TableauGaranties({ e, choisie, choisir }: { e: Ensemble; choisie
         {e.garanties.map((x) => { const libre = !!choisir && x.id !== null && x.reste > 0;
           return <tr key={cle(x)} className={libre ? "ligne-choix" : undefined} tabIndex={libre ? 0 : undefined} aria-selected={libre ? cle(x) === choisie : undefined}
             onClick={libre ? () => choisir(x) : undefined} onKeyDown={libre ? (ev) => { if (ev.key === "Enter") choisir(x); } : undefined}>
-            <td>{x.libelle}{x.perimee ? " (inscription périmée)" : ""}</td><td>{x.garant}</td><td className={x.nature === "materiel" ? undefined : "code"}>{x.compte}</td>
+            <td>{x.libelle}{x.perimee ? " (inscription périmée)" : ""}</td><td>{x.garant}</td><td className={x.nature === "materiel" || x.nature === "hypotheque" ? undefined : "code"}>{x.compte}</td>
             <td className="chiffres">{fr(x.date)}</td><td className="num chiffres">{montant(x.ajoute, dv)}</td><td className="num chiffres">{montant(x.libere, dv)}</td>
             <td className="num chiffres">{montant(x.reste, dv)}</td></tr>; })}</tbody>
       <tfoot><tr><th scope="row" colSpan={6}>Total</th><td className="num chiffres">{montant(e.total, dv)}</td></tr></tfoot>
@@ -58,7 +58,7 @@ function GarantiesCredit() {
   const [cid, setCid] = useState<number | null>(null);
   const depuis = !client && Number(params.get("credit")) || null;   // ouvert depuis la fiche du crédit
   const [choisie, setChoisie] = useState<Ligne | null>(null);
-  const [fiche, setFiche] = useState<"" | "client" | "caution" | "nantissement" | "liberer">("");
+  const [fiche, setFiche] = useState<"" | "client" | "caution" | "hypotheque" | "nantissement" | "liberer">("");
   const [relu, setRelu] = useState(0);
   const [boite, setBoite] = useState<Boite | null>(null);
   const { donnees } = useDonnees(async () => {
@@ -92,6 +92,7 @@ function GarantiesCredit() {
         </table></div>}
         <div className="actions-onglets">
           <button className="bouton" type="button" disabled={!e} onClick={() => setFiche("caution")}>Ajouter une caution</button>
+          <button className="bouton" type="button" disabled={!e} onClick={() => setFiche("hypotheque")}>Ajouter une hypothèque</button>
           <button className="bouton" type="button" disabled={!e} onClick={() => setFiche("nantissement")}>Ajouter un nantissement</button>
           <button className="bouton secondaire" type="button" disabled={!choisie} onClick={() => setFiche("liberer")}>Libérer</button>
           <button className="bouton secondaire" type="button" onClick={() => { setClient(null); setCid(null); setChoisie(null); }}>Effacer</button>
@@ -105,6 +106,9 @@ function GarantiesCredit() {
       </Fiche>
       <Fiche titre={`Ajouter une caution, crédit ${e?.credit.numero ?? ""}`} ouverte={fiche === "caution"} fermer={() => setFiche("")}>
         {fiche === "caution" && e && <AjoutCaution e={e} fini={fini} fermer={() => setFiche("")} />}
+      </Fiche>
+      <Fiche titre={`Ajouter une hypothèque, crédit ${e?.credit.numero ?? ""}`} ouverte={fiche === "hypotheque"} fermer={() => setFiche("")}>
+        {fiche === "hypotheque" && e && <AjoutHypotheque e={e} fini={fini} fermer={() => setFiche("")} />}
       </Fiche>
       <Fiche titre={`Ajouter un nantissement, crédit ${e?.credit.numero ?? ""}`} ouverte={fiche === "nantissement"} fermer={() => setFiche("")}>
         {fiche === "nantissement" && e && <AjoutNantissement e={e} fini={fini} fermer={() => setFiche("")} />}
@@ -158,6 +162,22 @@ function AjoutCaution({ e, fini, fermer }: { e: Ensemble; fini: (piece?: string)
       </Fiche>
       {dialogue}
     </div>
+  );
+}
+
+/** Hypothèque sur le crédit qu'elle couvre (PCCI § 10.8), avec son inscription (Instr. BCC 34, tableau, V.7) */
+function AjoutHypotheque({ e, fini, fermer }: { e: Ensemble; fini: (piece?: string) => void; fermer: () => void }) {
+  const [f, setF] = useState({ description: "", montant: "", inscriptionNumero: "", inscritLe: "" });
+  const { confirmer, dialogue } = useEnregistrer(fini);
+  return (
+    <div className="pile"><Formulaire className="pile" envoyer={() => confirmer(() => api.garanties.ajouterHypotheque(e.credit.id, { description: f.description,
+      montant: somme(f.montant), inscriptionNumero: f.inscriptionNumero, inscritLe: f.inscritLe }))}>
+      <Champ libelle="Description du bien: *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.description} onChange={(x) => setF({ ...f, description: x.target.value })} />}</Champ>
+      <Champ libelle="Montant garanti: *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={f.montant} onChange={(x) => setF({ ...f, montant: x.target.value })} />}</Champ>
+      <Champ libelle="N° d'inscription: *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.inscriptionNumero} onChange={(x) => setF({ ...f, inscriptionNumero: x.target.value })} />}</Champ>
+      <ChampDate libelle="Date d'inscription: *" valeur={f.inscritLe} onChange={(v) => setF({ ...f, inscritLe: v })} />
+      <Pied fermer={fermer} />
+    </Formulaire>{dialogue}</div>
   );
 }
 
@@ -249,18 +269,18 @@ function Liberation({ x, dv, fini, fermer }: { x: Ligne; dv: Devise; fini: (piec
 
 /** 5-5 Rapport (p. 118) : onglets Nantissement et Caution, du … au …, Exécuter */
 function Rapport() {
-  const [onglet, setOnglet] = useState<"depot_garantie" | "caution">("depot_garantie");
+  const [onglet, setOnglet] = useState<"depot_garantie" | "caution" | "hypotheque">("depot_garantie");
   const [f, setF] = useState({ du: debutExercice(), au: jourOuvert() });   // registre T120
   const [l, setL] = useState<Awaited<ReturnType<typeof api.garanties.rapport>>>([]);
   const [boite, setBoite] = useState<Boite | null>(null);
-  const mot = onglet === "caution" ? "Caution" : "Nantissement";
+  const mot = onglet === "caution" ? "Caution" : onglet === "hypotheque" ? "Hypothèque" : "Nantissement";
   async function executer() { try { setL(await api.garanties.rapport(onglet, f.du, f.au)); } catch (x) { setBoite({ type: "erreur", message: message(x) }); } }
   return (
     <>
       <h2>Rapport caution et nantissement</h2>
       <section className="bloc pile" aria-label="Rapport caution et nantissement">
         <div className="onglets" role="tablist" aria-label="Rapport">
-          {([["depot_garantie", "Nantissement"], ["caution", "Caution"]] as const).map(([k, t]) => <button key={k} type="button" role="tab" aria-selected={onglet === k}
+          {([["depot_garantie", "Nantissement"], ["caution", "Caution"], ["hypotheque", "Hypothèque"]] as const).map(([k, t]) => <button key={k} type="button" role="tab" aria-selected={onglet === k}
             onClick={() => { setOnglet(k); setL([]); }}>{t}</button>)}
         </div>
         <Recherche className="ligne-champ" label="Critères" envoyer={executer}>
@@ -269,7 +289,8 @@ function Rapport() {
           <button className="bouton" type="submit">Exécuter</button>
         </Recherche>
         <Paginee lignes={l} colonnes={() => []}>{(v) => (<div className="defile-x"><table className="grille">
-          <thead><tr>{["N°Membre", "N°Compte", "N°credit", "Date", "Client", onglet === "caution" ? "Caution et Ajout" : "Nantissement", "Libéré", "Restant"].map((t, i) =>
+          <thead><tr>{["N°Membre", onglet === "hypotheque" ? "N° d'inscription" : "N°Compte", "N°credit", "Date", "Client",
+            onglet === "caution" ? "Caution et Ajout" : onglet === "hypotheque" ? "Montant garanti" : "Nantissement", "Libéré", "Restant"].map((t, i) =>
             <th key={t} scope="col" className={i >= 5 ? "num" : undefined}>{t}</th>)}</tr></thead>
           <tbody>{v.length === 0 && <tr><td colSpan={8}>Aucune ligne.</td></tr>}
             {v.map((x) => <tr key={x.id}><td className="code">{x.numeroMembre}</td><td className="code">{x.compte}</td><td className="code">{x.numeroCredit}</td>

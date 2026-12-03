@@ -152,7 +152,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/guichet/remboursement/\d+", ["S76"]),
     (r"/banque/remboursement/\d+", ["S55"]),
     (r"/credit/credits/\d+/memos", ["S76", "S55", "S95", "S106"]),
-    (r"/credit/garanties/\d+/ajout", ["S94"]),
+    (r"/credit/garanties/\d+/(ajout|hypotheque)", ["S94"]),
     (r"/credit/garanties/liberation/\d+", ["S94"]),
     (r"/credit/garanties-materiel/\d+/ajout", ["S94"]),
     (r"/credit/garanties-materiel/(renouvellement|liberation)/\d+", ["S94"]),

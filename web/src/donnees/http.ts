@@ -407,6 +407,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       situation: (id: number, type: string) => get(`/credit/garanties/${id}?type=${type}`),
       ensemble: (id: number) => get(`/credit/garanties/${id}/ensemble`),
       ajouter: (id: number, p: unknown) => post(`/credit/garanties/${id}/ajout`, p),
+      ajouterHypotheque: (id: number, p: unknown) => post(`/credit/garanties/${id}/hypotheque`, p),
       liberer: (gid: number, p: unknown) => post(`/credit/garanties/liberation/${gid}`, p),
       rapport: (type: string, du: string, au: string) => get(`/credit/garanties-rapport?type=${type}&du=${du}&au=${au}`),
       materiel: (id: number) => get(`/credit/garanties-materiel/${id}`),
