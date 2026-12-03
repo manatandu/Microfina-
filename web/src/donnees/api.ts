@@ -6227,7 +6227,9 @@ const reportingLcb = {
     const calc = calculerLcb(annee, mois);
     const saisies = new Map((E.reportingLcb ?? []).filter((x) => x.annee === annee && x.mois === mois).map((x) => [`${x.tableau}:${x.code}`, x.valeur]));
     const nombre = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(2).replace(".", ","));
-    return { annee, mois, agencesSansProvince: E.agence.province ? [] : [E.agence.nom], tableaux: MODELE_LCB.tableaux.map((t) => ({ cle: t.cle, titre: t.titre,
+    // En-tête de chaque tableau de l'annexe : Institution, Exercice Comptable, Date de Début, Date de Fin (registre T311)
+    const du = `${annee}-${String(mois).padStart(2, "0")}-01`, au = new Date(Date.UTC(annee, mois, 0)).toISOString().slice(0, 10);
+    return { annee, mois, institution: E.institution.nom, du, au, agencesSansProvince: E.agence.province ? [] : [E.agence.nom], tableaux: MODELE_LCB.tableaux.map((t) => ({ cle: t.cle, titre: t.titre,
       lignes: t.lignes.map((l) => { const k = `${t.cle}:${l.code}`; return { code: l.code, libelle: l.libelle, rubrique: l.rubrique, calcule: k in calc,
         valeur: l.rubrique ? "" : k in calc ? nombre(calc[k]!) : saisies.get(k) ?? "" }; }) })) };
   },

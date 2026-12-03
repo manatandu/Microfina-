@@ -80,7 +80,10 @@ def lire(u: dict, annee: int, mois: int) -> dict:
         "select tableau, code, valeur from reporting_lcb_saisie where institution_id = %s and annee = %s and mois = %s", (u["institution_id"], annee, mois))}
     nombre = lambda v: f"{v:.2f}".replace(".", ",") if isinstance(v, float) else str(v)
     sans_province = [r["nom"] for r in lignes("select nom from agence where institution_id = %s and coalesce(province, '') = '' order by code", (u["institution_id"],))]
-    return {"annee": annee, "mois": mois, "agencesSansProvince": sans_province, "tableaux": [
+    # En-tête de chaque tableau de l'annexe : Institution, Exercice Comptable, Date de Début, Date de Fin (registre T311)
+    return {"annee": annee, "mois": mois, "institution": valeur("select nom from institution where id = %s", (u["institution_id"],)),
+            "du": date(annee, mois, 1).isoformat(), "au": date(annee, mois, monthrange(annee, mois)[1]).isoformat(),
+            "agencesSansProvince": sans_province, "tableaux": [
         {"cle": k, "titre": titre, "lignes": [{"code": c, "libelle": l, "rubrique": rub, "calcule": (k, c) in calc,
                                                "valeur": "" if rub else nombre(calc[(k, c)]) if (k, c) in calc else saisies.get((k, c), "")} for c, l, rub in lignes_]}
         for k, (titre, lignes_) in TABLEAUX.items()]}

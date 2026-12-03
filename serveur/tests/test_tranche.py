@@ -7970,3 +7970,16 @@ def test_declarations_systematiques_virements(clients, journee):
     l = {(x["tiersId"], x["sens"]): x for x in conf.get("/api/conformite/systematiques?annee=2026&mois=11", **H).json()["lignes"]}
     assert ("Virement entre comptes" in l[(kalala, "sortie")]["modes"], l[(kalala, "sortie")]["statut"]) == (True, "a_declarer")
     assert "Virement entre comptes" in l[(mwamba, "entree")]["modes"]
+
+
+def test_reporting_lcb_entete(clients, journee):
+    """Annexe DSIF de l'Instr. BCC 15, Reporting LCB-FT mensuel (p. 128 à 132) : chaque tableau porte Institution, Exercice Comptable, Date de Début,
+    Date de Fin (registre T311)"""
+    conf = clients["conf"]
+    r = conf.get("/api/conformite/reporting-mensuel?annee=2026&mois=11", **H).json()
+    assert (r["institution"], r["annee"], r["du"], r["au"]) == (ident("select nom from institution where id = (select institution_id from utilisateur where login = 'rngoy')"),
+                                                                2026, "2026-11-01", "2026-11-30")
+    r = conf.get("/api/conformite/reporting-mensuel?annee=2028&mois=2", **H).json()
+    assert (r["du"], r["au"]) == ("2028-02-01", "2028-02-29")
+    r = conf.get("/api/conformite/reporting-mensuel?annee=2026&mois=13", **H)
+    assert r.status_code == 422 and "Mois invalide" in r.json()["message"]

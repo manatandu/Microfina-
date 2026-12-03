@@ -5204,3 +5204,16 @@ describe("plan d'allègement, lot 10 : les comptes de l'institution reçoivent l
     await expect(api.operationsCompta.ecritureAjouter({ ...base, compte: "64050000", debit: 1000, credit: undefined })).rejects.toThrow("tenu par la gestion");
   });
 });
+
+describe("reporting LCB-FT mensuel à la BCC (Instr. BCC 15, art. 95, b ; annexe DSIF, p. 128 à 132), comme le serveur", () => {
+  it("en-tête de l'annexe : Institution, Exercice Comptable, Date de Début, Date de Fin (registre T311)", async () => {
+    await connecter("rngoy");
+    const r = await api.conformite.reportingMensuel(2026, 11);
+    expect([r.institution, r.annee, r.du, r.au]).toEqual([_etat().institution.nom, 2026, "2026-11-01", "2026-11-30"]);
+    const f = await api.conformite.reportingMensuel(2028, 2);
+    expect([f.du, f.au]).toEqual(["2028-02-01", "2028-02-29"]);
+    await expect(api.conformite.reportingMensuel(2026, 13)).rejects.toThrow("Mois invalide");
+    await connecter("engalula");
+    await expect(api.conformite.reportingMensuel(2026, 11)).rejects.toThrow("Droit manquant");
+  });
+});

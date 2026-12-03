@@ -5,7 +5,7 @@ import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";
-import { aujourdhui } from "../lib/dates";
+import { aujourdhui, fr } from "../lib/dates";
 
 const MOIS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
 
@@ -21,8 +21,10 @@ export default function ReportingLcb({ jour }: { jour: string }) {
     try { await api.conformite.enregistrerReportingMensuel({ ...periode, saisies }); setSaisies({}); setRelu((x) => x + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
     catch (x) { setBoite({ type: "erreur", message: message(x) }); }
   } });
+  // Annexe DSIF : même en-tête d'identification sur chaque tableau ; un seul en haut de la feuille, qui porte les cinq tableaux
   const exporter = () => exporterExcel(`Reporting LCB-FT ${MOIS[periode.mois - 1]} ${periode.annee}`, ["Tableau", "Code", "Libellé", "Valeur"],
-    donnees.tableaux.flatMap((t) => t.lignes.map((l) => [t.titre, l.code, l.libelle, valeur(t.cle, l.code, l.valeur)])));
+    donnees.tableaux.flatMap((t) => t.lignes.map((l) => [t.titre, l.code, l.libelle, valeur(t.cle, l.code, l.valeur)])),
+    [`Institution: ${donnees.institution}`, `Exercice Comptable: ${donnees.annee}`, `Date de Début: ${fr(donnees.du)}`, `Date de Fin: ${fr(donnees.au)}`]);
   return (
     <Formulaire className="bloc pile" label="Reporting mensuel BCC" envoyer={enregistrer}>
       <div className="formulaire">
@@ -31,6 +33,12 @@ export default function ReportingLcb({ jour }: { jour: string }) {
         <Champ libelle="Année :">{(p) => <input {...p} className="saisie code court" inputMode="numeric" value={periode.annee}
           onChange={(e) => { const v = Number(e.target.value); if (Number.isInteger(v)) { setPeriode({ ...periode, annee: v }); setSaisies({}); } }} />}</Champ>
       </div>
+      <dl className="infos" aria-label="En-tête de l'état">
+        <div className="info-ligne"><dt>Institution</dt><dd>{donnees.institution}</dd></div>
+        <div className="info-ligne"><dt>Exercice Comptable</dt><dd className="chiffres">{donnees.annee}</dd></div>
+        <div className="info-ligne"><dt>Date de Début</dt><dd className="chiffres">{fr(donnees.du)}</dd></div>
+        <div className="info-ligne"><dt>Date de Fin</dt><dd className="chiffres">{fr(donnees.au)}</dd></div>
+      </dl>
       {donnees.agencesSansProvince.length > 0 && <p className="aide" role="status">Province à renseigner pour : {donnees.agencesSansProvince.join(", ")}.</p>}
       {donnees.tableaux.map((t) => (
         <div key={t.cle} className="defile-x">
