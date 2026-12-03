@@ -1308,10 +1308,10 @@
  },
  "pilier3": {
   "source": "Instr. BCC 55, art. 11, 15 et 21, annexe : tableaux VI à VIII, recopiés tels quels (fautes et repères compris)",
-  "unite": "Montant en millions de Francs Congolais",
   "tableaux": [
    {
     "titre": "TABLEAU VI : FONDS PROPRES REGLEMENTAIRES DES INSTITUTIONS DE MICROFINANCE",
+    "unite": "Montant en millions de Francs Congolais",
     "entete": "LIBELLE",
     "note": "Numéro de référence de la note explicative",
     "colonnes": [
@@ -1337,6 +1337,7 @@
    },
    {
     "titre": "TABLEAU VII : QUALITE DU PORTEFEUILLE DES INSTITUTIONS DE MICROFINANCE",
+    "unite": "Sauf indication contraire, montant en millions de Francs Congolais",
     "entete": "LIBELLE",
     "colonnes": [
      "VALEUR DE LA PERIODE CONCERNEE (PREMIER SEMESTRE OU FIN DE L'EXERCICE COMPTABLE)",
@@ -1449,6 +1450,7 @@
    },
    {
     "titre": "TABLEAU VIII : NORMES PRUDENTIELLES ET INDICATEURS DE PERFORMANCE DES INSTITUTIONS DE MICROFINANCE",
+    "unite": "Sauf indication contraire, montant en millions de Francs Congolais",
     "entete": "Ratios prudentiels",
     "colonnes": [
      "VALEUR DE LA PERIODE CONCERNEE (PREMIER SEMESTRE OU FIN DE L'EXERCICE COMPTABLE)",

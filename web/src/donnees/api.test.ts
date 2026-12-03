@@ -3544,7 +3544,19 @@ describe("journée de guichet", () => {
     await api.balanceAgee.lancer({ date: "2026-12-31" });
     await api.provisions.provisionner({ date: "2026-12-31", credits: [pr] });
     await api.provisions.radier({ date: "2026-12-31", credits: [pe] });
+    // Reprise C3 : déblocages, radiation et provision du 31/12 dans une journée encore ouverte : la colonne n'en tient compte nulle part, ni aux soldes,
+    // ni au portefeuille, ni aux pertes (une seule règle, écritures définitives ; Instr. BCC 55, art. 8, al. 2 ; T336)
+    const lind = async () => { await connecter("bkasongo"); return new Map((await api.rapportsCredit.rapport("indicateurs", { du: "2026-01-01", au: "2026-12-31" })).lignes.map((x) => [String(x.v[1]), x.v])); };
+    let io = await lind();
+    expect([io.get("Ratio d'abandon des créances")![2], io.get("Taux d'encours de crédit")![2], io.get("Portefeuille à Risque")![3]]).toEqual([0, 0, 0]);
+    await connecter("plumbala");
+    const ro = await api.etatsFinanciers.annexe({ exercice: "2026", du: "2026-01-01", au: "2026-12-31", annexe: "pilier-3" });
+    if (ro.forme !== "rapport") throw new Error("forme");
+    const vo = new Map(ro.sections[1]!.lignes!.map((x) => [x.libelle, x.valeurs]));
+    expect([vo.get("Total crédits sortis du bilan")![0], vo.get("Volume des crédits prorogés")![0], vo.get("Total crédits bruts (11)")![0]]).toEqual([0, 0, 0]);
     j.statut = "fermee";                                                                          // écritures définitives seulement
+    io = await lind();
+    expect([io.get("Ratio d'abandon des créances")![2], io.get("Taux d'encours de crédit")![2], io.get("Portefeuille à Risque")![3]].every((v) => Number(v) > 0)).toBe(true);
     const cdf = (p: string) => E.ecritures.filter((e) => E.journees.find((x) => x.id === e.journeeId)?.statut === "fermee").flatMap((e) => e.lignes)
       .filter((l) => l.compte.startsWith(p)).reduce((t, l) => t + (l.sens === "D" ? l.montantCdf : -l.montantCdf), 0);
     const M = (v: number) => Math.round(v / 1e6) / 100;
@@ -3554,7 +3566,9 @@ describe("journée de guichet", () => {
       .toThrow("Rapport Pilier III : arrêté au 30 juin (premier semestre) ou au 31 décembre (fin d'exercice) (Instr. BCC 55, art. 15 et 21).");
     const r = await api.etatsFinanciers.annexe(q);
     if (r.forme !== "rapport") throw new Error("forme");
-    expect([r.unite, r.sections.map((x) => x.titre.slice(0, 13)), r.sections.map((x) => x.entete)]).toEqual(["Montant en millions de Francs Congolais",
+    // Unité propre à chaque tableau, recopiée de l'annexe (VI : montants ; VII et VIII : « Sauf indication contraire », ils portent des ratios)
+    expect([r.unite, r.sections.map((x) => x.unite), r.sections.map((x) => x.titre.slice(0, 13)), r.sections.map((x) => x.entete)]).toEqual([undefined,
+      ["Montant en millions de Francs Congolais", "Sauf indication contraire, montant en millions de Francs Congolais", "Sauf indication contraire, montant en millions de Francs Congolais", undefined],
       ["TABLEAU VI : ", "TABLEAU VII :", "TABLEAU VIII ", ""], ["LIBELLE", "LIBELLE", "Ratios prudentiels", "Indicateurs de performance"]]);
     const [vi, vii, ratios, ind] = r.sections.map((s) => new Map(s.lignes!.map((x) => [x.libelle, x.valeurs])));
     // Tableau VI : fonds propres de base, complémentaires retenus (Instr. BCC 002, art. 11), réglementaires ; colonne des notes vide
@@ -3562,14 +3576,15 @@ describe("journée de guichet", () => {
     expect([vi!.get("Fonds Propres de base (1)")!.slice(0, 2), vi!.get("Fonds Propres complémentaires (2)")![1], vi!.get("Fonds propres réglementaires (3) = (1)+(2)")![1], fp.base + fp.retenus])
       .toEqual([[null, M(fp.base)], M(fp.retenus), M(fp.prudentiels), fp.prudentiels]);
     // Tableau VII : crédits litigieux par tranche (PCCI 3900 à 3904), provisions (3800 à 3804), encours brut et net, crédits prorogés, sortis du bilan (0612)
-    const tranches = ["3900", "3901", "3902", "3903", "3904"].map(cdf), total = tranches.reduce((t, v) => t + v, 0), bruts = ["30", "31", "32", "39"].reduce((t, p) => t + cdf(p), 0);
+    const tranches = ["3900", "3901", "3902", "3903", "3904"].map(cdf), total = tranches.reduce((t, v) => t + v, 0), bruts = ["30", "31", "32", "39"].reduce((t, p) => t + cdf(p), 0)
+      - ["308", "318", "328", "398"].reduce((t, p) => t + cdf(p), 0);   // le principal, sans les intérêts courus des créances rattachées (PCCI, terminologie)
     expect([total > 0, tranches[4], cdf("380") < 0, cdf("0612") > 0]).toEqual([true, 0, true, true]);
     expect(["( ≤ à 30 jours de retard) (1)", "( de 31 à 60 jours de retard) (2)", "( de 61 à 90 jours de retard) (3)", "( de 91 à 180 jours de retard) (4)", "( de plus de 180 jours de retard) (5)"]
       .map((l) => vii!.get(`crédits litigieux ${l}`)![0])).toEqual(tranches.map(M));
     expect([vii!.get("provisions pour crédits litigieux (5)")![0], vii!.get("Crédits litigieux bruts (7) = (1)+(2)+(3)+(4)+(5)")![0], vii!.get("Total crédits bruts (11)")![0],
       vii!.get("Total crédits nets (10)")![0], vii!.get("Fonds propres de base (12)")![0], vii!.get("Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %")![0],
       vii!.get("Volume des crédits prorogés")![0], vii!.get("Total crédits sortis du bilan")![0]])
-      .toEqual([M(-cdf("380")), M(total), M(bruts), M(bruts + cdf("38")), M(fp.base), Math.round(total * 10000 / bruts) / 100, M(E.credits.find((x) => x.id === pr)!.montant), M(cdf("0612"))]);
+      .toEqual([M(-cdf("380")), M(total), M(bruts), M(bruts + cdf("38") - cdf("388")), M(fp.base), Math.round(total * 10000 / bruts) / 100, M(E.credits.find((x) => x.id === pr)!.montant), M(cdf("0612"))]);
     // Lignes que les textes ne définissent pas, et seconde colonne « VALEUR DE LA PERIODE CONCERNEE » : vides
     expect(["Crédits litigieux nets (8) = (1)+(2)+(3)+(4)+(5)", "Taux de provisionnement des crédits litigieux (9)=(6)/(7) en %", "Part des crédits litigieux nets/Total crédits nets (14)=(8)/(10) en %",
       "Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %"].map((l) => vii!.get(l))).toEqual(Array(4).fill([null, null, null, null, null]));
@@ -3592,9 +3607,18 @@ describe("journée de guichet", () => {
       expect([vii!.get("crédits litigieux ( ≤ à 30 jours de retard) (1)")![k], vii!.get("Volume des crédits prorogés")![k]]).toEqual([0, 0]);   // pas encore en retard
     }
     await expect(api.etatsFinanciers.annexe({ ...q, au: "2026-06-30" })).resolves.toMatchObject({ forme: "rapport" });
+    // Un intérêt couru passé en créance rattachée (328) ne change ni le total brut (11), ni le net (10), ni la part (13)
+    const avant = cdf("328");
+    E.ecritures.push({ ...E.ecritures[0]!, id: 9101, numero: "ESSAI-P3", journeeId: j.id, type: undefined, libelle: "Intérêt couru d'essai", piece: "ESSAI-P3",
+      lignes: [{ compte: "328", contrat: `credit:${pr}`, sens: "D", devise: "CDF", montant: 500000000, montantCdf: 500000000 }, { compte: "723", sens: "C", devise: "CDF", montant: 500000000, montantCdf: 500000000 }] });
+    expect(cdf("328")).toBe(avant + 500000000);
+    const r3 = await api.etatsFinanciers.annexe(q);
+    if (r3.forme !== "rapport") throw new Error("forme");
+    const v3 = new Map(r3.sections[1]!.lignes!.map((x) => [x.libelle, x.valeurs]));
+    for (const l of ["Total crédits bruts (11)", "Total crédits nets (10)", "Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %"]) expect(v3.get(l)).toEqual(vii!.get(l));
     // Toute l'institution : le critère Agence ne change rien
     const r2 = await api.etatsFinanciers.annexe({ ...q, agenceId: 99 });
-    expect(r2.forme === "rapport" && r2.sections).toEqual(r.sections);
+    expect(r2.forme === "rapport" && r2.sections).toEqual(r3.sections);
   });
 
   it("pièce d'identité univoque (A9 ; Instr. BCC 15, art. 23 ; Code du numérique, art. 171) : une pièce ne sert qu'à une fiche de client en cours", async () => {
@@ -4574,7 +4598,12 @@ describe("journée de guichet", () => {
     expect([x[5], x[8], x[9]]).toEqual([e1.date, e1.capital + e1.interet, 10]);
     const pv = (await r("previsionnel", { du: "2026-11-01", au: "2027-12-31" })).lignes;
     expect(pv.at(-1)!.v[3]).toBe(e1.capital);
-    const ind = Object.fromEntries((await r("indicateurs", { du: "2026-11-01", au: j })).lignes.map((y) => [String(y.v[1]), y.v]));
+    // Indicateur de gestion : écritures définitives seulement ; le crédit débloqué dans la journée ouverte n'y entre qu'à sa fermeture (T336)
+    const lireInd = async () => Object.fromEntries((await r("indicateurs", { du: "2026-11-01", au: j })).lignes.map((y) => [String(y.v[1]), y.v]));
+    let ind = await lireInd();
+    expect([ind["Portefeuille à Risque"]![3], ind["Nombre d'emprunteurs par agent de crédit"]![2]]).toEqual([0, 0]);
+    const jour = _etat().journees.find((x) => x.date === j)!;
+    jour.statut = "fermee"; ind = await lireInd(); jour.statut = "ouverte";
     expect([ind["Portefeuille à Risque"]![4], ind["Portefeuille à Risque"]![6], ind["Nombre d'emprunteurs par agent de crédit"]![4]]).toEqual([100, "Non", 1]);
     // Registre T248 : dix plus importants débiteurs, prêts aux personnes apparentées (Instr. BCC 002, art. 25 à 29)
     const membre = _etat().tiers.find((t) => t.id === c.tiersId)!;

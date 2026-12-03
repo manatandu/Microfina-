@@ -5406,9 +5406,18 @@ const CONTRA = ["28", "38", "48", "58"];
 const actifRapport = (s: Record<string, number>, deb: Record<string, number>) => Object.entries(s).filter(([k]) => "2345".includes(k[0]!) && !CONTRA.some((x) => k.startsWith(x)) && k.length > 2)
   .reduce((t, [k, v]) => t + ("34".includes(k[0]!) ? deb[k] ?? 0 : Math.max(v, 0)), 0) + classeRapport(s, CONTRA);
 const fondsPropresRapport = (s: Record<string, number>) => -classeRapport(s, ["10", "11", "12", "13", "14", "15"]) - classeRapport(s, ["6", "7"]);
+/** Écritures comptabilisées dans une journée fermée : la même règle que les soldes, pour toute la colonne (Instr. BCC 55, art. 8, al. 2 ; registre T336) */
+const ecrituresFermees = () => new Set(E.ecritures.filter((e) => E.journees.find((j) => j.id === e.journeeId)?.statut === "fermee").map((e) => e.id));
+/** Crédits en cours à la date d'après les seules écritures définitives : déblocage, remboursements et passage en perte comptabilisés dans une journée fermée.
+ *  Comme rapports_credit.en_cours_definitifs */
+function enCoursDefinitifs(d: string) {
+  const f = ecrituresFermees();
+  return creditsRapport({}, d).filter((c) => c.ecritureDeblocageId !== undefined && f.has(c.ecritureDeblocageId)).map((c) => ({ c, s: etatCredit(c, d, (r) => f.has(r.ecritureId)) }))
+    .filter(({ c, s }) => s.capitalRestant > 0 && !E.provisionsCredit.some((x) => x.creditId === c.id && x.nature === "radiation" && x.date <= d && x.ecritureId !== null && f.has(x.ecritureId)));
+}
 function portefeuilleRapport(d: string) {
   let brut = 0, risque = 0; const tiers = new Set<number>(), agents = new Set<number>();
-  for (const { c, s } of enCoursRapport({}, d)) { const r = Math.round(s.capitalRestant * coursDe(c.devise, d)); brut += r; if (s.joursRetard >= 1) risque += r; tiers.add(c.tiersId); if (c.agentId) agents.add(c.agentId); }
+  for (const { c, s } of enCoursDefinitifs(d)) { const r = Math.round(s.capitalRestant * coursDe(c.devise, d)); brut += r; if (s.joursRetard >= 1) risque += r; tiers.add(c.tiersId); if (c.agentId) agents.add(c.agentId); }
   return { brut, risque, emprunteurs: tiers.size, agents: agents.size };
 }
 const veilleDe = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
@@ -5500,7 +5509,7 @@ const rapportsCredit: Record<string, (p: CriteresRapport) => Rapport> = {
   indicateurs(p) {
     const [du, au] = periodeRapport(p), veille = veilleDe(du), s0 = soldesRapport(null, veille), s1 = soldesRapport(null, au), mv = soldesRapport(du, au);
     const p0 = portefeuilleRapport(veille), p1 = portefeuilleRapport(au), brutMoyen = (p0.brut + p1.brut) / 2;
-    const pertes = E.provisionsCredit.filter((x) => x.nature === "radiation" && x.date >= du && x.date <= au)
+    const f = ecrituresFermees(), pertes = E.provisionsCredit.filter((x) => x.nature === "radiation" && x.date >= du && x.date <= au && x.ecritureId !== null && f.has(x.ecritureId))
       .reduce((t, x) => t + Math.round(x.capitalRestant * coursDe(E.credits.find((c) => c.id === x.creditId)!.devise, x.date)), 0);
     const charges = classeRapport(mv, ["6"], ["67"]), produits = -classeRapport(mv, ["7"], ["77"]), resultat = produits + classeRapport(mv, ["76"]) - charges;
     const fpMoyen = (fondsPropresRapport(s0) + fondsPropresRapport(s1)) / 2, actif1 = actifRapport(s1, partsRapport(au)), actifMoyen = (actifRapport(s0, partsRapport(veille)) + actif1) / 2;
@@ -5562,9 +5571,10 @@ function ordreRemb(c: CreditPret, degre: number) {
   const code = E.ordres.find((o) => o.id === oid)?.code ?? "IC";
   return [...code].filter((x) => ELEMENTS_REMB[x]).map((x) => ELEMENTS_REMB[x]!);
 }
-function etatCredit(c: CreditPret, d: string) {
+/** `retenu` : les remboursements à compter, tous sans lui (comme le paramètre charge de remboursements.etat) */
+function etatCredit(c: CreditPret, d: string, retenu?: (r: RemboursementCredit) => boolean) {
   const ech = c.echeancier as EcheanceCredit[];
-  const rb = E.remboursementsCredit.filter((r) => r.creditId === c.id && r.date <= d).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const rb = E.remboursementsCredit.filter((r) => r.creditId === c.id && r.date <= d && (!retenu || retenu(r))).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
   const p: Record<string, number> = Object.fromEntries([...CLES_REMB, "capitalAnticipe"].map((k) => [k, rb.reduce((s, r) => s + (r.repartition[k] ?? 0), 0)]));
   const capitalRegulier = (r: RemboursementCredit) => (r.repartition.capital ?? 0) - (r.repartition.capitalAnticipe ?? 0);
   const echu = ech.filter((e) => e.date <= d);
@@ -9614,7 +9624,7 @@ interface ModeleEtats { liquidites: string[]; bilan: { actif: PosteBilan[]; pass
     resultat: { libelle: string; solde?: string; plus?: string[]; produits?: string[]; charges?: string[] }[];
     ratios: { libelle: string; code?: string; fondsPropres?: boolean }[]; indicateurs: { type: string; libelle: string; ratio: string }[] };
   // Rapport Pilier III : tableaux VI à VIII de l'annexe de l'Instr. BCC 55 (art. 11 ; registre T337)
-  pilier3: { unite: string; tableaux: { titre: string; entete: string; note?: string; colonnes: string[]; vide?: number; lignes: LigneP3[] }[] } }
+  pilier3: { tableaux: { titre: string; unite?: string; entete: string; note?: string; colonnes: string[]; vide?: number; lignes: LigneP3[] }[] } }
 type LigneP3 = { libelle: string; fondsPropres?: "base" | "retenus" | "prudentiels"; debiteur?: string[]; crediteur?: string[]; calcul?: "bruts" | "nets" | "proroges" | "part";
   code?: string; ratio?: string; norme?: string; taux?: boolean; gras?: boolean };
 const ME = MODELE_ETATS as unknown as ModeleEtats;
@@ -11012,7 +11022,7 @@ function etatNormes(p: { date?: string }) {
 // modèle dans replica/etats-pcci.json (rapportActivites). Les rubriques à rédiger et les réponses Oui/Non sortent vides. Registre T110. ----------
 const RA = ME.rapportActivites;
 type LigneRa = { libelle: string; valeurs: (number | string | null)[]; type?: string; gras?: boolean; titre?: boolean };
-type SectionRa = { titre: string; entete?: string; rubriques?: string[]; colonnes?: { titre: string; type: string }[]; lignes?: LigneRa[] };
+type SectionRa = { titre: string; unite?: string; entete?: string; rubriques?: string[]; colonnes?: { titre: string; type: string }[]; lignes?: LigneRa[] };
 type RapportRa = { unite?: string; sections: SectionRa[] };
 const contreRa = (k: string) => RA.contre.some((x) => k.startsWith(x)), debuteRa = (k: string, pref: readonly string[]) => pref.some((x) => k.startsWith(x));
 const posteActifRa = (s: Map<string, number>, pref: readonly string[]) => [...s].reduce((t, [k, v]) => t + ("2345".includes(k[0]!) && debuteRa(k, pref) ? (k[0] === "2" || contreRa(k) ? v : Math.max(v, 0)) : 0), 0);
@@ -11092,11 +11102,14 @@ function colonneP3(d: string, du: string) {
   let n: ReturnType<typeof etatNormes> | null = null, ind = new Map<string, number | null>(), vol: number | null = null;
   try { n = etatNormes({ date: d }); } catch (x) { if (!(x instanceof ErreurMetier)) throw x; }   // sans cours du dollar à cette date, les normes restent vides
   try { ind = new Map(rapportsCredit.indicateurs!({ du, au: d }).lignes.map((x) => [String(x.v[1]), x.v[4] as number | null])); } catch (x) { if (!(x instanceof ErreurMetier)) throw x; }
-  // Volume des crédits prorogés : capital restant dû, au cours du jour, des crédits en cours prorogés à la date (Instr. BCC 003, art. 5 et 12)
-  try { vol = enCoursRapport({}, d).filter(({ c }) => E.prorogations.some((x) => x.creditId === c.id && x.date <= d)).reduce((t, { c, s: e }) => t + Math.round(e.capitalRestant * coursDe(c.devise, d)), 0); }
+  // Volume des crédits prorogés : capital restant dû, au cours du jour, des crédits en cours prorogés à la date (Instr. BCC 003, art. 5 et 12) ;
+  // écritures définitives seulement, comme le reste de la colonne (T336)
+  try { vol = enCoursDefinitifs(d).filter(({ c }) => E.prorogations.some((x) => x.creditId === c.id && x.date <= d)).reduce((t, { c, s: e }) => t + Math.round(e.capitalRestant * coursDe(c.devise, d)), 0); }
   catch (x) { if (!(x instanceof ErreurMetier)) throw x; }
-  const bruts = debitNormes(s, ["30", "31", "32", "39"]);   // PCCI, terminologie : « Encours brut de crédit » ; « Encours net de crédit » : le brut moins les provisions
-  return { s, fp: n?.fondsPropres ?? null, normes: new Map((n?.normes ?? []).map((x) => [x.code, x])), ind, bruts, nets: bruts - creditNormes(s, ["38"]), proroges: vol };
+  // PCCI, terminologie : « Encours brut de crédit », le principal, sans les intérêts courus des créances rattachées (308, 318, 328, 398 ; PCCI, classe 3) ;
+  // « Encours net de crédit » : le brut moins les provisions sur ce principal, sans les provisions sur créances rattachées (388). Comme pilier3.colonne
+  const bruts = debitNormes(s, ["30", "31", "32", "39"], ["308", "318", "328", "398"]);
+  return { s, fp: n?.fondsPropres ?? null, normes: new Map((n?.normes ?? []).map((x) => [x.code, x])), ind, bruts, nets: bruts + debitNormes(s, ["38"], ["388"]), proroges: vol };
 }
 function valeurP3(l: LigneP3, k: ReturnType<typeof colonneP3>): number | null {
   if (l.fondsPropres) return k.fp ? millionsP3(k.fp[l.fondsPropres]) : null;
@@ -11111,10 +11124,10 @@ function valeurP3(l: LigneP3, k: ReturnType<typeof colonneP3>): number | null {
 function pilier3(au: string): RapportRa {
   if (!["06-30", "12-31"].includes(au.slice(5))) throw new ErreurMetier("Rapport Pilier III : arrêté au 30 juin (premier semestre) ou au 31 décembre (fin d'exercice) (Instr. BCC 55, art. 15 et 21).");
   const cols = finsP3(au).map((d, k) => colonneP3(d, k === 0 ? `${d.slice(0, 4)}-01-01` : `${d.slice(0, 4)}-${String(Number(d.slice(5, 7)) - 2).padStart(2, "0")}-01`));
-  return { unite: ME.pilier3.unite, sections: ME.pilier3.tableaux.map((t) => {
+  return { sections: ME.pilier3.tableaux.map((t) => {
     const ratios = !!t.lignes[0]!.norme;
     const colonnes = [...(t.note ? [{ titre: t.note, type: "texte" }] : []), ...t.colonnes.map((titre) => ({ titre, type: ratios ? "taux" : "millions" })), ...(ratios ? [{ titre: "Normes", type: "texte" }] : [])];
-    return { titre: t.titre, entete: t.entete, colonnes, lignes: t.lignes.map((l) => {
+    return { titre: t.titre, ...(t.unite ? { unite: t.unite } : {}), entete: t.entete, colonnes, lignes: t.lignes.map((l) => {
       const v: (number | string | null)[] = cols.map((k) => valeurP3(l, k));
       if (t.vide !== undefined) v.splice(t.vide, 0, null);   // tableau VII : la seconde colonne « VALEUR DE LA PERIODE CONCERNEE » reste vide
       return { libelle: l.libelle, valeurs: [...(t.note ? [null] : []), ...v, ...(ratios ? [l.norme!] : [])], ...(l.taux ? { type: "taux" } : {}), ...(l.gras ? { gras: true } : {}) }; }) };

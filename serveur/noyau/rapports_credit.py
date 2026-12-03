@@ -9,7 +9,7 @@ from .cloison import clause
 from .bd import ErreurMetier, lignes, valeur
 from .modeles_credit import DEGRES
 from .releves import client
-from .remboursements import etat
+from .remboursements import charger_etats, etat
 from .services import cours, exiger, journee_courante, titulaire
 from .visas_credit import ligne
 from .fuseau import jour_agence
@@ -273,10 +273,30 @@ def fonds_propres(s: dict[str, int]) -> int:
     return -classe(s, ("10", "11", "12", "13", "14", "15")) - classe(s, ("6", "7"))
 
 
+# Comptabilisé dans une journée fermée : la même règle que les soldes, pour toute la colonne (Instr. BCC 55, art. 8, al. 2 ; registre T336)
+DEFINITIVE = "exists (select 1 from ecriture e join journee_comptable jc on jc.id = e.journee_id where e.id = {} and jc.statut = 'fermee')"
+
+
+def en_cours_definitifs(u, d: date) -> list[tuple[dict, dict]]:
+    """Crédits en cours à la date d'après les seules écritures définitives, comme soldes et mouvements : déblocage, remboursements et passage en perte
+    comptabilisés dans une journée fermée. Une opération d'une journée encore ouverte n'y entre pas (registre T336)"""
+    i = u["institution_id"]
+    ok = {r["id"] for r in lignes(f"select id from credit where institution_id = %s and {DEFINITIVE.format('credit.ecriture_deblocage_id')}", (i,))}
+    cs = [c for c in credits(u, {}, d) if c["id"] in ok]
+    charge = charger_etats([c["id"] for c in cs])
+    rb = {r["id"] for r in lignes(f"""select r.id from remboursement r join credit c on c.id = r.credit_id
+                                       where c.institution_id = %s and {DEFINITIVE.format('r.ecriture_id')}""", (i,))}
+    charge["remboursements"] = {k: [r for r in v if r["id"] in rb] for k, v in charge["remboursements"].items()}
+    radies = {r["credit_id"] for r in lignes(f"""select pc.credit_id from provision_credit pc where pc.institution_id = %s and pc.nature = 'radiation'
+                                                 and pc.date_operation <= %s and {DEFINITIVE.format('pc.ecriture_id')}""", (i, d))}
+    return [(c, s) for c in cs if (s := etat(c, d, charge))["capitalRestant"] > 0 and c["id"] not in radies]
+
+
 def portefeuille(u, d: date) -> tuple[int, int, int, int]:
-    """Portefeuille brut (capital restant dû), capital des crédits en retard, nombre d'emprunteurs actifs et d'agents de crédit, en CDF au cours du jour"""
+    """Portefeuille brut (capital restant dû), capital des crédits en retard, nombre d'emprunteurs actifs et d'agents de crédit, en CDF au cours du jour ;
+    écritures définitives seulement (en_cours_definitifs)"""
     brut, risque, tiers, agents = 0, 0, set(), set()
-    for c, s, _ in en_cours(u, {}, d):
+    for c, s in en_cours_definitifs(u, d):
         r = round(s["capitalRestant"] * cours(c["devise"].strip(), d))
         brut += r
         if s["joursRetard"] >= 1:
@@ -297,8 +317,9 @@ def indicateurs(u, p) -> dict:
     b1, risque, emprunteurs, agents = portefeuille(inst, au)
     brut_moyen = (b0 + b1) / 2
     pertes = sum(round(x["capital_restant"] * cours(x["devise"].strip(), x["date_operation"])) for x in lignes(
-        """select pc.capital_restant, pc.date_operation, c.devise from provision_credit pc join credit c on c.id = pc.credit_id
-           where pc.institution_id = %s and pc.nature = 'radiation' and pc.date_operation between %s and %s""", (u["institution_id"], du, au)))
+        f"""select pc.capital_restant, pc.date_operation, c.devise from provision_credit pc join credit c on c.id = pc.credit_id
+            where pc.institution_id = %s and pc.nature = 'radiation' and pc.date_operation between %s and %s and {DEFINITIVE.format('pc.ecriture_id')}""",
+        (u["institution_id"], du, au)))
     charges = classe(mv, ("6",), ("67",))                        # charges d'exploitation, hors pertes exceptionnelles
     produits = -classe(mv, ("7",), ("77",))                      # produits d'exploitation, hors produits exceptionnels
     resultat = produits + classe(mv, ("76",)) - charges           # hors subventions d'exploitation (76)

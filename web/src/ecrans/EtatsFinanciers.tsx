@@ -215,7 +215,7 @@ function EditionAnnexes({ ctx, jour }: { ctx: Ctx; jour: string }) {
       r.lignes.map((x) => [x.devise, x.avoirs / 100, x.avoirsCdf / 100, x.engagements / 100, x.engagementsCdf / 100, x.positionCdf / 100]));
     else if (r.forme === "tableau") exporterExcel(r.titre, ["", ...r.colonnes.map((c) => c.titre)],
       [...r.lignes.map((l) => [l.libelle, ...l.valeurs.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]), ...(r.totaux.length ? [["TOTAL", ...r.totaux.map((v, i) => (r.colonnes[i]!.type === "montant" ? v / 100 : v))]] : [])]);
-    else if (r.forme === "rapport") exporterExcel(r.titre, ["Rubrique", "", "", "", "", "", ""], r.sections.flatMap((x) => [[x.titre], ...(x.rubriques ?? []).map((t) => [t]),
+    else if (r.forme === "rapport") exporterExcel(r.titre, ["Rubrique", "", "", "", "", "", ""], r.sections.flatMap((x) => [[x.titre], ...(x.unite ? [[x.unite]] : []), ...(x.rubriques ?? []).map((t) => [t]),
       ...(x.colonnes ? [[x.entete ?? "", ...x.colonnes.map((c) => c.titre)]] : []), ...(x.lignes ?? []).map((l) => [l.libelle, ...l.valeurs.map((v, i) => celluleRapport(v, l.type ?? x.colonnes![i]!.type, true))]), [""]]));
     else exporterExcel(r.titre, ["Rubrique", "Compte", "Intitulé", "N", "N - 1"], r.sections.flatMap((s) => [[s.libelle, "", "", s.n / 100, s.n1 / 100], ...s.lignes.map((l) => ["", l.compte, l.intitule, l.n / 100, l.n1 / 100])]));
   }
@@ -265,9 +265,10 @@ function EditionAnnexes({ ctx, jour }: { ctx: Ctx; jour: string }) {
         <tfoot><tr><td></td><th scope="row">TOTAL</th><td className="num chiffres"><strong>{n(r.n)}</strong></td><td className="num chiffres"><strong>{n(r.n1)}</strong></td></tr></tfoot>
       </table></div>}
       {r?.forme === "rapport" && <div className="pile">
-        <p className="aide">{r.titre}, du {fr(r.du)} au {fr(r.au)}, {r.unite ?? "montants en CDF"}{texteEdition(r?.edition)}</p>
+        <p className="aide">{r.titre}, du {fr(r.du)} au {fr(r.au)}{r.sections.some((x) => x.unite) ? "" : `, ${r.unite ?? "montants en CDF"}`}{texteEdition(r?.edition)}</p>
         {r.sections.map((x, k) => <section key={k} className="pile" aria-label={x.titre || x.entete || "Identité de l'institution"}>
           {x.titre && <h3>{x.titre}</h3>}
+          {x.unite && <p><em>{x.unite}</em></p>}
           {x.rubriques?.map((t) => <p key={t}>{t}</p>)}
           {x.colonnes && <div className="defile-x"><table className="grille">
             <thead><tr><th scope="col">{x.entete ?? (x.titre === "INDICATEURS DE PERFORMANCE" ? "TYPE D'INDICATEUR" : x.titre === "RATIOS PRUDENTIELS" ? "RATIOS" : "RUBRIQUES")}</th>

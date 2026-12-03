@@ -5974,7 +5974,15 @@ def test_rapports_credit(clients, journee):
     assert (x[0]["v"][5], x[0]["v"][8], x[0]["v"][9]) == (e1[0].isoformat(), e1[1] + e1[2], 10)
     pv = r("previsionnel", du="2026-11-01", au="2027-12-31").json()["lignes"]
     assert pv[-1]["v"][3] == e1[1] and sum(y["v"][1] for y in pv) == ident("select sum(capital) from echeance where credit_id = %s and date_due > '2026-11-05'", (cid,))
-    ind = {y["v"][1]: y["v"] for y in r("indicateurs", du="2026-11-01", au="2026-11-05").json()["lignes"]}
+    # Indicateur de gestion : écritures définitives seulement ; le crédit débloqué dans la journée ouverte n'y entre qu'à sa fermeture (T336)
+    lire_ind = lambda: {y["v"][1]: y["v"] for y in r("indicateurs", du="2026-11-01", au="2026-11-05").json()["lignes"]}
+    ind = lire_ind()
+    assert ind["Portefeuille à Risque"][3] == 0 and ind["Nombre d'emprunteurs par agent de crédit"][2] == 0
+    with connection.cursor() as cur:
+        cur.execute("update journee_comptable set statut = 'fermee' where id = %s", (journee[0]["id"],))
+    ind = lire_ind()
+    with connection.cursor() as cur:
+        cur.execute("update journee_comptable set statut = 'ouverte' where id = %s", (journee[0]["id"],))
     assert ind["Portefeuille à Risque"][4] == 100 and ind["Portefeuille à Risque"][6] == "Non"
     assert ind["Nombre d'emprunteurs par agent de crédit"][4] == 1
     # Registre T248 : dix plus importants débiteurs, prêts aux personnes apparentées (Instr. BCC 002, art. 25 à 29)
@@ -8730,14 +8738,25 @@ def test_pilier3(clients, journee):
     agent.post("/api/credit/balance-agee", {"date": "2026-12-31"}, **H)
     assert agent.post("/api/credit/provisions/provisionner", {"date": "2026-12-31", "credits": [pr]}, **H).status_code == 200
     assert agent.post("/api/credit/provisions/radiation", {"date": "2026-12-31", "credits": [pe]}, **H).status_code == 200
-    executer("update journee_comptable set statut = 'fermee' where id = %s", (journee[0]["id"],))   # écritures définitives seulement
     q = {"exercice": 2026, "du": "2026-01-01", "au": "2026-12-31", "annexe": "pilier-3"}
     lire = lambda c, **x: c.get("/api/comptabilite/etats-financiers/annexe", {**q, **x}, **H).json()
+    lind = lambda: {x["v"][1]: x["v"] for x in agent.get("/api/credit/rapports/indicateurs", {"du": "2026-01-01", "au": "2026-12-31"}, **H).json()["lignes"]}
+    # Reprise C3 : déblocages, radiation et provision du 31/12 dans une journée encore ouverte : la colonne n'en tient compte nulle part, ni aux soldes,
+    # ni au portefeuille, ni aux pertes (une seule règle, écritures définitives ; Instr. BCC 55, art. 8, al. 2 ; T336)
+    io, vo = lind(), {x["libelle"]: x["valeurs"] for x in lire(compta)["sections"][1]["lignes"]}
+    assert (io["Ratio d'abandon des créances"][2], io["Taux d'encours de crédit"][2], io["Portefeuille à Risque"][3]) == (0, 0, 0)
+    assert (vo["Total crédits sortis du bilan"][0], vo["Volume des crédits prorogés"][0], vo["Total crédits bruts (11)"][0]) == (0, 0, 0)
+    executer("update journee_comptable set statut = 'fermee' where id = %s", (journee[0]["id"],))   # écritures définitives seulement
+    io = lind()
+    assert io["Ratio d'abandon des créances"][2] > 0 and io["Taux d'encours de crédit"][2] > 0 and io["Portefeuille à Risque"][3] > 0
     assert lire(compta, au="2026-11-05")["message"] == (
         "Rapport Pilier III : arrêté au 30 juin (premier semestre) ou au 31 décembre (fin d'exercice) (Instr. BCC 55, art. 15 et 21).")
     r = lire(compta)
     assert "message" not in r, r
-    assert (r["forme"], r["unite"]) == ("rapport", "Montant en millions de Francs Congolais")
+    # Unité propre à chaque tableau, recopiée de l'annexe (VI : montants ; VII et VIII : « Sauf indication contraire », ils portent des ratios)
+    assert r["forme"] == "rapport" and "unite" not in r
+    assert [x.get("unite") for x in r["sections"]] == ["Montant en millions de Francs Congolais", "Sauf indication contraire, montant en millions de Francs Congolais",
+                                                       "Sauf indication contraire, montant en millions de Francs Congolais", None]
     assert [x["titre"][:13] for x in r["sections"]] == ["TABLEAU VI : ", "TABLEAU VII :", "TABLEAU VIII ", ""]
     assert [x["entete"] for x in r["sections"]] == ["LIBELLE", "LIBELLE", "Ratios prudentiels", "Indicateurs de performance"]
     vi, vii, ratios, ind = ({x["libelle"]: x["valeurs"] for x in s["lignes"]} for s in r["sections"])
@@ -8753,10 +8772,11 @@ def test_pilier3(clients, journee):
     for k, l in enumerate(("( ≤ à 30 jours de retard) (1)", "( de 31 à 60 jours de retard) (2)", "( de 61 à 90 jours de retard) (3)",
                            "( de 91 à 180 jours de retard) (4)", "( de plus de 180 jours de retard) (5)")):
         assert vii[f"crédits litigieux {l}"][0] == M(tranches[k])
-    bruts = sum(cdf(k) for k in ("30", "31", "32", "39"))
+    # Encours brut : le principal, sans les intérêts courus des créances rattachées ; net : sans les provisions sur créances rattachées (PCCI, terminologie)
+    bruts = sum(cdf(k) for k in ("30", "31", "32", "39")) - sum(cdf(k) for k in ("308", "318", "328", "398"))
     assert vii["provisions pour crédits litigieux (5)"][0] == M(-cdf("380")) > 0
     assert vii["Crédits litigieux bruts (7) = (1)+(2)+(3)+(4)+(5)"][0] == M(sum(tranches))
-    assert (vii["Total crédits bruts (11)"][0], vii["Total crédits nets (10)"][0]) == (M(bruts), M(bruts + cdf("38")))
+    assert (vii["Total crédits bruts (11)"][0], vii["Total crédits nets (10)"][0]) == (M(bruts), M(bruts + cdf("38") - cdf("388")))
     assert vii["Fonds propres de base (12)"][0] == vi["Fonds Propres de base (1)"][1]
     assert vii["Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %"][0] == round(sum(tranches) * 10000 / bruts) / 100
     cap = ident("select montant from credit where id = %s", (pr,))
@@ -8781,7 +8801,20 @@ def test_pilier3(clients, journee):
         x = compta.get(f"/api/comptabilite/normes-prudentielles?date={d}", **H).json()
         assert vi["Fonds propres réglementaires (3) = (1)+(2)"][k] == (None if "message" in x else M(x["fondsPropres"]["prudentiels"]))
         assert vii["crédits litigieux ( ≤ à 30 jours de retard) (1)"][k] == 0 and vii["Volume des crédits prorogés"][k] == 0   # pas encore en retard
+    # Un intérêt couru passé en créance rattachée (328) ne change ni le total brut (11), ni le net (10), ni la part (13)
+    from noyau.bd import une
+    from noyau.fin_periode import ecrire
+    util = une("select u.id, u.login, u.nom, u.institution_id, u.agence_id from utilisateur u where u.login = 'plumbala'")
+    avant = cdf("328")
+    ecrire(util, journee[0]["id"], date(2026, 12, 31), "Intérêt couru d'essai", "normale", "reevaluation",
+           [{"compte": "328", "contrat": f"credit:{pr}", "sens": "D", "devise": "CDF", "montant": 50_000_000, "cdf": 50_000_000},
+            {"compte": "723", "sens": "C", "devise": "CDF", "montant": 50_000_000, "cdf": 50_000_000}])
+    assert cdf("328") == avant + 50_000_000
+    v2 = {x["libelle"]: x["valeurs"] for x in lire(compta)["sections"][1]["lignes"]}
+    for l in ("Total crédits bruts (11)", "Total crédits nets (10)", "Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %"):
+        assert v2[l] == vii[l], l
     # Toute l'institution : le chef d'une autre agence, ou le critère Agence, ne change rien
+    r = lire(compta)
     ag2, chef2, _, _ = agence_temoin()
     executer("insert into profil_droit (profil_id, droit_code) select id, 'S122' from profil where code = 'chef_agence' on conflict do nothing")
     assert lire(chef2, agenceId=ag2)["sections"] == r["sections"]

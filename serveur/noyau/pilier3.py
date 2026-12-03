@@ -4,7 +4,7 @@ de microcrédit (art. 11), arrêtés au premier semestre et en fin d'exercice (a
 - Colonnes : la période concernée, puis les trois fins de trimestre précédentes (N-1 à N-3). Flux de la période concernée : du 1er janvier à l'arrêté ;
   flux d'une colonne N-k : son trimestre.
 - Écritures définitives (journées fermées), comme les états financiers et les normes (Instr. BCC 55, art. 8, al. 2 ; registre T336).
-- Montants en millions de CDF (annexe) ; ratios en %. Ce que les textes ne définissent pas sort vide.
+- Montants en millions de CDF ; ratios en %. Mention de l'unité propre à chaque tableau, recopiée de l'annexe. Ce que les textes ne définissent pas sort vide.
 Le modèle (titres, libellés, normes, recopiés de l'annexe) est dans replica/etats-pcci.json, clé « pilier3 », lu aussi par le navigateur. Registre T337."""
 import calendar
 import math
@@ -15,6 +15,7 @@ from .etats_financiers import MODELE, soldes
 from .services import cours
 
 P3 = MODELE["pilier3"]
+RATTACHEES = ("308", "318", "328", "398")                  # créances rattachées des comptes de crédits (PCCI, liste des comptes)
 
 
 def fins(au: date) -> list[date]:
@@ -38,7 +39,7 @@ def pct(a, b):
 def colonne(u, d: date, du: date) -> dict:
     """Les valeurs d'une colonne : arrêté d, flux du jour du à d"""
     from . import normes
-    from .rapports_credit import en_cours, indicateurs
+    from .rapports_credit import en_cours_definitifs, indicateurs
     s = soldes(u, d, d.year, vidage=True)[0]
     try:
         n = normes.etat(u, {"date": d.isoformat()})
@@ -48,16 +49,20 @@ def colonne(u, d: date, du: date) -> dict:
         ind = {x["v"][1]: x["v"][4] for x in indicateurs(u, {"du": du.isoformat(), "au": d.isoformat()})["lignes"]}
     except ErreurMetier:
         ind = {}
-    # Volume des crédits prorogés : capital restant dû, au cours du jour, des crédits en cours prorogés à la date (Instr. BCC 003, art. 5 et 12)
+    # Volume des crédits prorogés : capital restant dû, au cours du jour, des crédits en cours prorogés à la date (Instr. BCC 003, art. 5 et 12) ;
+    # écritures définitives seulement, comme le reste de la colonne (T336)
     proroges = {r["credit_id"] for r in lignes("""select p.credit_id from credit_prorogation p join credit c on c.id = p.credit_id
                                                   where c.institution_id = %s and p.date_prorogation <= %s""", (u["institution_id"], d))}
     try:
-        vol = sum(round(x["capitalRestant"] * cours(c["devise"].strip(), d)) for c, x, _ in en_cours({**u, "agence_id": None}, {}, d) if c["id"] in proroges)
+        vol = sum(round(x["capitalRestant"] * cours(c["devise"].strip(), d)) for c, x in en_cours_definitifs({**u, "agence_id": None}, d) if c["id"] in proroges)
     except ErreurMetier:
         vol = None
-    bruts = normes.d(s, *normes.CREDITS)                   # PCCI, terminologie : « Encours brut de crédit »
+    # PCCI, terminologie : « Encours brut de crédit », le principal (« Encours des crédits : Solde du principal non encore remboursé ») ; les intérêts
+    # courus portés aux créances rattachées (308, 318, 328, 398 ; PCCI, classe 3) n'en sont pas. « Encours net de crédit » : le brut moins les
+    # provisions sur ce principal, sans les provisions sur créances rattachées (388)
+    bruts = normes.d(s, *normes.CREDITS, sauf=RATTACHEES)
     return {"s": s, "fp": n["fondsPropres"] if n else None, "normes": {x["code"]: x for x in n["normes"]} if n else {}, "ind": ind,
-            "bruts": bruts, "nets": bruts - normes.c(s, "38"), "proroges": vol}       # « Encours net de crédit » : le brut moins les provisions
+            "bruts": bruts, "nets": bruts - normes.c(s, "38", sauf=("388",)), "proroges": vol}
 
 
 def valeur(l: dict, k: dict):
@@ -100,5 +105,5 @@ def rapport(u, au: date) -> dict:
                 v.insert(t["vide"], None)
             out.append({"libelle": l["libelle"], "valeurs": ([None] if t.get("note") else []) + v + ([l["norme"]] if ratios else []),
                         **({"type": "taux"} if l.get("taux") else {}), **({"gras": True} if l.get("gras") else {})})
-        sections.append({"titre": t["titre"], "entete": t["entete"], "colonnes": colonnes, "lignes": out})
-    return {"unite": P3["unite"], "sections": sections}
+        sections.append({"titre": t["titre"], **({"unite": t["unite"]} if t.get("unite") else {}), "entete": t["entete"], "colonnes": colonnes, "lignes": out})
+    return {"sections": sections}                          # l'unité de chaque tableau, telle que l'annexe la donne
