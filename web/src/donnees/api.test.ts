@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, compteParts, enrolementVide, calculRuptureDat, exemplesDemo, rib, numeroRib } from "./api";
+import { composerNumeroCompte, composerPiece, api, _remplacer, _etat, _poster, compteParts, enrolementVide, calculRuptureDat, exemplesDemo, rib, numeroRib, echeanceCip } from "./api";
 
 /** Mentions de l'identité et de la pièce exigées à l'enrôlement (Instr. BCC 15, art. 12 et 13 ; registre S37-1) */
 const IDENTITE = { prenom: "Marie", naissance: "1990-01-15", lieuNaissance: "Kinshasa", adresse: "Matete, avenue Kinsaku 12", pieceDelivreeLe: "2024-01-10",
@@ -932,7 +932,7 @@ describe("journée de guichet", () => {
     await expect(api.plaintes.repondre(p.id, { fondee: true, reponse: "Excuses" })).rejects.toThrow("Réservé");   // la caissière enregistre, le chef répond
     await connecter("jpmukendi");
     await expect(api.plaintes.repondre(p.id, { fondee: true, reponse: "Excuses" })).rejects.toThrow("réparation");
-    const rp = await api.plaintes.repondre(p.id, { fondee: true, reponse: "Excuses ; un second guichet ouvre aux heures de pointe", reparation: "Frais de la journée remboursés" });
+    const rp = await api.plaintes.repondre(p.id, { fondee: true, reponse: "Excuses ; un second guichet ouvre aux heures de pointe", reparation: "Frais de la journée remboursés", operationExterieur: false });
     expect([rp.statut, rp.fondee]).toEqual(["repondue", true]);
     const r = await api.plaintes.rapport("2026-10-01", "2026-12-31");
     expect([r.total, r.suites.fondee, r.provenances.find((x) => x.cle === "guichet")!.nombre]).toEqual([1, 1, 1]);
@@ -959,6 +959,31 @@ describe("journée de guichet", () => {
     e.agences[0]!.siege = true;
     const p = await api.plaintes.enregistrer({ cle: cle(), ...corps });
     expect(e.plaintes.find((x) => x.id === p.id)!.agenceId).toBe(e.agences[0]!.id);
+  });
+
+  it("réparation d'une plainte fondée (Instr. BCC 39, art. 15, al. 1 et 2 ; registre T365) : immédiate, ou 45 jours ouvrables pour une opération avec l'extérieur, comme le serveur", async () => {
+    await journeeOuverte();
+    expect(echeanceCip("2026-09-07", 45)).toBe("2026-11-09");
+    const pl = (recueLe: string) => api.plaintes.enregistrer({ cle: cle(), recueLe, plaignant: "Kanku Marie", canal: "lettre", provenance: "agence", nature: "autre", objet: "Transfert reçu de l'étranger non crédité" });
+    const p = await pl("2026-08-31"), q = await pl("2026-11-02"), n = await pl("2026-11-02");
+    await expect(api.plaintes.reparer(p.id, {})).rejects.toThrow("Réservé");
+    await connecter("jpmukendi");
+    const rep = (id: number, d: object) => api.plaintes.repondre(id, { fondee: true, reponse: "Erreur reconnue", reparation: "Montant crédité", ...d });
+    await expect(rep(p.id, { repondueLe: "2026-08-31" })).rejects.toThrow("opération avec l'extérieur (Instr. BCC 39, art. 15)");
+    let r = await rep(p.id, { repondueLe: "2026-08-31", operationExterieur: true });
+    expect([r.operationExterieur, r.repareeLe, r.echeanceReparation, r.reparationEnRetard]).toEqual([true, "", "2026-11-02", true]);   // 45 jours ouvrables, dépassés le 05/11
+    for (const le of ["2026-08-30", "2026-11-06", "05/11/2026"]) await expect(api.plaintes.reparer(p.id, { repareeLe: le })).rejects.toThrow("Date de réparation invalide.");
+    r = await api.plaintes.reparer(p.id, { repareeLe: "2026-11-04" });
+    expect([r.repareeLe, r.reparationEnRetard]).toEqual(["2026-11-04", false]);
+    await expect(api.plaintes.reparer(p.id, {})).rejects.toThrow("Cette plainte n'attend pas de réparation.");
+    _etat().feries.push({ date: "2026-10-01", description: "Essai", exercice: 2026 });
+    expect((await api.plaintes.lister("repondue")).find((x) => x.id === p.id)!.echeanceReparation).toBe("2026-11-03");   // un jour férié de l'institution ne compte pas
+    r = await rep(q.id, { operationExterieur: false });   // al. 1 : réparation immédiate, à la date de la réponse
+    expect([r.repareeLe, r.echeanceReparation, r.reparationEnRetard]).toEqual([r.repondueLe, "", false]);
+    await expect(api.plaintes.reparer(q.id, {})).rejects.toThrow("Cette plainte n'attend pas de réparation.");
+    r = await api.plaintes.repondre(n.id, { fondee: false, reponse: "Transfert crédité le jour de sa réception", operationExterieur: true });
+    expect([r.operationExterieur, r.repareeLe, r.echeanceReparation]).toEqual([null, "", ""]);
+    await expect(api.plaintes.reparer(n.id, {})).rejects.toThrow("Cette plainte n'attend pas de réparation.");
   });
 
   it("refuse ce qui doit l'être", async () => {

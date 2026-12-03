@@ -693,6 +693,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "plaintes.enregistrer": [
 "SC03"
 ],
+"plaintes.reparer": [
+"SC03"
+],
 "plaintes.repondre": [
 "SC03"
 ],

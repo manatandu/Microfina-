@@ -56,10 +56,11 @@ def rib(code_etablissement: str | None, code_agence: str | None, numero_rib: str
     return f"{base}{97 - int(base) * 100 % 97:02d}"
 
 
-def echeance(d: date, feries: frozenset = frozenset()) -> date:
-    """Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (art. 10 ; « 48 heures » à l'art. 15 ; registre E06-2)"""
+def echeance(d: date, feries: frozenset = frozenset(), jours: int = 2) -> date:
+    """Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (art. 10 ; « 48 heures » à l'art. 15 ; registre E06-2).
+    Le même compte sert aux 45 jours ouvrables de la réparation d'une plainte (Instr. BCC 39, art. 15, al. 2 ; registre T365)."""
     n = 0
-    while n < 2:
+    while n < jours:
         d += timedelta(days=1)
         if d.weekday() < 5 and d not in feries:
             n += 1

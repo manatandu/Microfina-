@@ -559,6 +559,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       enregistrer: (d: object) => post("/plaintes", d),
       lister: (statut = "", du = "", au = "") => get(`/plaintes?statut=${statut}&du=${du}&au=${au}`),
       repondre: (id: number, d: object) => post(`/plaintes/${id}/reponse`, d),
+      reparer: (id: number, d: object) => post(`/plaintes/${id}/reparation`, d),
       rapport: (du: string, au: string) => get(`/plaintes/rapport?du=${du}&au=${au}`),
     },
     releves: {

@@ -5050,7 +5050,7 @@ def test_plaintes(clients, journee):
     assert r.status_code == 422 and "Plaignant, Objet" in r.json()["message"]
     assert caisse.post(f"/api/plaintes/{p['id']}/reponse", {"fondee": True, "reponse": "Excuses"}, **H).status_code == 403
     assert "réparation" in chef.post(f"/api/plaintes/{p['id']}/reponse", {"fondee": True, "reponse": "Excuses"}, **H).json()["message"]
-    rp = chef.post(f"/api/plaintes/{p['id']}/reponse", {"fondee": True, "reponse": "Excuses", "reparation": "Frais remboursés"}, **H).json()
+    rp = chef.post(f"/api/plaintes/{p['id']}/reponse", {"fondee": True, "reponse": "Excuses", "reparation": "Frais remboursés", "operationExterieur": False}, **H).json()
     assert (rp["statut"], rp["fondee"]) == ("repondue", True)
     rap = chef.get("/api/plaintes/rapport?du=2026-10-01&au=2026-12-31", **H).json()
     assert (rap["total"], rap["suites"]["fondee"]) == (1, 1)
@@ -5086,6 +5086,47 @@ def test_plainte_unite_centrale(clients, journee):
     assert r.json()["agence"] == ident("select nom from agence where siege")
     rp = chef.post(f"/api/plaintes/{r.json()['id']}/reponse", {"fondee": False, "reponse": "Déblocage fait le jour prévu au contrat", "repondueLe": "2026-11-05"}, **H)
     assert rp.status_code == 200 and rp.json()["statut"] == "repondue"
+
+
+def test_plainte_reparation_exterieur(clients, journee):
+    """Instr. BCC 39, art. 15, al. 1 et 2 (registre T365) : la plainte fondée est réparée immédiatement ; sur une opération avec l'extérieur, la réparation
+    se réalise dans les 45 jours ouvrables (du lundi au vendredi, hors jours fériés de l'institution, registre E06-2) et sa date se note"""
+    from datetime import date
+    from noyau.bd import executer
+    from noyau.cip import echeance
+    caisse, chef = clients["caisse"], clients["chef"]
+    assert echeance(date(2026, 9, 7), frozenset(), 45) == date(2026, 11, 9)
+    pl = lambda recue: caisse.post("/api/plaintes", {"cle": cle(), "recueLe": recue, "plaignant": "Kanku Marie", "canal": "lettre", "provenance": "agence",
+                                                     "nature": "autre", "objet": "Transfert reçu de l'étranger non crédité"}, **H).json()
+    rep = lambda p, d: chef.post(f"/api/plaintes/{p['id']}/reponse", {"fondee": True, "reponse": "Erreur reconnue", "reparation": "Montant crédité", **d}, **H)
+    rpr = lambda c, p, d: c.post(f"/api/plaintes/{p['id']}/reparation", d, **H)
+    vue = lambda p: [y for y in chef.get("/api/plaintes?statut=repondue", **H).json() if y["id"] == p["id"]][0]
+    p = pl("2026-08-31")
+    for d in ({}, {"operationExterieur": "oui"}):
+        r = rep(p, {**d, "repondueLe": "2026-08-31"})
+        assert r.status_code == 422 and "opération avec l'extérieur (Instr. BCC 39, art. 15)" in r.json()["message"]
+    r = rep(p, {"operationExterieur": True, "repondueLe": "2026-08-31"})
+    assert r.status_code == 200, r.content
+    assert {k: r.json()[k] for k in ("operationExterieur", "repareeLe", "echeanceReparation", "reparationEnRetard")} == \
+        {"operationExterieur": True, "repareeLe": "", "echeanceReparation": "2026-11-02", "reparationEnRetard": True}   # 45 jours ouvrables, dépassés le 05/11
+    assert rpr(caisse, p, {}).status_code == 403
+    for le in ("2026-08-30", "2026-11-06", "05/11/2026"):
+        r = rpr(chef, p, {"repareeLe": le})
+        assert r.status_code == 422 and r.json()["message"] == "Date de réparation invalide."
+    r = rpr(chef, p, {"repareeLe": "2026-11-04"})
+    assert r.status_code == 200, r.content
+    assert (r.json()["repareeLe"], r.json()["reparationEnRetard"]) == ("2026-11-04", False)
+    assert rpr(chef, p, {}).json()["message"] == "Cette plainte n'attend pas de réparation."
+    executer("insert into jour_ferie (institution_id, date_ferie, description, annee) select institution_id, '2026-10-01', 'Essai', 2026 from utilisateur where login = 'jpmukendi'")
+    assert vue(p)["echeanceReparation"] == "2026-11-03"                                   # un jour férié de l'institution ne compte pas
+    q = pl("2026-11-02")
+    r = rep(q, {"operationExterieur": False}).json()                                       # al. 1 : réparation immédiate, à la date de la réponse
+    assert (r["repareeLe"], r["echeanceReparation"], r["reparationEnRetard"]) == (r["repondueLe"], "", False)
+    assert rpr(chef, q, {}).json()["message"] == "Cette plainte n'attend pas de réparation."
+    q = pl("2026-11-02")
+    r = chef.post(f"/api/plaintes/{q['id']}/reponse", {"fondee": False, "reponse": "Transfert crédité le jour de sa réception", "operationExterieur": True}, **H).json()
+    assert (r["operationExterieur"], r["repareeLe"], r["echeanceReparation"]) == (None, "", "")
+    assert rpr(chef, q, {}).json()["message"] == "Cette plainte n'attend pas de réparation."
 
 
 def test_balance_agee(clients, journee):

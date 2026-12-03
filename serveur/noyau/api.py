@@ -3413,6 +3413,11 @@ def plaintes_repondre(request, pid: int, corps: dict = Body(...)):
     return plaintes.repondre(u(request), pid, corps)
 
 
+@api.post("/plaintes/{pid}/reparation")
+def plaintes_reparer(request, pid: int, corps: dict = Body(...)):
+    return plaintes.reparer(u(request), pid, corps)
+
+
 @api.get("/plaintes/rapport")
 def plaintes_rapport(request, du: str = "", au: str = ""):
     return plaintes.rapport(u(request), du, au)

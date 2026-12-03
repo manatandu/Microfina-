@@ -343,6 +343,7 @@ Rapport sur les états financiers d'une COOPEC, remis par le porteur. Seuls les 
 | Instr. BCC 28, annexe, § 1 (ordre 2) et § 6 | Code agence de cinq chiffres attribué par l'institution à chacune de ses agences, communiqué à la BCC | Paramétrage > Info société, page Agence | agence.code_rib (migration 0259), societe.enregistrer_agence ; à côté du Code de Microfina++ (registre T362) | en place |
 | Instr. BCC 28, art. 2 et 3, annexe, § 1 (ordre 3), § 2, § 4 et § 7 ; Instr. BCC 52, art. 14 | Numéro de compte de onze chiffres attribué à l'ouverture ; RIB de 23 chiffres, clé modulo 97, dans la déclaration du compte au SRCC | Conformité > Centrales de la BCC ; comptes de dépôt | compte_depot.numero_rib (migration 0259, attribué à l'insertion), cip.rib (registre T363) | en place |
 | Instr. BCC 39, art. 3 et 4 | Le client peut s'adresser directement à l'Unité Centrale de traitement des plaintes | Client > Conformité > Plaintes | plaintes.enregistrer : plainte reçue par un utilisateur de « Toutes les agences » rattachée à l'agence Siège (registre T364) | en place |
+| Instr. BCC 39, art. 15, al. 1 et 2 | Plainte fondée : réparation immédiate ; pour une opération avec l'extérieur, réparation endéans 45 jours ouvrables | Client > Conformité > Plaintes | plaintes.repondre : « Opération avec l'extérieur » obligatoire si fondée ; échéance de réparation en jours ouvrables (cip.echeance, hors jours fériés), retard signalé ; plaintes.reparer : date de réparation (registre T365) | en place |
 
 ## Sources retenues (21/11/2026)
 

@@ -1,6 +1,6 @@
 // Écart E07 (docs/reglementaire/ECARTS-2026-11-15.md) : Client > Conformité > Plaintes. Écran imposé par les textes, absent de Microfina++.
 // Instr. BCC 39 : art. 3 et 4 (reçues dans tous les points d'exploitation), 5 (suite sous 45 jours calendaires), 7 (référence unique remise au client),
-// 10 (canaux), 15 (réparation), 17 (dossier gardé dix ans), 19 (rapport trimestriel) ; loi 11/020, art. 61.
+// 10 (canaux), 15 (réparation ; al. 2 : 45 jours ouvrables pour une opération avec l'extérieur, registre T365), 17 (dossier gardé dix ans), 19 (rapport trimestriel) ; loi 11/020, art. 61.
 import { useState } from "react";
 import { api } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
@@ -20,6 +20,7 @@ const NATURES = [["depot", "Dépôt"], ["retrait", "Retrait"], ["credit", "Créd
   ["paiement", "Opération de paiement non autorisée ou mal exécutée"], ["autre", "Autre"]] as const;
 const ONGLETS = [["recue", "À traiter"], ["repondue", "Répondues"], ["rapport", "Rapport trimestriel"]] as const;
 const VIDE = { recueLe: "", plaignant: "", contact: "", canal: "personne", provenance: "agence", nature: "depot", objet: "" };
+const REPONSE_VIDE = { fondee: "", exterieur: "", reponse: "", reparation: "" } as const;
 const nomComplet = (t: Tiers) => t.intitule || [t.nom, t.postnom, t.prenom].filter(Boolean).join(" ");
 
 export default function Plaintes() {
@@ -33,7 +34,8 @@ export default function Plaintes() {
   const [cle, setCle] = useState(nouvelleCle);
   const [recherche, setRecherche] = useState(false);
   const [choisie, setChoisie] = useState<Plainte | null>(null);
-  const [r, setR] = useState<{ fondee: "" | "oui" | "non"; reponse: string; reparation: string }>({ fondee: "", reponse: "", reparation: "" });
+  const [r, setR] = useState<{ fondee: "" | "oui" | "non"; exterieur: "" | "oui" | "non"; reponse: string; reparation: string }>(REPONSE_VIDE);
+  const [repareeLe, setRepareeLe] = useState("");
   const [accuse, setAccuse] = useState<Plainte | null>(null);
   const imp = useImpression("accuse_plainte", accuse?.id, ".fiche .a-imprimer");   // original, puis duplicatas (registre T217)
   const entete = useEntete();
@@ -56,7 +58,15 @@ export default function Plaintes() {
   function repondre() {
     if (!choisie) return;
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer la réponse ?", oui: async () => {
-      try { setChoisie(await api.plaintes.repondre(choisie.id, { fondee: r.fondee === "" ? undefined : r.fondee === "oui", reponse: r.reponse, reparation: r.reparation })); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+      try { setChoisie(await api.plaintes.repondre(choisie.id, { fondee: r.fondee === "" ? undefined : r.fondee === "oui", reponse: r.reponse, reparation: r.reparation,
+        operationExterieur: r.fondee !== "oui" || r.exterieur === "" ? undefined : r.exterieur === "oui" })); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+      catch (x) { setBoite({ type: "erreur", message: message(x) }); }
+    } });
+  }
+  function reparer() {   // Instr. BCC 39, art. 15, al. 2 (registre T365)
+    if (!choisie) return;
+    setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
+      try { setChoisie(await api.plaintes.reparer(choisie.id, { repareeLe: repareeLe || jour })); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
   }
@@ -74,15 +84,15 @@ export default function Plaintes() {
           <tbody>
             {(donnees ?? []).length === 0 && <tr><td colSpan={7}>Aucune ligne.</td></tr>}
             {(donnees ?? []).map((x) => (
-              <tr key={x.id} className="ligne-choix" tabIndex={0} aria-selected={choisie?.id === x.id} onClick={() => { setChoisie(x); setR({ fondee: "", reponse: "", reparation: "" }); }}
-                onKeyDown={(e) => { if (e.key === "Enter") { setChoisie(x); setR({ fondee: "", reponse: "", reparation: "" }); } }}>
+              <tr key={x.id} className="ligne-choix" tabIndex={0} aria-selected={choisie?.id === x.id} onClick={() => { setChoisie(x); setR(REPONSE_VIDE); setRepareeLe(""); }}
+                onKeyDown={(e) => { if (e.key === "Enter") { setChoisie(x); setR(REPONSE_VIDE); setRepareeLe(""); } }}>
                 <td className="chiffres">{x.reference}</td><td className="chiffres">{fr(x.recueLe)}</td><td>{x.plaignant}</td><td>{x.canalLibelle}</td><td>{x.natureLibelle}</td><td>{x.objet}</td>
-                <td className="chiffres">{onglet === "recue" ? <>{fr(x.echeance)}{x.enRetard ? <strong> · en retard</strong> : ""}</> : fr(x.repondueLe)}</td>
+                <td className="chiffres">{onglet === "recue" ? <>{fr(x.echeance)}{x.enRetard ? <strong> · en retard</strong> : ""}</> : <>{fr(x.repondueLe)}{x.reparationEnRetard ? <strong> · réparation en retard</strong> : ""}</>}</td>
               </tr>))}
           </tbody>
         </table></div>
         <Textes sources={["Instr. BCC 39, art. 3, 4 et 10 : la plainte se reçoit dans tout point d'exploitation, par tout canal, gratuitement", "Art. 7 : un numéro de référence unique, remis au client",
-          "Art. 5 : suite dans 45 jours calendaires au plus ; à défaut, le client peut saisir la Banque Centrale du Congo", "Art. 15 : plainte fondée, réparation immédiate ; art. 17 : dossier gardé dix ans ; art. 19 : rapport trimestriel à la BCC"]} />
+          "Art. 5 : suite dans 45 jours calendaires au plus ; à défaut, le client peut saisir la Banque Centrale du Congo", "Art. 15 : plainte fondée, réparation immédiate, ou dans les 45 jours ouvrables pour une opération avec l'extérieur ; art. 17 : dossier gardé dix ans ; art. 19 : rapport trimestriel à la BCC"]} />
       </section>}
       <Fiche titre="Nouvelle plainte" ouverte={nouvelle} fermer={() => setNouvelle(false)}>
         <Formulaire className="pile" envoyer={enregistrer}>
@@ -121,6 +131,9 @@ export default function Plaintes() {
                 <div className="info-ligne"><dt>Suite</dt><dd>{choisie.fondee ? "Plainte fondée" : "Plainte non fondée"}, le {fr(choisie.repondueLe)}, par {choisie.repondueePar}</dd></div>
                 <div className="info-ligne"><dt>Réponse</dt><dd>{choisie.reponse}</dd></div>
                 {choisie.reparation && <div className="info-ligne"><dt>Réparation</dt><dd>{choisie.reparation}</dd></div>}
+                {choisie.fondee && <div className="info-ligne"><dt>Opération avec l'extérieur</dt><dd>{choisie.operationExterieur ? "Oui" : "Non"}</dd></div>}
+                {choisie.repareeLe ? <div className="info-ligne"><dt>Réparée le</dt><dd className="chiffres">{fr(choisie.repareeLe)}</dd></div>
+                  : choisie.echeanceReparation && <div className="info-ligne"><dt>Réparation due le</dt><dd className="chiffres">{fr(choisie.echeanceReparation)}{choisie.reparationEnRetard ? " · en retard" : ""}</dd></div>}
               </dl>
             : <fieldset className="pile cadre-champs">
                 <legend>Réponse (chef d'agence)</legend>
@@ -129,10 +142,16 @@ export default function Plaintes() {
                   <label><input type="radio" name="fondee" checked={r.fondee === "non"} onChange={() => setR({ ...r, fondee: "non" })} /> Non</label>
                 </fieldset>
                 <Champ libelle="Réponse au plaignant : *">{(p) => <textarea {...p} className="saisie" rows={3} value={r.reponse} onChange={(e) => setR({ ...r, reponse: e.target.value })} />}</Champ>
+                {r.fondee === "oui" && <fieldset className="oui-non"><legend>Opération avec l'extérieur : *</legend>
+                  <label><input type="radio" name="exterieur" checked={r.exterieur === "oui"} onChange={() => setR({ ...r, exterieur: "oui" })} /> Oui</label>
+                  <label><input type="radio" name="exterieur" checked={r.exterieur === "non"} onChange={() => setR({ ...r, exterieur: "non" })} /> Non</label>
+                </fieldset>}
                 {r.fondee === "oui" && <Champ libelle="Réparation : *">{(p) => <textarea {...p} className="saisie" rows={2} value={r.reparation} onChange={(e) => setR({ ...r, reparation: e.target.value })} />}</Champ>}
               </fieldset>}
+          {choisie.echeanceReparation && !choisie.repareeLe && <ChampDate libelle="Réparée le : *" valeur={repareeLe || jour} onChange={setRepareeLe} />}
           <div className="actions-onglets">
             {choisie.statut === "recue" && <button className="bouton" type="button" onClick={repondre}>Enregistrer la réponse</button>}
+            {choisie.echeanceReparation && !choisie.repareeLe && <button className="bouton" type="button" onClick={reparer}>Noter la réparation</button>}
             <button className="bouton secondaire" type="button" onClick={() => setAccuse(choisie)}>Accusé de réception</button>
             <button className="bouton secondaire" type="button" onClick={() => setChoisie(null)}>Fermer</button>
           </div>

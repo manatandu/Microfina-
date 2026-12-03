@@ -338,6 +338,7 @@ export interface Plainte {
   id: number; agenceId: number; reference: string; cle: string; recueLe: string; tiersId: number | null; plaignant: string; contact: string;
   canal: string; provenance: string; nature: string; objet: string; enregistreePar: number; statut: "recue" | "repondue";
   fondee: boolean | null; reponse: string; reparation: string; repondueLe: string; repondueePar: number | null;
+  operationExterieur?: boolean | null; repareeLe?: string;   // Instr. BCC 39, art. 15, al. 2 : opération avec l'extérieur, date de la réparation (registre T365)
 }
 export interface RuptureDat { jours: number; interet: number; penalite: number; tauxIrc: string; irc: number; montantAVerser: number }
 

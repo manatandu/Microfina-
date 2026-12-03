@@ -6727,10 +6727,11 @@ const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de comp
 const SANS_DELAI_CIP = ["personne_exposee"];
 /** Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur ; les blocages en garantie d'un crédit ou d'un engagement par signature n'entrent pas (comme cip.HORS_GARANTIE) */
 const horsGarantie = (b: Blocage) => b.garantieDe == null && !(E.engagementsSignature ?? []).some((e) => e.blocageId === b.id || (e.compteGarantiId === b.compteId && b.motif === `Garantie de l'engagement par signature ${e.reference}`));
-/** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) */
-function echeanceCip(iso: string) {
+/** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) ; le même compte sert aux
+ *  45 jours ouvrables de la réparation d'une plainte (Instr. BCC 39, art. 15, al. 2 ; registre T365). Comme cip.echeance. */
+export function echeanceCip(iso: string, jours = 2) {
   const feries = new Set((E.feries ?? []).map((x) => x.date)), d = new Date(`${iso}T00:00:00Z`); let n = 0;
-  while (n < 2) { d.setUTCDate(d.getUTCDate() + 1); if (d.getUTCDay() % 6 !== 0 && !feries.has(d.toISOString().slice(0, 10))) n++; }
+  while (n < jours) { d.setUTCDate(d.getUTCDate() + 1); if (d.getUTCDay() % 6 !== 0 && !feries.has(d.toISOString().slice(0, 10))) n++; }
   return d.toISOString().slice(0, 10);
 }
 function evenementsCip() {
@@ -7088,12 +7089,15 @@ const NATURES_PLAINTE: Record<string, string> = { depot: "Dépôt", retrait: "Re
 const jourPlainte = () => journees.courante()?.date ?? aujourdhui();
 const plusJours = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // Loi 18/019, art. 45, al. 2 et art. 46 : trente jours calendaires pour une opération de paiement non autorisée ou mal exécutée ; Instr. BCC 39, art. 5 : 45 jours
+// Art. 15, al. 2 : réparation d'une plainte fondée portant sur une opération avec l'extérieur, dans les 45 jours ouvrables de la réponse (registre T365)
 const vuePlainte = (x: Plainte) => { const ech = plusJours(x.recueLe, x.nature === "paiement" ? 30 : 45); const nom = (id: number | null) => E.utilisateurs.find((u) => u.id === id)?.nom ?? "";
+  const rep = x.fondee && x.operationExterieur ? echeanceCip(x.repondueLe, 45) : "";
   return { id: x.id, reference: x.reference, recueLe: x.recueLe, echeance: ech, enRetard: x.statut === "recue" && jourPlainte() > ech, tiersId: x.tiersId,
     membre: E.tiers.find((t) => t.id === x.tiersId)?.numero ?? "", plaignant: x.plaignant, contact: x.contact, canal: x.canal, canalLibelle: CANAUX_PLAINTE[x.canal]!,
     provenance: x.provenance, provenanceLibelle: PROVENANCES_PLAINTE[x.provenance]!, nature: x.nature, natureLibelle: NATURES_PLAINTE[x.nature]!, objet: x.objet,
     agence: E.agence.nom, enregistreePar: nom(x.enregistreePar), statut: x.statut, fondee: x.fondee, reponse: x.reponse, reparation: x.reparation,
-    repondueLe: x.repondueLe, repondueePar: nom(x.repondueePar) }; };
+    repondueLe: x.repondueLe, repondueePar: nom(x.repondueePar), operationExterieur: x.operationExterieur ?? null, repareeLe: x.repareeLe ?? "",
+    echeanceReparation: rep, reparationEnRetard: !!rep && !x.repareeLe && jourPlainte() > rep }; };
 const plaintes = {
   enregistrer(d: { cle: string; recueLe?: string; tiersId?: number | null; plaignant?: string; contact?: string; canal: string; provenance: string; nature: string; objet: string }) {
     const u = exiger();
@@ -7123,7 +7127,7 @@ const plaintes = {
       .sort((a, b) => b.recueLe.localeCompare(a.recueLe) || b.id - a.id).map(vuePlainte);
   },
   /** Art. 5 et 15 : la suite, et la réparation quand la plainte est fondée */
-  repondre(id: number, d: { fondee?: boolean; reponse?: string; reparation?: string; repondueLe?: string }) {
+  repondre(id: number, d: { fondee?: boolean; reponse?: string; reparation?: string; repondueLe?: string; operationExterieur?: boolean }) {
     const u = exiger();
     if (!u.roles.includes("chef_agence")) throw new ErreurMetier("Réservé au profil « chef d'agence » : la réponse engage l'institution.");   // le droit de l'écran ne suffit pas
     const x = E.plaintes.find((y) => y.id === id);
@@ -7131,9 +7135,23 @@ const plaintes = {
     if (typeof d.fondee !== "boolean") throw new ErreurMetier("Dire si la plainte est fondée.");
     if (!(d.reponse ?? "").trim()) throw new ErreurMetier("À remplir : réponse au plaignant.");
     if (d.fondee && !(d.reparation ?? "").trim()) throw new ErreurMetier("Plainte fondée : décrire la réparation (Instr. BCC 39, art. 15).");
+    if (d.fondee && typeof d.operationExterieur !== "boolean") throw new ErreurMetier("Plainte fondée : dire si elle porte sur une opération avec l'extérieur (Instr. BCC 39, art. 15).");
     const jour = jourPlainte(), le = d.repondueLe?.trim() || jour;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(le) || le > jour || le < x.recueLe) throw new ErreurMetier("Date de réponse invalide.");
-    Object.assign(x, { statut: "repondue", fondee: d.fondee, reponse: d.reponse!.trim(), reparation: (d.reparation ?? "").trim(), repondueLe: le, repondueePar: u.id });
+    // Art. 15, al. 1 : réparée immédiatement, à la date de la réponse ; al. 2 : opération avec l'extérieur, la réparation se note ensuite (reparer)
+    Object.assign(x, { statut: "repondue", fondee: d.fondee, reponse: d.reponse!.trim(), reparation: (d.reparation ?? "").trim(), repondueLe: le, repondueePar: u.id,
+      operationExterieur: d.fondee ? d.operationExterieur! : null, repareeLe: d.fondee && !d.operationExterieur ? le : "" });
+    enregistrer(); return vuePlainte(x);
+  },
+  /** Art. 15, al. 2 : date de la réparation d'une plainte fondée portant sur une opération avec l'extérieur (registre T365). Comme le serveur. */
+  reparer(id: number, d: { repareeLe?: string }) {
+    const u = exiger();
+    if (!u.roles.includes("chef_agence")) throw new ErreurMetier("Réservé au profil « chef d'agence » : la réponse engage l'institution.");
+    const x = E.plaintes.find((y) => y.id === id);
+    if (!x || !x.fondee || !x.operationExterieur || x.repareeLe) throw new ErreurMetier("Cette plainte n'attend pas de réparation.");
+    const jour = jourPlainte(), le = d.repareeLe?.trim() || jour;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(le) || le > jour || le < x.repondueLe) throw new ErreurMetier("Date de réparation invalide.");
+    x.repareeLe = le;
     enregistrer(); return vuePlainte(x);
   },
   /** Art. 19 : rapport trimestriel */

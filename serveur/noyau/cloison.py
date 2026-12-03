@@ -72,7 +72,7 @@ CHEMINS = [(re.compile(m), k) for m, k in [
     (r"/operations/(\d+)(/.*)?", "operation"),
     (r"/groupes-solidaires/(\d+)(/.*)?", "groupe"),
     (r"/procurations/(\d+)/fin", "procuration"),
-    (r"/plaintes/(\d+)/reponse", "plainte"),
+    (r"/plaintes/(\d+)/(?:reponse|reparation)", "plainte"),
     (r"/banque/cheques/(\d+)/\w+", "cheque"),
     (r"/conformite/examens/(\d+)(/.*)?", "examen"),
     (r"/journees/(\d+)(/.*)?", "journee"),                       # la journée d'une autre agence, ses opérations et ses caisses

@@ -107,7 +107,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/conformite/cip/icu/\d+", ["S46"]),   # l'ICU se note dans la fiche du membre (plan 3.16)
     (r"/conformite/cip/interdictions/\d+(/mainlevee)?", ["S46"]),   # interdiction judiciaire, dans la fiche du membre (loi 18/019, art. 91)
     (r"/conformite/centrale-risques/declarations", ["SC02"]),
-    (r"/plaintes(/\d+/reponse)?", ["SC03"]),
+    (r"/plaintes(/\d+/(reponse|reparation))?", ["SC03"]),
     (r"/epargne/dat/\d+/annulation", ["S65"]),
     (r"/epargne/dat/\d+/rupture", ["S67"]),
     (r"/epargne/dat", ["S65"]),
