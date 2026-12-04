@@ -16,7 +16,7 @@ type Benef = Awaited<ReturnType<typeof api.engagements.beneficiaire>>;
 type Engagement = Awaited<ReturnType<typeof api.engagements.lister>>[number];
 const VIDE = { reference: "", type: "", description: "", dateDebut: "", montant: "", duree: "", pourcentage: "", forfait: "", garantie: "", compteEpargneId: "", compteGarantiId: "",
   banque: "", compteBancaireId: "", observation: "", consultationCrLe: "", consultationCrRef: "",
-  consentementLe: "", consentementRef: "", accordBccRef: "", accordConseilRef: "", accordFaitiereRef: "" };
+  consentementLe: "", consentementRef: "", consentementBic: false, accordBccRef: "", accordConseilRef: "", accordFaitiereRef: "" };
 
 function plusMois(d: string, n: number) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !n) return "";
@@ -56,7 +56,7 @@ export default function EngagementSignature() {
           montant: f.montant.trim() ? lireMontant(f.montant) : null, duree: f.duree ? Number(f.duree) : null, pourcentage: f.pourcentage, forfait: f.forfait.trim() ? lireMontant(f.forfait) : null,
           garantie: f.garantie.trim() ? lireMontant(f.garantie) : null, compteEpargneId: f.compteEpargneId ? Number(f.compteEpargneId) : null,
           compteGarantiId: f.compteGarantiId ? Number(f.compteGarantiId) : null, compteBancaireId: f.compteBancaireId ? Number(f.compteBancaireId) : null, observation: f.observation,
-          consultationCrLe: crLe, consultationCrRef: f.consultationCrRef.trim(), consentementLe: f.consentementLe, consentementRef: f.consentementRef.trim(),
+          consultationCrLe: crLe, consultationCrRef: f.consultationCrRef.trim(), consentementLe: f.consentementLe, consentementRef: f.consentementRef.trim(), consentementBic: f.consentementBic,
           accordBccRef: f.accordBccRef.trim(), accordConseilRef: f.accordConseilRef.trim(), accordFaitiereRef: f.accordFaitiereRef.trim() });
         setChoisi(e); setRelu((x) => x + 1); setBoite({ type: "succes", message: "Opération effectuée avec succès !" });
       } catch (x) { setBoite({ type: "erreur", message: message(x) }); }
@@ -93,9 +93,10 @@ export default function EngagementSignature() {
           {!ctx.coopec && <Champ libelle="Accord du Conseil d'administration (personne apparentée)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.accordConseilRef} onChange={(e) => maj({ accordConseilRef: e.target.value })} />}</Champ>}
           {ctx.faitiere && <Champ libelle={`Autorisation de la faîtière, ${ctx.faitiere} (apparenté ou au-delà du plafond)`}>{(p) => <input {...p} className="saisie" autoComplete="off" value={f.accordFaitiereRef} onChange={(e) => maj({ accordFaitiereRef: e.target.value })} />}</Champ>}
         </fieldset>
-        <fieldset className="cadre-champs formulaire"><legend>Consentement à la Centrale des risques et aux bureaux d'information sur le crédit</legend>
+        <fieldset className="cadre-champs formulaire"><legend>Consentement à la Centrale des risques</legend>
           <ChampDate libelle="Signé le *" valeur={f.consentementLe} onChange={(x) => maj({ consentementLe: x })} requis />
           <Champ libelle="Référence de la pièce signée *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.consentementRef} onChange={(e) => maj({ consentementRef: e.target.value })} />}</Champ>
+          <label className="case"><input type="checkbox" checked={f.consentementBic} onChange={(e) => maj({ consentementBic: e.target.checked })} /><span>Aussi aux bureaux d'information sur le crédit</span></label>
         </fieldset>
         <fieldset className="cadre-champs formulaire"><legend>Coût</legend>
           <Champ libelle="Pourcentage %">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={f.pourcentage} onChange={(e) => maj({ pourcentage: e.target.value })} />}</Champ>

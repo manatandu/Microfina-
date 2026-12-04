@@ -79,6 +79,42 @@ def credit_vise(u, cid, agir: bool = False) -> dict:
     return c
 
 
+def renouvellement(c: dict) -> bool:
+    """Renouvellement du crédit consenti au même client dans des conditions similaires (Instr. BCC 40, art. 14, al. 1) : un crédit du même produit, dont
+    les conditions (taux, frais, périodicité) sont celles du produit, déjà débloqué à ce client"""
+    return bool(valeur("select 1 from credit where tiers_id = %s and produit_id = %s and id <> %s and debloque_le is not null", (c["tiers_id"], c["produit_id"], c["id"])))
+
+
+def controler_lecture(c: dict, d: date) -> None:
+    """Choix du porteur q20 : Instr. BCC 40, art. 14, al. 1 : « au moins quatre (4) jours calendriers pour lire le contrat », sauf renouvellement"""
+    if renouvellement(c):
+        return
+    if not c["contrat_remis_le"]:
+        raise ErreurMetier("À remplir : Contrat remis le (Instr. BCC 40, art. 14).")
+    if d < c["contrat_remis_le"] + timedelta(days=4):
+        raise ErreurMetier(f"Quatre jours calendaires pour lire le contrat : déblocage à partir du {(c['contrat_remis_le'] + timedelta(days=4)).strftime('%d/%m/%Y')} "
+                           "(Instr. BCC 40, art. 14).")
+
+
+def remettre_contrat(u, cid: int, p) -> dict:
+    """La date à laquelle le contrat est remis au client (Instr. BCC 40, art. 14, al. 1 ; choix du porteur q20) : pas avant la décision, pas après la journée"""
+    exiger(u)
+    c = credit_vise(u, cid)
+    le = (p or {}).get("remisLe")
+    try:
+        le = date.fromisoformat(le) if isinstance(le, str) else None
+    except ValueError:
+        le = None
+    if not le:
+        raise ErreurMetier("À remplir : Contrat remis le.")
+    if le > jour(u):
+        raise ErreurMetier("La date de remise ne peut pas dépasser la journée ouverte.")
+    if c["mis_en_place_le"] and le < c["mis_en_place_le"]:
+        raise ErreurMetier("Le contrat ne peut pas être remis avant la décision du crédit.")
+    executer("update credit set contrat_remis_le = %s, contrat_remis_par = %s where id = %s", (le, u["id"], c["id"]))
+    return detail(u, cid)
+
+
 def frais_du(c: dict) -> list[dict]:
     """Lignes de frais du produit (S23-6) figées sur le crédit à sa mise en place, celles qui ont servi au TEG : libellé, compte, montant pour ce prêt
     (Instr. BCC 38, art. 3, al. 2 ; registre T351)"""
@@ -133,6 +169,7 @@ def detail(u, cid: int) -> dict:
         valeur("select numero from compte_depot where tiers_id = %s and statut = 'ouvert' order by numero limit 1", (c["tiers_id"],))
     return {**vue(c), "compteClient": compte or "", "comptePositionnement": (compte_positionnement(c) or {}).get("numero", ""),
             "fraisEncaisses": bool(c["frais_encaisses_le"]), "retenues": retenues(c),
+            "contratRemisLe": c["contrat_remis_le"].isoformat() if c["contrat_remis_le"] else "", "renouvellement": renouvellement(c),
             "echeancierDeblocage": echeancier_recale(u, c, jour(u))}
 
 
@@ -204,6 +241,7 @@ def debloquer_caisse(u, cid: int, p) -> dict:
     if not c["frais_encaisses_le"]:                 # plan d'allègement, point 4.7 : plus d'étape « Encaisser frais » au guichet ; la date se note au déblocage
         executer("update credit set frais_encaisses_le = %s, frais_encaisses_par = %s where id = %s", (jour(u), u["id"], c["id"]))
         c = {**c, "frais_encaisses_le": jour(u), "frais_encaisses_par": u["id"]}
+    controler_lecture(c, jour(u))                                       # Instr. BCC 40, art. 14 (q20)
     dv = c["devise"].strip()
     s = session_ouverte(u, dv)
     net = retenues(c)["net"]
@@ -227,6 +265,7 @@ def debloquer_banque(u, cid: int, p) -> dict:
     """S54 : déblocage par banque : le net part du compte bancaire choisi, par un chèque du chéquier de l'institution (registre S54-2 à S54-5, S60-5)"""
     exiger(u)
     c = credit_vise(u, cid, True)
+    controler_lecture(c, jour(u))                                       # Instr. BCC 40, art. 14 (q20)
     if not c["frais_encaisses_le"]:                 # plan d'allègement, point 6.7 : plus d'étape « Prélever les frais » ; la date se note au déblocage
         executer("update credit set frais_encaisses_le = %s, frais_encaisses_par = %s where id = %s", (jour(u), u["id"], c["id"]))
         c = {**c, "frais_encaisses_le": jour(u), "frais_encaisses_par": u["id"]}
@@ -255,6 +294,7 @@ def debloquer_epargne(u, cid: int, p) -> dict:
     le net est porté au compte d'épargne du client, celui du crédit ou son premier compte ouvert dans la devise (registre S105-1 à S105-3)"""
     exiger(u)
     c = credit_vise(u, cid, True)
+    controler_lecture(c, jour(u))                                       # Instr. BCC 40, art. 14 (q20)
     if not c["frais_encaisses_le"]:                 # plan d'allègement, point 6.7 : plus d'étape « Prélever les frais » ; la date se note au déblocage
         executer("update credit set frais_encaisses_le = %s, frais_encaisses_par = %s where id = %s", (jour(u), u["id"], c["id"]))
         c = {**c, "frais_encaisses_le": jour(u), "frais_encaisses_par": u["id"]}

@@ -382,6 +382,8 @@ def tiers_lire(request, tid: int):
     if t:
         from . import interdictions
         t["interdiction"] = interdictions.de_tiers(qui, tid)          # loi 18/019, art. 91
+        from . import infractions
+        t["infraction"] = infractions.de_tiers(qui, tid)              # Instr. BCC 52, art. 24 et 25 (choix du porteur q04)
     return t
 
 
@@ -512,6 +514,12 @@ def deblocage_detail(request, cid: int):
 def deblocage_frais(request, cid: int):
     from . import deblocage as db
     return db.encaisser_frais(u(request), cid)
+
+
+@api.post("/credit/deblocage/{cid}/contrat-remis")
+def deblocage_contrat_remis(request, cid: int, corps: dict = Body(...)):
+    from . import deblocage as db                                          # Instr. BCC 40, art. 14 (choix du porteur q20)
+    return db.remettre_contrat(u(request), cid, corps)
 
 
 @api.post("/guichet/deblocage/{cid}")
@@ -3384,6 +3392,12 @@ def bureaux_credit(request, mois: str = ""):
     return bic.extraction(u(request), mois)
 
 
+@api.post("/conformite/bureaux-credit/consentements")
+def bureaux_credit_consentir(request, corps: dict = Body(...)):
+    from . import bureaux_credit as bic                                    # Instr. BCC 65, art. 16 (choix du porteur q33)
+    return bic.consentir(u(request), corps)
+
+
 @api.post("/conformite/bureaux-credit/transmissions")
 def bureaux_credit_transmettre(request, corps: dict = Body(...)):
     from . import bureaux_credit as bic
@@ -3414,6 +3428,12 @@ def cip_icu(request, tid: int, corps: dict = Body(...)):
 def cip_interdiction(request, tid: int, corps: dict = Body(...)):
     from . import interdictions                                           # loi 18/019, art. 91 ; Instr. BCC 52, art. 10
     return interdictions.noter(u(request), tid, corps)
+
+
+@api.post("/conformite/cip/infractions/{tid}")
+def cip_infraction(request, tid: int, corps: dict = Body(...)):
+    from . import infractions                                             # Instr. BCC 52, art. 24 et 25 (choix du porteur q04)
+    return infractions.noter(u(request), tid, corps)
 
 
 @api.post("/conformite/cip/interdictions/{tid}/mainlevee")

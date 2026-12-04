@@ -1021,7 +1021,7 @@ function modifierPhysique(t: Tiers, d: NouveauTiers, ctx: CtxControle) {
 }
 
 const tiers = {
-  lire: (id: number): Tiers | null => { const t = E.tiers.find((x) => x.id === id); return t ? { ...t, interdiction: interdictions.deTiers(id) } : null; },
+  lire: (id: number): Tiers | null => { const t = E.tiers.find((x) => x.id === id); return t ? { ...t, interdiction: interdictions.deTiers(id), infraction: infractions.deTiers(id) } : null; },
   rechercher(q: string): Tiers[] {
     const t = q.trim().toLowerCase();
     if (!t) return [];
@@ -1991,6 +1991,29 @@ const interdictions = {
     enregistrer(); return interdictions.deTiers(tid);
   },
 };
+/** Choix du porteur q04 : décision judiciaire notifiée (poursuite ou condamnation) d'un client concerné par une infraction de blanchiment, déclarée à la
+ *  CIP/SRLBC-FTP (Instr. BCC 52, art. 24 et 25) ; la déclaration de soupçon reste confidentielle (loi 22/068, art. 93). Comme serveur/noyau/infractions.py */
+const NATURES_INFRACTION = { poursuite: "Poursuite", condamnation: "Condamnation" } as const;
+const infractions = {
+  deTiers(tid: number) {
+    const x = (E.infractionsBlanchiment ?? []).filter((y) => y.tiersId === tid).sort((a, b) => b.id - a.id)[0];
+    return x ? { id: x.id, decisionLe: x.decisionLe, nature: x.nature, reference: x.reference } : null;
+  },
+  noter(tid: number, d: { decisionLe?: string; nature?: string; reference?: string }) {
+    const u = exiger();
+    if (!E.tiers.some((t) => t.id === tid)) throw new ErreurMetier("Client introuvable.");
+    const le = /^\d{4}-\d{2}-\d{2}$/.test(d.decisionLe ?? "") ? d.decisionLe! : "", ref = (d.reference ?? "").trim();
+    const nature = d.nature === "poursuite" || d.nature === "condamnation" ? d.nature : "";
+    const manque = ([["Décision judiciaire du", !!le], ["Nature", !!nature], ["Référence", !!ref]] as const).filter(([, ok]) => !ok).map(([n]) => n);
+    if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
+    const j = interdictions.jour();
+    if (le > j) throw new ErreurMetier("La date de la décision ne peut pas dépasser la journée ouverte.");
+    const l = (E.infractionsBlanchiment ??= []);
+    if (l.some((x) => x.tiersId === tid && x.nature === nature && x.reference === ref)) throw new ErreurMetier("Cette décision est déjà notée pour ce client.");
+    l.push({ id: prochain(l), tiersId: tid, decisionLe: le, nature: nature as "poursuite" | "condamnation", reference: ref, noteeLe: j, noteePar: u.id });
+    enregistrer(); return infractions.deTiers(tid);
+  },
+};
 function autorisationPrelevement(v: unknown, numero: string): string {
   const a = typeof v === "string" ? v.trim() : "";
   if (!a) throw new ErreurMetier(`Compte ${numero} : à remplir : Autorisation de prélèvement (loi 18/019, art. 42 et 58).`);
@@ -2002,6 +2025,7 @@ function partiesVirement(d: { donneurOrdre?: Partial<DonneurOrdre>; beneficiaire
     const v = Object.fromEntries(champs.map(([k]) => [k, (x?.[k] ?? "").trim()])) as Record<K, string>;
     const manque = champs.filter(([k]) => !v[k]).map(([, n]) => n);
     if (manque.length) throw new ErreurMetier(`${quoi} : à remplir : ${manque.join(", ")} (loi 22/068, art. 57).`);
+    controlerRib(v["compte" as K] ?? "", `${quoi}, numéro de compte`);   // choix du porteur q21 (Instr. BCC 28, annexe, § 4)
     return v;
   };
   return { donneurOrdre: recu ? partie(d.donneurOrdre, [["nom", "nom complet"], ["compte", "numéro de compte"], ["identification", "adresse, n° d'identification ou date et lieu de naissance"],
@@ -3199,6 +3223,7 @@ const banques = {
     const manque = ([["banque", banque ? "x" : ""], ["compte", v.compte], ["n° compte bancaire", v.numeroBancaire], ["devise", v.devise], ["journal", d.journalId ? "x" : ""], ["nom", v.contactNom]] as [string, string][])
       .filter(([, x]) => !x).map(([k]) => k);
     if (manque.length) throw new ErreurMetier(`À remplir : ${manque.join(", ")}.`);
+    controlerRib(v.numeroBancaire, "N° compte bancaire");   // choix du porteur q21 (Instr. BCC 28, annexe, § 4)
     // Instr. BCC 002, art. 15 et 28, al. 4 : les prêts à terme (530) et leurs créances rattachées (538) chez une banque s'additionnent avec ses comptes NOSTRI (T393). Comme le serveur
     if (!/^(560[0-3]|53[08])\d*$/.test(v.compte)) throw new ErreurMetier("Compte : sous-compte de 560 « Comptes NOSTRI disponible » (PCCI, compte 56), de 530 « Prêts à terme » ou de 538 « Créances et dettes rattachées » (PCCI, compte 53), par exemple 5601….");
     if (estComptePcci(v.compte)) throw new ErreurMetier(`Compte : ${v.compte} est un compte du PCCI ; ouvrir le compte de la banque sous lui, par exemple ${v.compte.padEnd(8, "0")}.`);   // lot 10 (T172)
@@ -3803,14 +3828,14 @@ const vueDemande = (x: DemandeCredit) => { const t = E.tiers.find((y) => y.id ==
 /** Consentement lié à la demande (Instr. BCC 65, art. 18) : date, référence, et s'il vise aussi les bureaux d'information sur le crédit. Comme dossiers.consentement_de. */
 const consentementDe = (id: number) => { const c = E.consentements.filter((y) => y.demandeId === id).sort((a, b) => Number(!!b.bic) - Number(!!a.bic) || b.id - a.id)[0];
   return { consentementLe: c?.dateDebut ?? "", consentementRef: c?.code ?? "", consentementBic: !!c?.bic }; };
-/** Clause signée par le client : Centrale des risques (Instr. BCC 05, annexe I, art. 13) et bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 17).
- *  Comme dossiers.consentement_lu. */
-function consentementLu(d: { consentementLe?: unknown; consentementRef?: unknown }, j: string): [string, string] {
+/** Clause signée par le client : Centrale des risques (Instr. BCC 05, annexe I, art. 13) ; le consentement aux bureaux d'information sur le crédit, case à part
+ *  (Instr. BCC 65, art. 16 et 17 ; choix du porteur q32). Comme dossiers.consentement_lu. */
+function consentementLu(d: { consentementLe?: unknown; consentementRef?: unknown; consentementBic?: unknown }, j: string): [string, string, boolean] {
   const le = String(d.consentementLe ?? "").trim(), ref = typeof d.consentementRef === "string" ? d.consentementRef.trim() : "";
-  if (!DATE_ISO.test(le)) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, signé le (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).");
-  if (!ref) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, référence de la pièce signée (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).");
-  if (le > j) throw new ErreurMetier("Consentement à la Centrale des risques et aux bureaux d'information sur le crédit : la date de signature ne peut pas être après la journée.");
-  return [le, ref];
+  if (!DATE_ISO.test(le)) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).");
+  if (!ref) throw new ErreurMetier("À remplir : Consentement à la Centrale des risques, référence de la pièce signée (Instr. BCC 05, art. 13).");
+  if (le > j) throw new ErreurMetier("Consentement à la Centrale des risques : la date de signature ne peut pas être après la journée.");
+  return [le, ref, d.consentementBic === true];
 }
 const effectifsDossier = (d: Record<string, unknown> | undefined) => ({ nbHommes: entierDossier(d, "nbHommes", "Effectif hommes"), nbFemmes: entierDossier(d, "nbFemmes", "Effectif femmes"),
   montantHommes: entierDossier(d, "montantHommes", "Montant hommes"), montantFemmes: entierDossier(d, "montantFemmes", "Montant femmes"),
@@ -3945,13 +3970,13 @@ const dossiers = {
     }
     // Consentement écrit de l'emprunteur, recueilli par une clause de la demande de crédit (Instr. BCC 05, art. 13 ; plan 3.14), aussi aux bureaux
     // d'information sur le crédit, pour chaque demande (Instr. BCC 65, art. 16 à 18). Comme le serveur.
-    const [consLe, consRef] = consentementLu(d, jourDossier());
+    const [consLe, consRef, consBic] = consentementLu(d, jourDossier());
     const ic = infosCreditDemande(d, t, p, montant, duree);   // plan d'allègement, point 6.1
     const x: DemandeCredit = { id: prochain(E.demandes), numero: `DC${String(E.demandes.length + 1).padStart(6, "0")}`, tiersId: t.id, produitId: p.id, devise: String(p.devise) as Devise,
       analyseId: aid, cycleId: cid, provinceId: pr.id, villeId: vi.id, communeId: co?.id ?? null, ...e, montant, duree, parts, statut: "saisie", creeLe: jourDossier(), saisiPar: u.id, controlePar: null,
       approuvePar: null, montantApprouve: null, consultationCrLe: "", consultationCrRef: "", accordConseilRef: "", accordBccRef: "", ...ic };
     E.demandes.push(x);
-    E.consentements.push({ id: prochain(E.consentements), tiersId: t.id, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Demande de crédit ${x.numero}`, bic: true, demandeId: x.id });
+    E.consentements.push({ id: prochain(E.consentements), tiersId: t.id, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Demande de crédit ${x.numero}`, bic: consBic, demandeId: x.id });
     enregistrer(); return vueDemande(x);
   },
   /** Vérification (plan d'allègement, point 6.1) : contrôle et visa du responsable crédit réunis ; montant ressaisi sans le voir, Centrale des risques
@@ -3994,12 +4019,12 @@ const dossiers = {
     if (E.gels.some((g) => g.tiersId === x.tiersId && !g.leveLe)) throw new ErreurMetier("Avoirs gelés : aucun crédit à ce client (loi 22/068, art. 158 bis ; E10).");
     controlerListeRouge(x.tiersId);   // registre CR-9
     controlerRetard(x.tiersId);   // registre CR-15
-    // Le consentement de cette demande, aussi aux bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 18) ; une demande saisie avant le reçoit ici
-    if (!E.consentements.some((c) => c.demandeId === x.id && c.bic)) {
+    // Le consentement de cette demande à la Centrale des risques (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 18) ; celui aux bureaux reste libre (q32) ; une demande sans clause la reçoit ici
+    if (!E.consentements.some((c) => c.demandeId === x.id)) {
       if (!String(d.consentementLe ?? "").trim() && !String(d.consentementRef ?? "").trim())
-        throw new ErreurMetier("Pas de consentement écrit à la Centrale des risques et aux bureaux d'information sur le crédit pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 18).");
-      const [le, ref] = consentementLu(d, j);
-      E.consentements.push({ id: prochain(E.consentements), tiersId: x.tiersId, code: ref, dateDebut: le, dateFin: "", commentaire: `Demande de crédit ${x.numero}`, bic: true, demandeId: x.id });
+        throw new ErreurMetier("Pas de consentement écrit à la Centrale des risques pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 18).");
+      const [le, ref, bic] = consentementLu(d, j);
+      E.consentements.push({ id: prochain(E.consentements), tiersId: x.tiersId, code: ref, dateDebut: le, dateFin: "", commentaire: `Demande de crédit ${x.numero}`, bic, demandeId: x.id });
     }
     const txt = (k: string) => (typeof d[k] === "string" ? (d[k] as string).trim() : "");
     const t = E.tiers.find((y) => y.id === x.tiersId)!;
@@ -4805,6 +4830,16 @@ function apresDeblocage(c: CreditPret, eid: number, mode: "caisse" | "banque" | 
 const comptePositionnement = (c: CreditPret) => E.comptes.filter((k) => k.tiersId === c.tiersId && !k.closLe && k.devise === c.devise
   && (produitDuCompte(k)?.famille === "EPARGNE" || k.id === c.compteEpargneId))
   .sort((a, b) => Number(produitDuCompte(b)?.famille === "EPARGNE") - Number(produitDuCompte(a)?.famille === "EPARGNE") || a.numero.localeCompare(b.numero))[0];
+/** Renouvellement du crédit consenti au même client dans des conditions similaires (Instr. BCC 40, art. 14, al. 1) : un crédit du même produit déjà
+ *  débloqué à ce client. Comme deblocage.renouvellement */
+const renouvellementCredit = (c: CreditPret) => E.credits.some((x) => x.id !== c.id && x.tiersId === c.tiersId && x.produitId === c.produitId && !!x.debloqueLe);
+/** Choix du porteur q20 : Instr. BCC 40, art. 14, al. 1 : « au moins quatre (4) jours calendriers pour lire le contrat », sauf renouvellement. Comme deblocage.controler_lecture */
+function controlerLecture(c: CreditPret, d: string) {
+  if (renouvellementCredit(c)) return;
+  if (!c.contratRemisLe) throw new ErreurMetier("À remplir : Contrat remis le (Instr. BCC 40, art. 14).");
+  const des = plusJours(c.contratRemisLe, 4);
+  if (d < des) throw new ErreurMetier(`Quatre jours calendaires pour lire le contrat : déblocage à partir du ${frDate(des)} (Instr. BCC 40, art. 14).`);
+}
 const deblocage = {
   aDebloquer() {
     lectureAdmin(["S75", "S54", "S105"]);
@@ -4815,7 +4850,17 @@ const deblocage = {
     const c = creditVise(id);
     const compte = c.compteEpargneId ? E.comptes.find((x) => x.id === c.compteEpargneId)?.numero : E.comptes.filter((x) => x.tiersId === c.tiersId && !x.closLe).map((x) => x.numero).sort()[0];
     return { ...vueCredit(c), compteClient: compte ?? "", comptePositionnement: comptePositionnement(c)?.numero ?? "", fraisEncaisses: !!c.fraisEncaissesLe, retenues: retenuesCredit(c),
-      echeancierDeblocage: echeancierRecale(c, jourDeblocage().date) };
+      contratRemisLe: c.contratRemisLe ?? "", renouvellement: renouvellementCredit(c), echeancierDeblocage: echeancierRecale(c, jourDeblocage().date) };
+  },
+  /** La date à laquelle le contrat est remis au client (Instr. BCC 40, art. 14, al. 1 ; q20) : pas avant la décision, pas après la journée. Comme deblocage.remettre_contrat */
+  remettreContrat(id: number, p: { remisLe?: string }) {
+    const u = exiger();
+    const c = creditVise(id);
+    const le = String(p?.remisLe ?? "").trim();
+    if (!DATE_ISO.test(le)) throw new ErreurMetier("À remplir : Contrat remis le.");
+    if (le > jourDeblocage().date) throw new ErreurMetier("La date de remise ne peut pas dépasser la journée ouverte.");
+    if (c.misEnPlaceLe && le < c.misEnPlaceLe) throw new ErreurMetier("Le contrat ne peut pas être remis avant la décision du crédit.");
+    c.contratRemisLe = le; c.contratRemisPar = u.id; enregistrer(); return deblocage.detail(id);
   },
   /** « Encaisser frais » (p. 86) : frais et retenues arrêtés, retenus sur le prêt au déblocage (CR-6) */
   encaisserFrais(id: number) {
@@ -4827,6 +4872,7 @@ const deblocage = {
   debloquerCaisse(id: number, p: { cle: string; coupures: Comptage }) {
     const prec = dejaFaite(p.cle); if (prec) return prec;
     const c = creditVise(id, true);
+    controlerLecture(c, jourDeblocage().date);   // Instr. BCC 40, art. 14 (q20)
     const { u, s } = sessionOuverte(c.devise);
     const net = retenuesCredit(c).net, cp = nettoyer(p.coupures ?? {});
     controlerCoupures(cp, net, c.devise);
@@ -4843,6 +4889,7 @@ const deblocage = {
   debloquerBanque(id: number, p: { compteBancaireId: number; cheque: string }) {
     const u = exiger();
     const c = creditVise(id, true);
+    controlerLecture(c, jourDeblocage().date);   // Instr. BCC 40, art. 14 (q20)
     if (!c.fraisEncaissesLe) { c.fraisEncaissesLe = jourDeblocage().date; c.fraisEncaissesPar = u.id; }   // plan 6.7 : la date se note au déblocage
     const cb = E.comptesBancaires.find((x) => x.id === p.compteBancaireId);
     if (!cb) throw new ErreurMetier("À remplir : Banque et Compte.");
@@ -4860,6 +4907,7 @@ const deblocage = {
   debloquerEpargne(id: number) {
     const u = exiger();
     const c = creditVise(id, true);
+    controlerLecture(c, jourDeblocage().date);   // Instr. BCC 40, art. 14 (q20)
     if (!c.fraisEncaissesLe) { c.fraisEncaissesLe = jourDeblocage().date; c.fraisEncaissesPar = u.id; }   // plan 6.7 : la date se note au déblocage
     const k = comptePositionnement(c);
     if (!k) throw new ErreurMetier("Le client n'a pas de compte d'épargne ouvert dans la devise du crédit.");
@@ -5274,7 +5322,7 @@ const engagements = {
   },
   enregistrer(p: { tiersId?: number | null; reference?: string; type?: string; description?: string; dateDebut?: string; montant?: number | null; duree?: number | null;
     pourcentage?: string; forfait?: number | null; garantie?: number | null; compteEpargneId?: number | null; compteGarantiId?: number | null; compteBancaireId?: number | null; observation?: string;
-    consultationCrLe?: string; consultationCrRef?: string; consentementLe?: string; consentementRef?: string; accordBccRef?: string; accordConseilRef?: string; accordFaitiereRef?: string }) {
+    consultationCrLe?: string; consultationCrRef?: string; consentementLe?: string; consentementRef?: string; consentementBic?: boolean; accordBccRef?: string; accordConseilRef?: string; accordFaitiereRef?: string }) {
     const u = exiger(), j = jourDeblocage().date;
     const tid = p.tiersId ?? 0;
     if (!E.tiers.some((t) => t.id === tid)) throw new ErreurMetier("À remplir : N° Client.");
@@ -5291,7 +5339,7 @@ const engagements = {
     if (!DATE_ISO.test(cr)) throw new ErreurMetier("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4).");
     const crRef = typeof p.consultationCrRef === "string" ? p.consultationCrRef.trim() : "";
     if (cr > j || !crRef) throw new ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, annexe I, art. 4 et 13).");
-    const [consLe, consRef] = consentementLu(p, j);   // consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280 ; Instr. BCC 65, art. 16 et 17)
+    const [consLe, consRef, consBic] = consentementLu(p, j);   // consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280) ; aux bureaux s'il le donne (q32)
     const pct = Number(String(p.pourcentage || "0").replace(",", "."));
     if (Number.isNaN(pct)) throw new ErreurMetier("Pourcentage : un nombre.");
     if (pct < 0 || pct > 100) throw new ErreurMetier("Pourcentage : entre 0 et 100.");
@@ -5326,7 +5374,7 @@ const engagements = {
       compteBancaireId: p.compteBancaireId ?? null, observation: (p.observation ?? "").trim(), blocageId: bid, ecritureId: e.id, saisiPar: u.id,
       consultationCrLe: cr, consultationCrRef: crRef, accordBccRef: bcc, accordConseilRef: conseil, accordFaitiereRef: fref };
     E.engagementsSignature.push(x);
-    E.consentements.push({ id: prochain(E.consentements), tiersId: tid, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Engagement par signature ${ref}`, bic: true, engagementId: x.id });   // Instr. BCC 65, art. 18
+    E.consentements.push({ id: prochain(E.consentements), tiersId: tid, code: consRef, dateDebut: consLe, dateFin: "", commentaire: `Engagement par signature ${ref}`, bic: consBic, engagementId: x.id });   // Instr. BCC 65, art. 18
     enregistrer();
     return vueEngagement(x);
   },
@@ -7024,9 +7072,10 @@ const atypiques = {
 const TYPES_CIP: Record<string, string> = { ouverture_compte: "Ouverture de compte", cloture_compte: "Clôture de compte", nouveau_client: "Nouveau client", modification_client: "Client modifié",
   saisie_blocage: "Saisie, blocage ou avis à tiers détenteur", incident_paiement: "Incident de paiement", regularisation_incident: "Régularisation d'un incident de paiement",
   interdiction_judiciaire: "Interdiction judiciaire", levee_interdiction_judiciaire: "Levée d'une interdiction judiciaire", nouveau_mandataire: "Nouveau mandataire",
-  fin_mandat: "Fin de mandat", deces_client: "Décès d'un client", cessation_personne_morale: "Cessation d'activité ou liquidation", personne_exposee: "Personne politiquement exposée" };
+  fin_mandat: "Fin de mandat", deces_client: "Décès d'un client", cessation_personne_morale: "Cessation d'activité ou liquidation", personne_exposee: "Personne politiquement exposée",
+  infraction_blanchiment: "Infraction de blanchiment ou de financement du terrorisme" };
 /** Art. 26 : la liste des personnes politiquement exposées ; l'article ne fixe pas de délai, ni échéance ni retard (comme cip.SANS_DELAI) */
-const SANS_DELAI_CIP = ["personne_exposee"];
+const SANS_DELAI_CIP = ["personne_exposee", "infraction_blanchiment"];   // art. 25 : sans délai non plus (q04)
 /** Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur ; les blocages en garantie d'un crédit ou d'un engagement par signature n'entrent pas (comme cip.HORS_GARANTIE) */
 const horsGarantie = (b: Blocage) => b.garantieDe == null && !(E.engagementsSignature ?? []).some((e) => e.blocageId === b.id || (e.compteGarantiId === b.compteId && b.motif === `Garantie de l'engagement par signature ${e.reference}`));
 /** Deux jours ouvrables après l'événement : du lundi au vendredi, hors jours fériés de l'institution (registre E06-2) ; le même compte sert aux
@@ -7068,6 +7117,9 @@ function evenementsCip() {
   // Instr. BCC 52, art. 26 : le client exposé entre dans la liste à l'autorisation de son dossier PPE (comme cip.py) ; l'information de la CENAREF reste à part
   for (const d of E.dossiersPpe) { const t = E.tiers.find((x) => x.id === d.tiersId);
     if (t && d.autoriseLe && listePpe(t)) ev.push({ type: "personne_exposee", objetId: t.id, date: d.autoriseLe, tiersId: t.id, compte: "", produit: "", devise: "" }); }
+  // Instr. BCC 52, art. 24 et 25 : le client concerné par une infraction de blanchiment, sur une décision judiciaire notifiée (q04 ; comme cip.py)
+  for (const x of E.infractionsBlanchiment ?? []) ev.push({ type: "infraction_blanchiment", objetId: x.id, date: x.noteeLe, tiersId: x.tiersId, compte: "", produit: "", devise: "",
+    mesure: `${NATURES_INFRACTION[x.nature]} : ${x.reference} du ${x.decisionLe.slice(8, 10)}/${x.decisionLe.slice(5, 7)}/${x.decisionLe.slice(0, 4)}` });
   for (const m of E.modifications) if (m.valideLe) ev.push({ type: "modification_client", objetId: m.id, date: m.valideLe, tiersId: m.tiersId, compte: "", produit: "", devise: "" });
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.objetId - b.objetId);
 }
@@ -7086,6 +7138,15 @@ export function rib(codeEtablissement: string | undefined, codeAgence: string | 
   let r = 0;
   for (const ch of `${base}00`) r = (r * 10 + Number(ch)) % 97;   // reste de 100 x N par 97, chiffre par chiffre
   return base + String(97 - r).padStart(2, "0");
+}
+/** Choix du porteur q21 : le RIB d'une autre banque en RDC saisi est vérifié ; 23 chiffres (annexe, § 1), « le reste de la division de N par 97 est égal à 0 »
+ *  (§ 4). Un numéro d'un autre format reste libre. Comme serveur/noyau/cip.py (controler_rib). */
+function controlerRib(numero: string, quoi: string) {
+  const n = (numero ?? "").replace(/\s/g, "");
+  if (!/^[0-9]{23}$/.test(n)) return;
+  let r = 0;
+  for (const ch of n) r = (r * 10 + Number(ch)) % 97;
+  if (r) throw new ErreurMetier(`${quoi} : clé RIB fausse (Instr. BCC 28, annexe, § 4).`);
 }
 /** Instr. BCC 28, annexe, § 1 et 7 : numéro de compte du RIB, onze chiffres attribués à l'ouverture, tirés de l'identifiant (comme compte_depot.numero_rib) */
 export const numeroRib = (c: CompteDepot) => c.numeroRib ?? String(c.id).padStart(11, "0");
@@ -7466,11 +7527,29 @@ const bureauxCredit = {
     // Comptes ordinaires débiteurs à la fin du mois (concours par mise à disposition des fonds)
     for (const { k, solde, dernier, premier } of comptesCourants(fin).sort((a, b) => a.k.numero.localeCompare(b.k.numero))) if (solde > 0)
       ajouter(k.tiersId, { nature: "Compte ordinaire débiteur", reference: k.numero, misEnPlaceLe: "", montant: solde, devise: k.devise, finLe: "", encours: solde, impayesMois: 0,
-        joursRetard: joursEntre(dernier || premier, fin), douteuxLe: "", prorogeLe: "", contentieuxLe: "", perteLe: "", consentement: "Non" });
-    const echeance = plusJours(fin, 15);
+        joursRetard: joursEntre(dernier || premier, fin), douteuxLe: "", prorogeLe: "", contentieuxLe: "", perteLe: "", consentement: E.consentements.some((x) => x.bic && x.compteId === k.id) ? "Oui" : "Non" });
+    const echeance = plusJours(fin, 15);   // art. 8, al. 1 ; une faîtière aussi (choix du porteur q34)
     const transmissions = (E.transmissionsBic ?? []).filter((x) => x.mois === debut).sort((a, b) => a.transmisLe.localeCompare(b.transmisLe) || a.id - b.id)
       .map((x) => ({ id: x.id, bureau: x.bureau, transmisLe: x.transmisLe, reference: x.reference, saisiPar: E.utilisateurs.find((u) => u.id === x.saisiPar)?.nom ?? "", enRetard: x.transmisLe > echeance }));
     return { mois, echeance, transmissions, enRetard: !transmissions.length && jour > echeance, lignes: out };
+  },
+  /** Nouveau consentement aux BIC d'un concours déjà en cours (Instr. BCC 65, art. 16 et 17 ; choix du porteur q33), lié au concours (art. 18). Comme bureaux_credit.consentir */
+  consentir(d: { mois: string; nature: string; reference: string; consentementLe: string; consentementRef: string }) {
+    exiger();
+    bornesBic(String(d.mois ?? ""));
+    const ref = (d.reference ?? "").trim();
+    const c = d.nature === "Mise à disposition des fonds" ? E.credits.find((x) => x.numero === ref) : undefined;
+    const e = d.nature === "Signature" ? E.engagementsSignature.find((x) => x.reference === ref) : undefined;
+    const k = d.nature === "Compte ordinaire débiteur" ? E.comptes.find((x) => x.numero === ref) : undefined;
+    if (!ref || (!c && !e && !k)) throw new ErreurMetier("À remplir : Concours.");
+    const le = (d.consentementLe ?? "").trim(), piece = (d.consentementRef ?? "").trim();
+    if (!dateExisteBic(le) || !piece) throw new ErreurMetier("À remplir : Signé le et Référence de la pièce signée (Instr. BCC 65, art. 17).");
+    if (le > jourBic()) throw new ErreurMetier("La date de signature ne peut pas être après la journée.");
+    const lien = c ? { demandeId: c.demandeId } : e ? { engagementId: e.id } : { compteId: k!.id };
+    if (E.consentements.some((x) => x.bic && (c ? x.demandeId === c.demandeId : e ? x.engagementId === e.id : x.compteId === k!.id)))
+      throw new ErreurMetier("Ce concours a déjà le consentement aux bureaux d'information sur le crédit.");
+    E.consentements.push({ id: prochain(E.consentements), tiersId: (c ?? e ?? k)!.tiersId, code: piece, dateDebut: le, dateFin: "", commentaire: `Bureaux d'information sur le crédit : ${d.nature} ${ref}`, bic: true, ...lien });
+    enregistrer(); return bureauxCredit.extraction(d.mois);
   },
   transmettre(d: { mois: string; bureau: string; transmisLe: string; reference: string }) {
     const u = exiger();
@@ -7859,6 +7938,7 @@ const conformite = {
   noterIcu: (tid: number, d: { icu: string }) => cip.noterIcu(tid, d),
   noterInterdiction: (tid: number, d: Parameters<typeof interdictions.noter>[1]) => interdictions.noter(tid, d),
   leverInterdiction: (tid: number, d: Parameters<typeof interdictions.mainlevee>[1]) => interdictions.mainlevee(tid, d),
+  noterInfraction: (tid: number, d: Parameters<typeof infractions.noter>[1]) => infractions.noter(tid, d),
   enregistrerPpe: (tid: number, d: Parameters<typeof ppe.enregistrer>[1]) => ppe.enregistrer(tid, d),
   ppeQualites: () => { lectureAdmin(["SC01"]); return QUALITES_PPE; },
   informerPpe: (tid: number, d: { date: string; reference: string }) => ppe.informer(tid, d),

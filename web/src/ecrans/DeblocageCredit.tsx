@@ -13,7 +13,7 @@ import { boiteOperation } from "../lib/examen";
 import { nouvelleCle } from "../lib/cle";
 import { fr } from "../lib/dates";
 import { montant, montantEnLettres, type Comptage, type Devise } from "@design/montant.js";
-import { Attention, Billetage, Champ, Chargement, Dialogue, Fiche, Lecture, Textes, type Boite, Formulaire } from "../composants";
+import { Attention, Billetage, Champ, ChampDate, Chargement, Dialogue, Fiche, Lecture, Textes, type Boite, Formulaire } from "../composants";
 import { billetageBon, OngletsGuichet, recapitulatif, Recu } from "./Guichet";
 import { ContratPret } from "./ContratPret";
 
@@ -76,9 +76,20 @@ function Echeancier({ d, fermer }: { d: Detail; fermer: () => void }) {
 }
 
 /** S75 : onglet Déblocage crédit du guichet (capture p. 87) */
+/** Choix du porteur q20 : la date de remise du contrat au client ; le déblocage attend quatre jours calendaires, sauf renouvellement (Instr. BCC 40, art. 14, al. 1) */
+function RemiseContrat({ d, noter }: { d: Detail | null; noter: (le: string) => void }) {
+  const [le, setLe] = useState("");
+  if (!d || d.renouvellement) return null;
+  if (d.contratRemisLe) return <Champ libelle="Contrat remis le">{(p) => <Lecture {...p} value={fr(d.contratRemisLe)} />}</Champ>;
+  return <>
+    <ChampDate libelle="Contrat remis le : *" valeur={le} onChange={setLe} />
+    <div className="ligne-champ"><button className="bouton secondaire" type="button" onClick={() => noter(le)}>Noter</button></div>
+  </>;
+}
+
 export function DeblocageGuichet() {
   const [cid, setCid] = useState<number | null>(null);
-  const [relu] = useState(0);
+  const [relu, setRelu] = useState(0);
   const [coupures, setCoupures] = useState<Comptage>({});
   const [cle, setCle] = useState(nouvelleCle);
   const [fait, setFait] = useState<Operation | null>(null);
@@ -97,6 +108,10 @@ export function DeblocageGuichet() {
   if (!s || s.statut !== "ouverte") return <><OngletsGuichet /><Attention>Aucune caisse ouverte à votre nom. <Link to={vers("S09")}>Ouvrir une caisse</Link>.</Attention></>;
   const dv = (d?.devise ?? fait?.devise ?? "CDF") as Devise;
   const effacer = () => { setCid(null); setCoupures({}); setCle(nouvelleCle()); setFait(null); };
+  const noter = (le: string) => d && setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
+    try { await api.deblocage.remettreContrat(d.id, { remisLe: le }); setRelu((n) => n + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+    catch (x) { setBoite({ type: "erreur", message: message(x) }); }
+  } });
   function debloquer() {
     if (!d) return;
     const r = d.retenues;
@@ -119,6 +134,7 @@ export function DeblocageGuichet() {
             <Champ libelle="N° crédit">{(p) => <input {...p} className="saisie code" readOnly value={d?.numero ?? ""} />}</Champ>
             <div className="ligne-champ"><ChoixCredit choisir={(x) => { effacer(); setCid(x); }} /></div>
             <InfosCredit d={d} />
+            {!fait && <RemiseContrat key={d?.id} d={d} noter={noter} />}
           </fieldset>
           <div className="pile">
           <fieldset className="cadre-champs formulaire"><legend>Info client</legend>
@@ -163,10 +179,11 @@ export function Deblocage() {
   const [fait, setFait] = useState<{ piece: string } | null>(null);
   const [fiche, setFiche] = useState<"" | "echeancier" | "contrat" | "reconnaissance">("");
   const [boite, setBoite] = useState<Boite | null>(null);
+  const [relu, setRelu] = useState(0);
   const { donnees } = useDonnees(async () => {
     const [j, u, t] = await Promise.all([api.journees.courante(), api.session.courante(), api.transferts.contexte().catch(() => ({ banques: [], comptes: [] }))]);
     return { j, t, droits: new Set((u as { droits?: string[] } | null)?.droits ?? []), d: cid && !fait ? await api.deblocage.detail(cid) : null };
-  }, [cid, fait]);
+  }, [cid, fait, relu]);
   if (!donnees) return <Chargement />;
   const { j, t, droits, d } = donnees;
   const modes = MODES_DEBLOCAGE.filter(([, , dr]) => droits.has(dr));
@@ -176,6 +193,10 @@ export function Deblocage() {
   const erreur = (x: unknown) => setBoite({ type: "erreur", message: message(x) });
   const effacer = () => { setCid(null); setF({ banque: "", compte: "", cheque: "" }); setFait(null); };
   const pret = !!d && !fait && (m === "epargne" || (m === "banque" && !!cb && !!f.cheque.trim()));
+  const noter = (le: string) => d && setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
+    try { await api.deblocage.remettreContrat(d.id, { remisLe: le }); setRelu((n) => n + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+    catch (x) { erreur(x); }
+  } });
   function debloquer() {
     if (!d) return;
     const dv = d.devise as Devise;
@@ -210,6 +231,7 @@ export function Deblocage() {
             <Champ libelle="N° crédit">{(p) => <input {...p} className="saisie code" readOnly value={d?.numero ?? ""} />}</Champ>
             <div className="ligne-champ"><ChoixCredit choisir={(x) => { effacer(); setCid(x); }} /></div>
             <InfosCredit d={d} />
+            {!fait && <RemiseContrat key={d?.id} d={d} noter={noter} />}
           </fieldset>
           <div className="pile">
             <fieldset className="cadre-champs formulaire"><legend>Info Client</legend>

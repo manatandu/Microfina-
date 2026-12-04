@@ -2218,7 +2218,7 @@ def demande_verifiee(clients, produit=None, infos=None):
     k = T("0412-000318")
     e = {"nbHommes": 0, "nbFemmes": 1, "montantHommes": 0, "montantFemmes": 100000000, "nbGroupes": 0}
     x = agent.post("/api/credit/dossiers", {"produitId": pid, "tiersId": k, "duree": 12, "provinceId": pr, "villeId": vi, **e, "ressaisie": e, "consentementLe": "2026-11-01",
-                                            "consentementRef": "CR-1", **infos_credit(chef, k), **(infos or {})}, **H)
+                                            "consentementRef": "CR-1", "consentementBic": True, **infos_credit(chef, k), **(infos or {})}, **H)
     assert x.status_code == 200, x.content
     v = clients["resp"].post(f"/api/credit/dossiers/{x.json()['id']}/controle", VERIF, **H)
     assert v.status_code == 200, v.content
@@ -2228,8 +2228,8 @@ def demande_verifiee(clients, produit=None, infos=None):
 
 
 def test_consentement_bic(clients, journee):
-    """Instr. BCC 65, art. 16 à 18 : consentement à la Centrale des risques et aux bureaux d'information sur le crédit, recueilli pour chaque demande, lié à
-    son dossier et vérifié à la décision ; une demande saisie avant le reçoit à la décision (registre T385)"""
+    """Instr. BCC 05, art. 13 et Instr. BCC 65, art. 18 : consentement à la Centrale des risques, recueilli pour chaque demande, lié à son dossier et
+    vérifié à la décision ; celui aux bureaux d'information sur le crédit est une case à part, libre (Instr. BCC 65, art. 16 ; choix du porteur q32)"""
     from noyau.bd import executer
     chef = clients["chef"]
     pid, did, k = demande_verifiee(clients)
@@ -2240,16 +2240,13 @@ def test_consentement_bic(clients, journee):
     executer("update consentement set demande_credit_id = null where demande_credit_id = %s", (did,))
     a = {"montantApprouve": 100000000, **DECISION}
     r = chef.post(f"/api/credit/dossiers/{did}/approbation", a, **H)
-    assert r.status_code == 422 and r.json()["message"] == ("Pas de consentement écrit à la Centrale des risques et aux bureaux d'information sur le crédit pour "
-                                                           "cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 18).")
-    # demande saisie avant : sa clause ancienne (bic faux) ne vise que la Centrale des risques ; la décision reçoit la nouvelle
+    assert r.status_code == 422 and r.json()["message"] == "Pas de consentement écrit à la Centrale des risques pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 18)."
+    # q32 : la Centrale des risques seule suffit au crédit ; le refus des bureaux ne l'empêche pas
     executer("update consentement set demande_credit_id = %s, bic = false where commentaire = 'Demande de crédit DC000001'", (did,))
     assert clients["agent"].get("/api/credit/dossiers?statut=controlee", **H).json()[0]["consentementBic"] is False
-    assert "Pas de consentement écrit" in chef.post(f"/api/credit/dossiers/{did}/approbation", a, **H).json()["message"]
-    assert "pièce signée" in chef.post(f"/api/credit/dossiers/{did}/approbation", {**a, "consentementLe": "2026-11-04"}, **H).json()["message"]
-    r = chef.post(f"/api/credit/dossiers/{did}/approbation", {**a, "consentementLe": "2026-11-04", "consentementRef": "CB-7"}, **H)
+    r = chef.post(f"/api/credit/dossiers/{did}/approbation", a, **H)
     assert r.status_code == 200, r.content
-    assert lignes_bd("select bic, code from consentement where demande_credit_id = %s order by id", (did,)) == [(False, "CR-1"), (True, "CB-7")]
+    assert lignes_bd("select bic, code from consentement where demande_credit_id = %s order by id", (did,)) == [(False, "CR-1")]
 
 
 def test_consentement_bic_migration():
@@ -2447,6 +2444,8 @@ def credit_vise(clients, produit=None, infos=None) -> int:
     cid = credit_mis_en_place(clients, produit, infos)
     # le service financier : le chef comptable ; ni le chef, qui a décidé, ni le comptable, qui débloque, ne vise (Instr. BCC 008, art. 66 ; registre T271)
     assert clients["cc"].post(f"/api/credit/visas/{cid}/service_financier", {"avis": "accepte"}, **H).json()["statut"] == "vise"
+    from noyau.bd import executer                                        # contrat remis quatre jours avant au moins (Instr. BCC 40, art. 14 ; q20)
+    executer("update credit set contrat_remis_le = date '2026-01-01' where id = %s", (cid,))
     return cid
 
 
@@ -5813,7 +5812,7 @@ def test_engagement_signature(clients, journee):
     ce = next(x for x in b["comptes"] if x["devise"] == "CDF")
     base = {"tiersId": k, "reference": "ES-001", "type": "caution", "description": "Caution de marché", "montant": 50000000, "duree": 6, "pourcentage": "1,5",
             "forfait": 100000, "garantie": 200000, "compteEpargneId": ce["id"], "compteGarantiId": ce["id"], "consultationCrLe": "2026-11-04", "consultationCrRef": "CR-2026-0101",
-            "consentementLe": "2026-11-03", "consentementRef": "CS-2026-0101"}
+            "consentementLe": "2026-11-03", "consentementRef": "CS-2026-0101", "consentementBic": True}
     refus = lambda corps: agent.post("/api/credit/engagements", corps, **H).json()["message"]
     assert "Référence, Type engagement" in refus({**base, "reference": " ", "type": "x"})
     # Consultation préalable de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13 ; registre T275)
@@ -5821,8 +5820,7 @@ def test_engagement_signature(clients, journee):
     assert "date (pas après la journée)" in refus({**base, "consultationCrLe": "2026-11-06"})
     assert "référence du rapport" in refus({**base, "consultationCrRef": " "})
     # Consentement écrit de l'emprunteur (Instr. BCC 05, annexe I, art. 13, al. 2 ; registre T280)
-    assert refus({**base, "consentementLe": ""}) == ("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, signé le "
-                                                    "(Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).")
+    assert refus({**base, "consentementLe": ""}) == "À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13)."
     assert "référence de la pièce signée" in refus({**base, "consentementRef": ""})
     assert "ne peut pas être après la journée" in refus({**base, "consentementLe": "2026-11-06"})
     assert "Fonds propres" in refus(base)
@@ -6601,6 +6599,7 @@ def test_centrale_impayes_suretes(clients, journee):
                                                                        "reference": "CR-AUT-1"}, **H).status_code == 200
     assert [x["referenceDeclaration"] for x in chef.get("/api/conformite/centrale-risques?du=2026-11-04&au=2026-11-04&statut=declare", **H).json()] == ["CR-AUT-1"]
     caisse.post(f"/api/credit/deblocage/{cid}/frais", **H)
+    ident("update credit set contrat_remis_le = date '2026-01-01' where id = %s returning id", (cid,))   # Instr. BCC 40, art. 14 (q20)
     net = caisse.get(f"/api/credit/deblocage/{cid}", **H).json()["retenues"]["net"]
     cp, _ = billets(caisse.get(f"/api/caisses/{journee[1]['id']}/theorique?devise=CDF", **H).json(), net)
     assert caisse.post(f"/api/guichet/deblocage/{cid}", {"cle": cle(), "coupures": cp}, **H).status_code == 200

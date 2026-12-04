@@ -1,6 +1,7 @@
 // Onglet « Bureaux d'information sur le crédit » de Conformité > Centrales de la BCC (SC02). Écran imposé par les textes, absent de Microfina++.
 // Instr. BCC 65 : art. 3 et 5 (données signalétiques, crédits par mise à disposition des fonds et par signature, échéances, incidents), art. 8 (au moins une
 // fois par mois, dans les quinze jours après la fin du mois), art. 10 (données corrigées transmises à nouveau). Registre T387. Même forme que la Centrale des risques.
+// Art. 16 : consentement préalable et libre ; seul le concours consenti s'exporte (q32) ; un concours en cours reçoit ici un nouveau consentement (q33).
 import { useState } from "react";
 import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
@@ -21,6 +22,7 @@ export default function BureauxCredit() {
   const [relu, setRelu] = useState(0);
   const { donnees, erreur } = useDonnees(() => (j === undefined ? Promise.resolve(null) : api.bureauxCredit.extraction(cle)), [cle, relu, j === undefined]);
   const [t, setT] = useState({ bureau: "", transmisLe: "", reference: "" });
+  const [c, setC] = useState({ concours: "", le: "", ref: "" });
   const [boite, setBoite] = useState<Boite | null>(null);
   if (j === undefined) return <Chargement />;
   if (erreur) return <p role="alert" className="erreur-champ">{erreur}</p>;
@@ -35,10 +37,19 @@ export default function BureauxCredit() {
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
   }
+  function consentir() {
+    const [nature, reference] = c.concours.split("|");
+    setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
+      try { await api.bureauxCredit.consentir({ mois: cle, nature: nature ?? "", reference: reference ?? "", consentementLe: c.le, consentementRef: c.ref });
+        setC({ concours: "", le: "", ref: "" }); setRelu((v) => v + 1); setBoite({ type: "succes", message: "Enregistré avec succès !" }); }
+      catch (x) { setBoite({ type: "erreur", message: message(x) }); }
+    } });
+  }
+  const sans = lignes.filter((x) => x.consentement !== "Oui");
   const COL = ["N° client", "Client", "Personne", "Nom", "Post-nom", "Prénom", "Date de naissance", "Lieu de naissance", "Type de pièce", "Numéro de pièce",
     "N° d'identification national", "Dénomination", "RCCM", "N° d'identification nationale", "Numéro d'impôt", "Nature", "Référence", "Mis en place le", "Montant", "Part",
     "Fin", "Encours", "Impayés du mois", "Jours de retard", "Douteux le", "Prorogé le", "Contentieux le", "Passé en perte le", "Consentement BIC", "À compléter"];
-  const exporter = () => exporterExcel(`bureaux-information-credit-${cle}`, COL, lignes.map((x) => [x.membre, x.client, x.personne, x.nom, x.postnom, x.prenom, fr(x.naissance),
+  const exporter = () => exporterExcel(`bureaux-information-credit-${cle}`, COL, lignes.filter((x) => x.consentement === "Oui").map((x) => [x.membre, x.client, x.personne, x.nom, x.postnom, x.prenom, fr(x.naissance),
     x.lieuNaissance, x.pieceType, x.pieceNumero, x.identificationNational, x.denomination, x.rccm, x.idNat, x.numeroImpot, x.nature, x.reference, fr(x.misEnPlaceLe),
     m(x.montant, x.devise), m(x.part, x.devise), fr(x.finLe), m(x.encours, x.devise), m(x.impayesMois, x.devise), x.joursRetard, fr(x.douteuxLe), fr(x.prorogeLe),
     fr(x.contentieuxLe), fr(x.perteLe), x.consentement, x.aCompleter]));
@@ -65,8 +76,20 @@ export default function BureauxCredit() {
           </tbody>
         </table></div>)}</Paginee>
         <div className="actions-onglets">
-          <button className="bouton secondaire" type="button" disabled={lignes.length === 0} onClick={exporter}>Exporter</button>
+          <button className="bouton secondaire" type="button" disabled={!lignes.some((x) => x.consentement === "Oui")} onClick={exporter}>Exporter</button>
         </div>
+        {sans.length > 0 && <Formulaire className="pile" envoyer={consentir}>
+          <fieldset className="pile cadre-champs">
+            <legend>Nouveau consentement</legend>
+            <div className="grille-deux">
+              <Champ libelle="Concours *">{(p) => <select {...p} className="saisie" value={c.concours} onChange={(e) => setC({ ...c, concours: e.target.value })}><option value=""></option>
+                {sans.map((x) => <option key={`${x.nature}|${x.reference}`} value={`${x.nature}|${x.reference}`}>{`${x.reference} · ${x.client} · ${x.nature}`}</option>)}</select>}</Champ>
+              <ChampDate libelle="Signé le *" valeur={c.le} onChange={(v) => setC({ ...c, le: v })} />
+              <Champ libelle="Référence de la pièce signée *">{(p) => <input {...p} className="saisie" autoComplete="off" value={c.ref} onChange={(e) => setC({ ...c, ref: e.target.value })} />}</Champ>
+            </div>
+          </fieldset>
+          <div className="actions-onglets"><button className="bouton" type="submit">Enregistrer</button></div>
+        </Formulaire>}
         <div className="defile-x"><table className="grille">
           <caption>Transmissions du mois</caption>
           <thead><tr><th scope="col">Bureau</th><th scope="col">Transmis le</th><th scope="col">Référence</th><th scope="col">Saisi par</th></tr></thead>

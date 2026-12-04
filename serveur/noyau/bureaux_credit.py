@@ -4,6 +4,8 @@ incidents de paiement et les difficultés constatées. Art. 3 : données signal�
 (le membre d'un groupe sans personnalité juridique, pour sa part). Art. 8, al. 1 : au moins une fois par mois, dans les quinze jours après la fin du mois.
 Art. 10 : la correction d'une anomalie se transmet à nouveau. Art. 4, 7 et 9 : le format suit le contrat avec chaque BIC ; aucun n'est fourni, l'extraction
 donne les données et l'export. Art. 37 : aucun BIC n'est privilégié.
+Art. 16 : consentement préalable et libre (choix du porteur q32 et q33) : seul le concours dont le client a consenti au partage avec les bureaux est
+transmis ; un concours accordé avant ce consentement ne l'est que si le client en signe un nouveau, noté ici.
 Mêmes règles que web/src/donnees/api.ts (bureauxCredit)."""
 import re
 from datetime import date, timedelta
@@ -113,6 +115,7 @@ def extraction(u: dict, mois: str) -> dict:
     pro = {r["credit_id"]: r["d"] for r in lignes("select credit_id, max(date_prorogation) as d from credit_prorogation where credit_id = any(%s) and date_prorogation <= %s group by credit_id", (ids, fin))}
     ctx = {r["credit_id"]: r["d"] for r in lignes("select credit_id, min(ouvert_le) as d from credit_contentieux where credit_id = any(%s) and ouvert_le <= %s group by credit_id", (ids, fin))}
     cons = {r["demande_credit_id"] for r in lignes("select demande_credit_id from consentement where bic and demande_credit_id = any(%s)", ([c["demande_id"] for c in cs],))}
+    cons_k = {r["compte_id"] for r in lignes("select compte_id from consentement where bic and compte_id is not null and tiers_id in (select id from tiers where institution_id = %s)", (i,))}
     for c in cs:
         s = etat(c, fin, charge)
         ajouter(c["tiers_id"], {"nature": "Mise à disposition des fonds", "reference": c["numero"], "misEnPlaceLe": c["debloque_le"].isoformat(), "montant": c["montant"],
@@ -132,14 +135,49 @@ def extraction(u: dict, mois: str) -> dict:
             ajouter(k["tiers_id"], {"nature": "Compte ordinaire débiteur", "reference": k["numero"], "misEnPlaceLe": "", "montant": int(k["solde"]),
                                     "devise": k["devise"].strip(), "finLe": "", "encours": int(k["solde"]), "impayesMois": 0,
                                     "joursRetard": (fin - (k["dernier_credit"] or k["premier"])).days, "douteuxLe": "", "prorogeLe": "", "contentieuxLe": "",
-                                    "perteLe": "", "consentement": "Non"})
-    echeance = fin + timedelta(days=15)
+                                    "perteLe": "", "consentement": "Oui" if k["id"] in cons_k else "Non"})
+    echeance = fin + timedelta(days=15)                                   # art. 8, al. 1 ; une faîtière aussi (choix du porteur q34)
     tr = [{"id": r["id"], "bureau": r["bureau"], "transmisLe": r["transmis_le"].isoformat(), "reference": r["reference"], "saisiPar": r["saisi_par"] or "",
            "enRetard": r["transmis_le"] > echeance}
           for r in lignes("""select x.id, x.bureau, x.transmis_le, x.reference, s.nom as saisi_par from transmission_bic x left join utilisateur s on s.id = x.saisi_par
                              where x.institution_id = %s and x.mois = %s order by x.transmis_le, x.id""", (i, debut))]
     return {"mois": mois, "echeance": echeance.isoformat(), "transmissions": tr, "enRetard": not tr and jour > echeance,
             "lignes": visibles(u, out, "tiersId")}                       # ses membres (registre T213)
+
+
+NATURES = {"Mise à disposition des fonds": ("select demande_id from credit where institution_id = %s and numero = %s", "demande_credit_id"),
+           "Signature": ("select id from engagement_signature where institution_id = %s and reference = %s", "engagement_id"),
+           "Compte ordinaire débiteur": ("select id from compte_depot where institution_id = %s and numero = %s", "compte_id")}
+
+
+def consentir(u: dict, d: dict) -> dict:
+    """Nouveau consentement aux BIC d'un concours déjà en cours (Instr. BCC 65, art. 16 et 17 ; choix du porteur q33) : date de signature et référence de
+    la pièce, liée au concours (art. 18)"""
+    exiger(u)
+    d = d if isinstance(d, dict) else {}
+    mois = str(d.get("mois") or "")
+    bornes(mois)
+    q = NATURES.get(d.get("nature"))
+    ref = str(d.get("reference") or "").strip()
+    oid = valeur(q[0], (u["institution_id"], ref)) if q and ref else None
+    if not oid:
+        raise ErreurMetier("À remplir : Concours.")
+    piece = str(d.get("consentementRef") or "").strip()
+    try:
+        le = date.fromisoformat(str(d.get("consentementLe") or ""))
+    except ValueError:
+        le = None
+    if le is None or not piece:
+        raise ErreurMetier("À remplir : Signé le et Référence de la pièce signée (Instr. BCC 65, art. 17).")
+    if le > jour_de(u):
+        raise ErreurMetier("La date de signature ne peut pas être après la journée.")
+    if valeur(f"select 1 from consentement where bic and {q[1]} = %s", (oid,)):
+        raise ErreurMetier("Ce concours a déjà le consentement aux bureaux d'information sur le crédit.")
+    tid = valeur({"demande_credit_id": "select tiers_id from demande_credit where id = %s", "engagement_id": "select tiers_id from engagement_signature where id = %s",
+                  "compte_id": "select tiers_id from compte_depot where id = %s"}[q[1]], (oid,))
+    executer(f"""insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par, bic, {q[1]})
+                 values (%s, %s, %s, null, %s, %s, true, %s)""", (tid, piece, le.isoformat(), f"Bureaux d'information sur le crédit : {d['nature']} {ref}", u["id"], oid))
+    return extraction(u, mois)
 
 
 def transmettre(u: dict, d: dict) -> dict:

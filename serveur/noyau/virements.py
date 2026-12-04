@@ -16,6 +16,8 @@ def _partie(d, cle: str, champs, quoi: str) -> dict:
     manque = [n for k, n in champs if not v[k]]
     if manque:
         raise ErreurMetier(f"{quoi} : à remplir : " + ", ".join(manque) + " (loi 22/068, art. 57).")
+    from .cip import controler_rib
+    controler_rib(v["compte"], f"{quoi}, numéro de compte")          # choix du porteur q21 (Instr. BCC 28, annexe, § 4)
     return v
 
 

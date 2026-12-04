@@ -15,7 +15,7 @@ TYPES = {"ouverture_compte": "Ouverture de compte", "cloture_compte": "Clôture 
          "regularisation_incident": "Régularisation d'un incident de paiement", "interdiction_judiciaire": "Interdiction judiciaire",
          "levee_interdiction_judiciaire": "Levée d'une interdiction judiciaire", "nouveau_mandataire": "Nouveau mandataire", "fin_mandat": "Fin de mandat",
          "deces_client": "Décès d'un client", "cessation_personne_morale": "Cessation d'activité ou liquidation",
-         "personne_exposee": "Personne politiquement exposée"}
+         "personne_exposee": "Personne politiquement exposée", "infraction_blanchiment": "Infraction de blanchiment ou de financement du terrorisme"}
 # Loi 18/019, art. 78, al. 3, 2° et 3° : saisies, blocages et avis à tiers détenteur déclarés immédiatement ; les blocages en garantie d'un crédit
 # ou d'un engagement par signature sont des sûretés, pas des mesures conservatoires : ils n'entrent pas
 HORS_GARANTIE = """b.garantie_de is null and not exists (select 1 from engagement_signature e where e.blocage_id = b.id
@@ -35,7 +35,9 @@ FIN_MANDAT = "coalesce(p.fin_le, p.date_fin + 1)"
 # Art. 26 : la liste des clients personnes politiquement exposées (même critère que conformite.ppe_lister), déclarée au sous-registre LBC/FT ; un client
 # y entre à l'autorisation de son dossier PPE ; l'article ne fixe pas de délai : ni échéance ni retard. L'information de la CENAREF reste à part (E02-2).
 PPE = """from dossier_ppe d join tiers t on t.id = d.tiers_id where t.institution_id = %(i)s and d.autorise_le is not null and """ + EXPOSE
-SANS_DELAI = ("personne_exposee",)
+# Art. 24 et 25 : le client concerné par une infraction de blanchiment, sur une décision judiciaire notifiée (choix du porteur q04) ; l'art. 25 ne fixe pas de délai
+INFRACTION = """from infraction_blanchiment x join tiers t on t.id = x.tiers_id where x.institution_id = %(i)s"""
+SANS_DELAI = ("personne_exposee", "infraction_blanchiment")
 FIN_ECHUE = "(p.fin_le is not null or p.date_fin < jour_agence())"
 # Art. 14 : identité du titulaire, type, nature, RIB, devise et statut du compte. Les produits d'épargne (épargne, dépôt bloqué, tontine) sont des
 # comptes d'épargne ; la nature suit la catégorie du titulaire (registre de l'unité A2 « contenu de la déclaration au SRCC »).
@@ -54,6 +56,14 @@ def rib(code_etablissement: str | None, code_agence: str | None, numero_rib: str
         return ""
     base = e.zfill(5) + a + n
     return f"{base}{97 - int(base) * 100 % 97:02d}"
+
+
+def controler_rib(numero: str, quoi: str) -> None:
+    """Choix du porteur q21 : le RIB d'une autre banque en RDC saisi dans le logiciel est vérifié. Instr. BCC 28, annexe, § 1 : 23 chiffres ;
+    § 4 : « Le reste de la division de N par 97 est égal à 0 ». Un numéro d'un autre format n'est pas un RIB en RDC et reste libre."""
+    n = re.sub(r"\s", "", numero or "")
+    if re.fullmatch(r"[0-9]{23}", n) and int(n) % 97:
+        raise ErreurMetier(f"{quoi} : clé RIB fausse (Instr. BCC 28, annexe, § 4).")
 
 
 def echeance(d: date, feries: frozenset = frozenset(), jours: int = 2) -> date:
@@ -125,6 +135,10 @@ def evenements(u: dict, du: str, au: str, statut: str = "") -> list[dict]:
       union all
       select 'personne_exposee', t.id, jour_agence(d.autorise_le), t.id, t.numero, null, null, null, null, null, null """ + PPE + """
         and jour_agence(d.autorise_le) between %(du)s and %(au)s
+      union all
+      select 'infraction_blanchiment', x.id, jour_agence(x.notee_le), x.tiers_id, t.numero, null, null, null,
+             initcap(x.nature) || ' : ' || x.reference || ' du ' || to_char(x.decision_le, 'dd/mm/yyyy'), null, null """ + INFRACTION + """
+        and jour_agence(x.notee_le) between %(du)s and %(au)s
       order by 3, 1, 2""", p)
     rows = visibles(u, rows, "tiers")                              # ses membres (registre T213)
     j = journee_courante(u)
@@ -200,7 +214,8 @@ def declarer(u: dict, d: dict) -> list[dict]:
                "deces_client": "select coalesce(jour_agence(deces_saisi_le), deces_le) from tiers where id = %s and institution_id = %s",
                "cessation_personne_morale": "select jour_agence(cessation_saisie_le) from tiers where id = %s and institution_id = %s",
                "personne_exposee": """select jour_agence(d.autorise_le) from dossier_ppe d join tiers t on t.id = d.tiers_id
-                                      where t.id = %s and t.institution_id = %s and d.autorise_le is not null and """ + EXPOSE}[type_]
+                                      where t.id = %s and t.institution_id = %s and d.autorise_le is not null and """ + EXPOSE,
+               "infraction_blanchiment": "select jour_agence(notee_le) from infraction_blanchiment where id = %s and institution_id = %s"}[type_]
         de = valeur(sql, (oid, u["institution_id"]))
         if not de:
             raise ErreurMetier("Événement inconnu.")

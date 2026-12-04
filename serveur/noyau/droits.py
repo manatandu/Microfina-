@@ -106,8 +106,10 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/conformite/cip/consultations", ["SC02"]),      # registre E06-2 : consultation préalable du SRCC (Instr. BCC 52, art. 13)
     (r"/conformite/cip/icu/\d+", ["S46"]),   # l'ICU se note dans la fiche du membre (plan 3.16)
     (r"/conformite/cip/interdictions/\d+(/mainlevee)?", ["S46"]),   # interdiction judiciaire, dans la fiche du membre (loi 18/019, art. 91)
+    (r"/conformite/cip/infractions/\d+", ["S46"]),   # infraction de blanchiment, décision judiciaire notée dans la fiche (Instr. BCC 52, art. 24 et 25 ; q04)
     (r"/conformite/centrale-risques/declarations", ["SC02"]),
     (r"/conformite/bureaux-credit/transmissions", ["SC02"]),   # Instr. BCC 65, art. 8 (registre T387)
+    (r"/conformite/bureaux-credit/consentements", ["SC02"]),   # Instr. BCC 65, art. 16 : nouveau consentement d'un concours en cours (q33)
     (r"/plaintes(/\d+/(reponse|reparation))?", ["SC03"]),
     (r"/epargne/dat/\d+/annulation", ["S65"]),
     (r"/epargne/dat/\d+/rupture", ["S67"]),
@@ -145,6 +147,7 @@ ROUTES = [(re.compile(m), e) for m, e in [
     (r"/credit/visas/\d+/\w+", ["S90"]),
     (r"/credit/visas-appel/\d+", ["S90"]),
     (r"/credit/deblocage/\d+/frais", ["S75", "S54", "S105"]),
+    (r"/credit/deblocage/\d+/contrat-remis", ["S75", "S54", "S105"]),   # Instr. BCC 40, art. 14 (q20)
     (r"/comptabilite/deblocage/\d+", ["S105"]),
     (r"/comptabilite/remboursement/\d+", ["S106"]),
     (r"/guichet/deblocage/\d+", ["S75"]),

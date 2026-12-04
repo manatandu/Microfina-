@@ -35,7 +35,7 @@ export function DemandeCredit() {
     return { c, t0: tid ? await api.tiers.lire(tid).catch(() => null) : null };
   });
   const [t, setT] = useState<Tiers | null>(null);
-  const VIDE_F = { produit: "", analyse: "", montant: "", duree: "", province: "", ville: "", commune: "", consentementLe: "", consentementRef: "",
+  const VIDE_F = { produit: "", analyse: "", montant: "", duree: "", province: "", ville: "", commune: "", consentementLe: "", consentementRef: "", consentementBic: false,
     differe: "0", objet: "", usage: "", epargne: "", solidarite: "", assureur: "", ligne: "" };
   const [f, setF] = useState<typeof VIDE_F | null>(null);
   const [echeancier, setEcheancier] = useState<Awaited<ReturnType<typeof api.simulationCredit.simuler>> | null>(null);
@@ -78,7 +78,7 @@ export function DemandeCredit() {
       try {
         const x = await api.dossiers.demander({ produitId: Number(g.produit), tiersId: client?.id, analyseId: g.analyse ? Number(g.analyse) : null, montant: somme(g.montant) || null,
           ...(personne ? {} : valeurs(e)), duree: entier(g.duree), provinceId: Number(g.province) || null, villeId: Number(g.ville) || null, communeId: Number(g.commune) || null,
-          consentementLe: g.consentementLe, consentementRef: g.consentementRef.trim(), parts: client?.type === "groupe" ? parts.map((m) => ({ montant: somme(m) })) : [],
+          consentementLe: g.consentementLe, consentementRef: g.consentementRef.trim(), consentementBic: g.consentementBic, parts: client?.type === "groupe" ? parts.map((m) => ({ montant: somme(m) })) : [],
           differe: entier(g.differe) || 0, objetId: g.objet ? Number(g.objet) : null, usagePrecis: g.usage.trim(), compteEpargneId: g.epargne ? Number(g.epargne) : null,
           compteSolidariteId: g.solidarite ? Number(g.solidarite) : null, assureurId: g.assureur ? Number(g.assureur) : null, ligneBudgetId: g.ligne ? Number(g.ligne) : null });
         effacer(); setBoite({ type: "succes", message: `Enregistré avec succès ! Demande N° ${x.numero}.` });
@@ -140,11 +140,13 @@ export function DemandeCredit() {
           {client.membres.map((m, i) => <Champ key={i} libelle={[m.nom, m.prenom].filter(Boolean).join(" ")}>{(pp) => <input {...pp} className="saisie montant" inputMode="decimal"
             autoComplete="off" value={parts[i] ?? ""} onChange={(ev) => setParts(client.membres.map((_, j) => (j === i ? ev.target.value : parts[j] ?? "")))} />}</Champ>)}
         </fieldset>}
-        {/* Clause d'autorisation de partage des informations, signée par l'emprunteur (Instr. BCC 05, art. 13 ; plan d'allègement, point 3.14) */}
+        {/* Clause d'autorisation de partage des informations, signée par l'emprunteur (Instr. BCC 05, art. 13 ; plan d'allègement, point 3.14) ; aux bureaux
+            d'information sur le crédit, case à part, consentement libre (Instr. BCC 65, art. 16 ; choix du porteur q32) */}
         <fieldset className="cadre-champs formulaire">
-          <legend>Consentement à la Centrale des risques et aux bureaux d'information sur le crédit</legend>
+          <legend>Consentement à la Centrale des risques</legend>
           <ChampDate libelle="Signé le *" valeur={g.consentementLe} onChange={(v) => maj({ consentementLe: v })} requis />
           <Champ libelle="Référence de la pièce signée *">{(pp) => <input {...pp} className="saisie" autoComplete="off" value={g.consentementRef} onChange={(ev) => maj({ consentementRef: ev.target.value })} />}</Champ>
+          <label className="case"><input type="checkbox" checked={g.consentementBic} onChange={(ev) => maj({ consentementBic: ev.target.checked })} /><span>Aussi aux bureaux d'information sur le crédit</span></label>
         </fieldset>
         <div className="actions-onglets">
           <button className="bouton secondaire" type="button" disabled={!g.produit} onClick={voirEcheancier}>Echéancier</button>
@@ -218,7 +220,7 @@ export function FormulaireVerification({ id, fini }: { id: number; fini: (msg?: 
   );
 }
 
-const VIDE_DECISION = { montant: "", conseil: "", bcc: "", faitiere: "", pv: "", avis: "", motif: "", consentementLe: "", consentementRef: "", membres: [{ nom: "", avis: "" }, { nom: "", avis: "" }, { nom: "", avis: "" }] };
+const VIDE_DECISION = { montant: "", conseil: "", bcc: "", faitiere: "", pv: "", avis: "", motif: "", consentementLe: "", consentementRef: "", consentementBic: false, membres: [{ nom: "", avis: "" }, { nom: "", avis: "" }, { nom: "", avis: "" }] };
 /** S88, Décision (plan d'allègement, points 6.1 et 6.4) : l'approbation (2.13 à 2.15) et le visa du comité réunis, ouverts depuis la ligne du portefeuille ;
  * montant approuvé ressaisi, commission de crédit d'une COOPEC (trois membres, unanimité), plafonds et apparentés ; le crédit naît à la décision. */
 export function FormulaireDecision({ id, fini }: { id: number; fini: (msg?: string) => void }) {
@@ -234,7 +236,7 @@ export function FormulaireDecision({ id, fini }: { id: number; fini: (msg?: stri
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer la décision ?", oui: async () => {
       try { const r = await api.dossiers.approuver(d.id, { montantApprouve: somme(f.montant), accordConseilRef: f.conseil, accordBccRef: f.bcc, accordFaitiereRef: f.faitiere, referencePv: f.pv,
           avis: f.avis, motif: f.motif, membres: ctx.coopec ? f.membres : undefined,
-          ...(d.consentementBic ? {} : { consentementLe: f.consentementLe, consentementRef: f.consentementRef.trim() }) });
+          ...(d.consentementLe ? {} : { consentementLe: f.consentementLe, consentementRef: f.consentementRef.trim(), consentementBic: f.consentementBic }) });
         fini(r.statut === "rejetee" ? "Demande refusée." : "Crédit accordé : il attend le visa du service financier."); }
       catch (x) { setBoite({ type: "erreur", message: message(x) }); }
     } });
@@ -251,9 +253,10 @@ export function FormulaireDecision({ id, fini }: { id: number; fini: (msg?: stri
             <option value=""></option>{AVIS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}</Champ></div>)}
         <Champ libelle="Motif d'un refus">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.motif} onChange={(e) => setF({ ...f, motif: e.target.value })} />}</Champ>
       </fieldset> : <ChoixAvis avis={f.avis} motif={f.motif} maj={(x) => setF({ ...f, ...x })} />}
-      {!d.consentementBic && <fieldset className="cadre-champs formulaire"><legend>Consentement à la Centrale des risques et aux bureaux d'information sur le crédit</legend>
+      {!d.consentementLe && <fieldset className="cadre-champs formulaire"><legend>Consentement à la Centrale des risques</legend>
         <ChampDate libelle="Signé le *" valeur={f.consentementLe} onChange={(v) => setF({ ...f, consentementLe: v })} requis />
         <Champ libelle="Référence de la pièce signée *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.consentementRef} onChange={(e) => setF({ ...f, consentementRef: e.target.value })} />}</Champ>
+        <label className="case"><input type="checkbox" checked={f.consentementBic} onChange={(e) => setF({ ...f, consentementBic: e.target.checked })} /><span>Aussi aux bureaux d'information sur le crédit</span></label>
       </fieldset>}
       <Champ libelle="N° du procès-verbal">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.pv} onChange={(e) => setF({ ...f, pv: e.target.value })} />}</Champ>
       <Champ libelle="Accord du Conseil d'administration (personne apparentée)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.conseil} onChange={(e) => setF({ ...f, conseil: e.target.value })} />}</Champ>

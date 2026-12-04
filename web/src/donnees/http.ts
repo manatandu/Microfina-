@@ -149,6 +149,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       aDebloquer: () => get("/credit/deblocage"),
       detail: (id: number) => get(`/credit/deblocage/${id}`),
       encaisserFrais: (id: number) => post(`/credit/deblocage/${id}/frais`),
+      remettreContrat: (id: number, p: unknown) => post(`/credit/deblocage/${id}/contrat-remis`, p),
       debloquerCaisse: (id: number, p: unknown) => post(`/guichet/deblocage/${id}`, p),
       debloquerBanque: (id: number, p: unknown) => post(`/banque/deblocage/${id}`, p),
       debloquerEpargne: (id: number) => post(`/comptabilite/deblocage/${id}`, {}),
@@ -399,6 +400,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
     bureauxCredit: {
       extraction: (mois: string) => get(`/conformite/bureaux-credit?mois=${mois}`),
       transmettre: (d: unknown) => post("/conformite/bureaux-credit/transmissions", d),
+      consentir: (d: unknown) => post("/conformite/bureaux-credit/consentements", d),
     },
     rapportsCredit: {
       rapport: (nom: string, p: Record<string, unknown>) => get(`/credit/rapports/${nom}?${new URLSearchParams(Object.entries(p).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
@@ -557,6 +559,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       noterIcu: (tid: number, d: object) => post(`/conformite/cip/icu/${tid}`, d),
       noterInterdiction: (tid: number, d: object) => post(`/conformite/cip/interdictions/${tid}`, d),
       leverInterdiction: (tid: number, d: object) => post(`/conformite/cip/interdictions/${tid}/mainlevee`, d),
+      noterInfraction: (tid: number, d: object) => post(`/conformite/cip/infractions/${tid}`, d),
       enregistrerPpe: (tid: number, d: object) => post(`/conformite/ppe/${tid}`, d),
       ppeQualites: () => get("/conformite/ppe-qualites"),
       informerPpe: (tid: number, d: object) => post(`/conformite/ppe/${tid}/information`, d),

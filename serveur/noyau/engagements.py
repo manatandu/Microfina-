@@ -157,7 +157,7 @@ def enregistrer(u, p) -> dict:
     if cr > j or not cr_ref:
         raise ErreurMetier("Consultation de la Centrale des risques : date (pas après la journée) et référence du rapport (Instr. BCC 05, annexe I, art. 4 et 13).")
     from .dossiers import consentement_lu                                 # consentement écrit, comme la demande de crédit (Instr. BCC 05, art. 13 ; T280),
-    cons_le, cons_ref = consentement_lu(p, j)                             # aussi aux bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 17)
+    cons_le, cons_ref, cons_bic = consentement_lu(p, j)                   # aux bureaux d'information sur le crédit s'il le donne (Instr. BCC 65, art. 16 et 17 ; q32)
     try:
         pct = Decimal(str(p.get("pourcentage") or "0").replace(",", "."))
     except InvalidOperation:
@@ -218,7 +218,7 @@ def enregistrer(u, p) -> dict:
                  (u["institution_id"], ref, tid, p["type"], p["description"].strip(), debut, plus_mois(debut, duree), duree, m, dv, pct, forfait, frais, garantie,
                   ce["id"], cg["id"], cb, (p.get("observation") or "").strip() or None, bid, eid, u["id"], cr, cr_ref, bcc or None, conseil or None, fref or None))
     executer("""insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par, bic, engagement_id)
-                values (%s, %s, %s, null, %s, %s, true, %s)""", (tid, cons_ref, cons_le.isoformat(), f"Engagement par signature {ref}", u["id"], eng))   # Instr. BCC 65, art. 18
+                values (%s, %s, %s, null, %s, %s, %s, %s)""", (tid, cons_ref, cons_le.isoformat(), f"Engagement par signature {ref}", u["id"], cons_bic, eng))   # Instr. BCC 65, art. 18
     return vue(une("select * from engagement_signature where id = %s", (eng,)))
 
 
