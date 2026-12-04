@@ -86,6 +86,8 @@ def mettre_en_place(u, d) -> dict:
     controler_statut_actif(t["statut"])
     from .gel import controler_gel
     controler_gel(t["id"], u)                          # écart E10
+    from .liste_rouge import controler_service
+    controler_service(u, t["id"], "nouveau dépôt à terme")   # Instr. BCC 13, art. 7 (registre T396)
     dev = p["devise"].strip()
 
     def compte(cle_, nom):

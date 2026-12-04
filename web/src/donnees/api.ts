@@ -2268,6 +2268,7 @@ function enregistrerOperationBanque(d: SaisieOperationBanque, client: boolean): 
         if (d.montant > soldeContrat(`depot:${c.id}`, c.devise, "C") - bloqueDe(c) - sortiesEnAttente(c)) throw new ErreurMetier("Solde disponible insuffisant sur le compte du client.");
         o.ordreClient = ordreDuClient(d.ordreClient);
         interdictions.refuser(c.tiersId);                    // loi 18/019, art. 91
+        controlerService(c.tiersId, "virement");             // Instr. BCC 13, art. 7 (registre T396)
       }
       Object.assign(o, { compteDepotId: c.id, libelle, ...partiesVirement(d, d.type === "virement_client", d.type === "prelevement_client") });   // A12
     } else if (d.type === "banque_caisse") {
@@ -2630,6 +2631,7 @@ const depotsTerme = {
     if (!t) throw new ErreurMetier("À remplir : N° du Client.");
     controlerStatutActif(t.statut);
     controlerGel(t.id);   // écart E10
+    controlerService(t.id, "nouveau dépôt à terme");   // Instr. BCC 13, art. 7 (registre T396)
     const compte = (id: number | undefined, nom: string) => { const c = E.comptes.find((x) => x.id === id && x.tiersId === t.id); if (!c) throw new ErreurMetier(`À remplir : ${nom}.`); return c; };
     const em = compte(d.compteEmetteurId, "N° Compte (compte émetteur)");
     // Plan d'allègement, point 5.2 : le compte DAT du client sur ce produit se prend d'office, ou s'ouvre dans le même geste (mêmes contrôles qu'en S63)
@@ -4514,11 +4516,14 @@ function bloquantRouge(tid: number) {
 }
 /** P4 (confrontation du 21/11/2026) : la mise à l'index de la BCC suspend les services et facilités (Instr. BCC 13, art. 7 a et b) : pas d'ouverture de compte.
  * Comme le serveur (liste_rouge.controler_ouverture). */
-function controlerOuverture(tid: number) {
+function controlerOuverture(tid: number) { controlerService(tid, ""); }
+/** Registre T396 : sur ses comptes déjà ouverts, la personne mise à l'index n'ordonne plus de virement ni ne place de nouveau dépôt à terme ; dépôts et
+ * retraits restent permis (Instr. BCC 13, art. 7 ; Code civil, livre III, art. 508). Comme le serveur (liste_rouge.controler_service). */
+function controlerService(tid: number, quoi: string) {
   const direct = E.listeRouge.find((x) => x.tiersId === tid && !x.retireLe && x.referenceBcc && !gelee(x, jourRouge())), b = bloquantRouge(tid);
   const i = direct ?? (b?.referenceBcc ? b : undefined);
   if (i) { const cible = i.tiersId === tid ? "" : `, comme dirigeant ou associé de ${titulaire(E.tiers.find((t) => t.id === i.tiersId)!)}`;
-    throw new ErreurMetier(`Mise à l'index de la BCC (décision ${i.referenceBcc}${cible}) : pas d'ouverture de compte (Instr. BCC 13, art. 7).`); }
+    throw new ErreurMetier(`Mise à l'index de la BCC (décision ${i.referenceBcc}${cible}) : ${quoi ? `${quoi} refusé` : "pas d'ouverture de compte"} (Instr. BCC 13, art. 7).`); }
 }
 /** CR-15 : pas de nouveau crédit à un client qui a un crédit en retard (Instr. BCC 003, art. 5, al. 3) ; son compte courant douteux compte comme un crédit en
  * retard (art. 7, al. 2). Mêmes règles que serveur/noyau/dossiers.py (controler_retard) */
@@ -8702,7 +8707,7 @@ const operationsCompta = {
     const date = dateOperationOc(d.date), c = compteClientOc(d.compteDepotId, "N° Compte"), l = lignesComptaOc(d), total = l.reduce((t, x) => t + x.montant, 0);
     if (d.type === "prelevement" && total > disponibleOc(c)) throw new ErreurMetier("Solde disponible insuffisant sur le compte du client.");
     const ordre = d.type === "prelevement" ? { ordreClient: ordreDuClient(d.ordreClient) } : {};
-    if (d.type === "prelevement") interdictions.refuser(c.tiersId);   // loi 18/019, art. 91
+    if (d.type === "prelevement") { interdictions.refuser(c.tiersId); controlerService(c.tiersId, "prélèvement"); }   // loi 18/019, art. 91 ; T396
     // A12 : contrepartie bancaire (PCCI, compte 56), virement entre institutions (loi 22/068, art. 57 et 61). Comme le serveur.
     const bancaire = l.some((x) => (x.compte ?? "").startsWith("56"));
     return nouvelleOc(u, cle, d.type, date, l[0]!.libelle!, total, c.devise, { compteDepotId: c.id, lignes: l, ...ordre, ...partiesVirement(d, d.type === "virement" && bancaire, d.type === "prelevement" && bancaire) });
@@ -8721,6 +8726,7 @@ const operationsCompta = {
     if (m > disponibleOc(e)) throw new ErreurMetier("Solde disponible insuffisant sur le compte de l'émetteur.");
     const ordreClient = ordreDuClient(d.ordreClient, ORDRE_PAYEUR);   // loi 18/019, art. 42 : l'ordre de virement du titulaire du compte débité
     interdictions.refuser(e.tiersId);   // art. 91 : pas d'ordre de virement d'un interdit judiciaire
+    controlerService(e.tiersId, "virement");   // Instr. BCC 13, art. 7 (registre T396)
     return nouvelleOc(u, cle, tontine ? "tontine_dav" : "compte_a_compte", date, `Virement du compte ${e.numero} au compte ${r.numero}`, m, e.devise, { compteDepotId: e.id, compteDepotDestId: r.id, ordreClient });
   },
   /** S116, onglet Opération diverse (p. 134 et 135 ; texte p. 161) : initiée en comptabilité, visée (S113) puis payée en caisse (S82) */
@@ -8771,7 +8777,7 @@ const operationsCompta = {
     const inst = compteClientOc(d.compteInstitutionId, "Compte interne de l'institution");
     // Loi 18/019, art. 42 : domiciliation, l'ordre du client qui paie les salaires ; prélèvement automatique, l'autorisation de chaque payeur (art. 58)
     const ordre = type === "domiciliation" ? { ordreClient: ordreDuClient(d.ordreClient, ORDRE_PAYEUR) } : {};
-    if (type === "domiciliation") interdictions.refuser(inst.tiersId);   // art. 91 : le compte débité
+    if (type === "domiciliation") { interdictions.refuser(inst.tiersId); controlerService(inst.tiersId, "virement"); }   // art. 91 : le compte débité ; T396
     const brut = Array.isArray(d.lignes) ? d.lignes : [];
     if (!brut.length) throw new ErreurMetier("Liste des Client : au moins un compte.");
     const l: LigneOc[] = [], vus = new Set<number>();
@@ -8785,7 +8791,7 @@ const operationsCompta = {
       vus.add(c.id);
       l.push({ compteDepotId: c.id, numero: c.numero, client: E.tiers.find((t) => t.id === c.tiersId)?.numero ?? "", intitule: titulaireOc(c.tiersId), montant: m,
         ...(type === "prelevement_auto" ? { autorisation: autorisationPrelevement(x.autorisation, c.numero) } : {}) });
-      if (type === "prelevement_auto") interdictions.refuser(c.tiersId);
+      if (type === "prelevement_auto") { interdictions.refuser(c.tiersId); controlerService(c.tiersId, "prélèvement"); }
     }
     const total = l.reduce((t, x) => t + x.montant, 0);
     if (type === "domiciliation") {

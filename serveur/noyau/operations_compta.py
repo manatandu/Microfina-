@@ -345,9 +345,11 @@ def enregistrer_virement(u, d) -> dict:
     if type_ == "prelevement" and total > disponible(c):
         raise ErreurMetier("Solde disponible insuffisant sur le compte du client.")
     from . import interdictions, virements
+    from .liste_rouge import controler_service
     ordre = virements.ordre_du_client(d) if type_ == "prelevement" else None
     if type_ == "prelevement":
         interdictions.refuser(u, c["tiers_id"])                      # loi 18/019, art. 91
+        controler_service(u, c["tiers_id"], "prélèvement")             # Instr. BCC 13, art. 7 (registre T396)
     # A12 : quand la contrepartie est un compte bancaire (PCCI, compte 56), c'est un virement entre institutions : donneur d'ordre du virement reçu,
     # bénéficiaire des fonds qui partent (loi 22/068, art. 57 et 61). Une contrepartie interne (intérêts, commissions) n'en demande pas.
     bancaire = any(str(x["compte"]).startswith("56") for x in l)
@@ -382,8 +384,10 @@ def enregistrer_compte_a_compte(u, d) -> dict:
     if m > disponible(e):
         raise ErreurMetier("Solde disponible insuffisant sur le compte de l'émetteur.")
     from . import interdictions, virements
+    from .liste_rouge import controler_service
     ordre = virements.ordre_du_client(d, virements.PAYEUR)          # loi 18/019, art. 42 : l'ordre de virement du titulaire du compte débité
     interdictions.refuser(u, e["tiers_id"])                          # art. 91 : pas d'ordre de virement d'un interdit judiciaire
+    controler_service(u, e["tiers_id"], "virement")                  # Instr. BCC 13, art. 7 (registre T396)
     libelle = f"Virement du compte {e['numero']} au compte {r['numero']}"
     return art163(u, inserer(u, cle, "tontine_dav" if tontine else "compte_a_compte", date_op, libelle, m, e["devise"], compte_depot_id=e["id"],
                              compte_depot_dest_id=r["id"], ordre_client=ordre))
@@ -462,10 +466,12 @@ def enregistrer_mensuel(u, d) -> dict:
         return salaire_personnel(u, d, cle)
     inst = compte_client(u, entier(d, "compteInstitutionId"), "Compte interne de l'institution", True)
     from . import interdictions, virements
+    from .liste_rouge import controler_service
     # Loi 18/019, art. 42 : domiciliation, l'ordre du client qui paie les salaires ; prélèvement automatique, l'autorisation de chaque payeur (art. 58)
     ordre = virements.ordre_du_client(d, virements.PAYEUR) if type_ == "domiciliation" else None
     if type_ == "domiciliation":
         interdictions.refuser(u, inst["tiers_id"])                   # art. 91 : le compte débité
+        controler_service(u, inst["tiers_id"], "virement")             # Instr. BCC 13, art. 7 (registre T396)
     brut = d.get("lignes") if isinstance(d.get("lignes"), list) else []
     if not brut:
         raise ErreurMetier("Liste des Client : au moins un compte.")
@@ -488,6 +494,7 @@ def enregistrer_mensuel(u, d) -> dict:
         if type_ == "prelevement_auto":
             ligne["autorisation"] = virements.autorisation_prelevement(x, c["numero"])
             interdictions.refuser(u, c["tiers_id"])
+            controler_service(u, c["tiers_id"], "prélèvement")
         l.append(ligne)
     total = sum(x["montant"] for x in l)
     if type_ == "domiciliation":

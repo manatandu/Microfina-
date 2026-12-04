@@ -184,6 +184,8 @@ def enregistrer(u, d, client: bool = False) -> dict:
             from .interdictions import refuser
             ordre = ordre_du_client(d)
             refuser(u, c["tiers_id"])                        # loi 18/019, art. 91
+            from .liste_rouge import controler_service
+            controler_service(u, c["tiers_id"], "virement")      # Instr. BCC 13, art. 7 (registre T396)
         compte_client = c["id"]
     elif type_ == "banque_caisse":
         guichet = entier(d, "guichetId")

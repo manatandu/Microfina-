@@ -5313,6 +5313,32 @@ def test_coordonnees_bancaires(clients, journee):
     assert chef.post(f"/api/societe/agences/{l['id']}", {**l, "codeRib": "00416"}, **H).status_code == 200
 
 
+def test_index_bcc_comptes_ouverts(clients, journee):
+    """Choix du porteur (registre T396) : la personne mise à l'index par la BCC garde dépôts et retraits de son épargne (Code civil, livre III, art. 508),
+    mais n'ordonne plus de virement et ne place plus de nouveau dépôt à terme (Instr. BCC 13, art. 7)"""
+    agent, compta, chef = clients["agent"], clients["compta"], clients["chef"]
+    kalala, autre = T("0412-000318"), T("0412-000319")
+    assert agent.post("/api/credit/liste-rouge/ajout", {"tiersId": kalala, "motif": "Mise à l'index", "referenceBcc": "BCC/MI/2026/40", "requerantInstitution": True},
+                      **H).status_code == 200
+    comptes = lambda tid: compta.get(f"{OC}/comptes/{tid}", **H).json()
+    k = next(x for x in comptes(kalala) if x["devise"] == "CDF" and x["famille"] == "EPARGNE")
+    r = next(x for x in comptes(autre) if x["devise"] == "CDF")
+    cc = {"cle": cle(), "onglet": "dav", "emetteurId": k["id"], "recepteurId": r["id"], "montant": 2000, "ordreClient": "Ordre du 05/11/2026"}
+    x = compta.post(f"{OC}/compte-a-compte", cc, **H)
+    assert x.status_code == 422 and x.json()["message"].startswith("Mise à l'index de la BCC (décision BCC/MI/2026/40) : virement refusé"), x.content
+    v = {"cle": cle(), "type": "prelevement", "date": "2026-11-05", "compteDepotId": k["id"], "ordreClient": "Clause 4", "lignes": [{"compte": "72700000", "libelle": "Commission", "montant": 500}]}
+    assert "prélèvement refusé" in compta.post(f"{OC}/virement", v, **H).json()["message"]
+    assert compta.post(f"{OC}/compte-a-compte", {**cc, "cle": cle(), "emetteurId": r["id"], "recepteurId": k["id"]}, **H).status_code == 200   # il reçoit encore
+    P = {"numero": 6, "code": "DAT", "famille": "EPARGNE", "libelle": "Dépôt à terme", "devise": "CDF", "soldeMinimum": 0, "nbMaxComptes": 2, "tauxInteret": "6",
+         "operer": True, "depotCheque": False, "caution": False, "nantissement": False, "calculerInteret": True, "soldeNegatif": False, "repartitionGroupe": False, "actif": True, "tauxNegociable": True}
+    assert chef.post("/api/produits-epargne", P, **H).status_code == 200
+    pid = next(x["id"] for x in chef.get("/api/produits-epargne").json()["produits"] if x["code"] == "DAT")
+    assert chef.post("/api/parametrage-epargne", {"onglet": "DAT", "produitId": pid, "compteLie": "340"}, **H).status_code == 200
+    d = agent.post("/api/epargne/dat", {"cle": cle(), "produitId": pid, "tiersId": kalala, "compteEmetteurId": C("0412-000318-02"), "montant": 1000000,
+                                        "duree": 12, "tauxPenalite": "2", "aEcheance": True, "dateDepot": "2026-11-05", "observation": "", "reconduction": False}, **H)
+    assert d.status_code == 422 and "nouveau dépôt à terme refusé" in d.json()["message"], d.content
+
+
 def test_interdiction_judiciaire(clients, journee):
     """Loi 18/019, art. 91 : l'interdiction judiciaire, notée sur la fiche (S46), interdit d'établir un ordre de virement ou une autorisation de prélèvement,
     pour deux à cinq ans, jusqu'à la mainlevée ; Instr. BCC 52, art. 10 : sa notification et sa levée vont à la CIP endéans deux jours ouvrables"""

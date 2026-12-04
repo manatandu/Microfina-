@@ -77,6 +77,16 @@ def controler_ouverture(u, tid: int) -> None:
         raise ErreurMetier(f"Mise à l'index de la BCC (décision {i['reference_bcc']}{cible}) : pas d'ouverture de compte (Instr. BCC 13, art. 7).")
 
 
+def controler_service(u, tid: int, quoi: str) -> None:
+    """Choix du porteur (04/12/2026, registre T396) : sur ses comptes déjà ouverts, la personne mise à l'index (ou le dirigeant ou l'associé d'une personne
+    morale indexée) ne peut plus ordonner de virement ni placer un nouveau dépôt à terme ; dépôts et retraits de son épargne restent permis (Instr. BCC 13,
+    art. 7 a et b ; loi 22/069, art. 70 ; Code civil, livre III, art. 508 : le dépôt est rendu dès que le déposant le réclame)"""
+    i = index_bcc(tid, jour(u))
+    if i:
+        cible = "" if i["tiers_id"] == tid else f", comme dirigeant ou associé de {titulaire(i['tiers_id'])}"
+        raise ErreurMetier(f"Mise à l'index de la BCC (décision {i['reference_bcc']}{cible}) : {quoi} refusé (Instr. BCC 13, art. 7).")
+
+
 def controler(u, tid: int) -> None:
     """CR-9 : refus de la demande, de l'approbation, de la mise en place et du déblocage (T282), sauf pendant le gel (T285)"""
     i = bloquant(tid, jour(u))

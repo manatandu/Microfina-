@@ -53,6 +53,11 @@ export function ContratPret({ id, titre, fermer }: { id: number; titre: "Contrat
           <p>{article("coût total du crédit")} Intérêts {montant(total - c.montant, dv)}{d.retenues.fondsCommun ? ", frais, assurance et fonds de solidarité " : ", frais et assurance "}{montant(fraisTotal, dv)}, soit {montant(total - c.montant + fraisTotal, dv)} en plus du capital emprunté.</p>
           <p>{article("risques")} Une échéance impayée porte la pénalité de l'article 4{d.garanties.length > 0 ? " et peut entraîner la réalisation des garanties de l'article 6" : ""} ;
             le crédit est déclaré à la Centrale des risques de la Banque Centrale du Congo (Instr. BCC 05, art. 5).{dv !== "CDF" ? ` Le crédit se rembourse en ${dv} : l'emprunteur dont les revenus sont en francs congolais porte le risque de change.` : ""}</p>
+          <p>{article("Centrale des risques")} L'emprunteur peut consulter, par l'intermédiaire de {e.nom}, son niveau d'endettement à la Centrale des risques.
+            Il peut contester ces informations dans les 15 jours qui suivent leur réception ; à défaut, elles sont présumées exactes. Il reste responsable de l'exactitude
+            des renseignements qu'il a fournis et s'expose à des poursuites pénales et civiles en cas de faux renseignements. Ses informations sont protégées par la
+            confidentialité et le secret professionnel. {e.nom} répond de l'exactitude des informations qu'il transmet et adresse à la Centrale toute demande de
+            rectification justifiée (Instr. BCC 05, annexe I, art. 13).</p>
           <p>{article("confidentialité")} {e.nom} garde le secret professionnel sur le crédit et préserve la confidentialité des données personnelles de l'emprunteur
             (loi n° 002/2002, art. 79 ; loi n° 11/020, art. 60). Ce secret ne s'oppose pas à la Banque Centrale du Congo, à l'autorité judiciaire ni aux personnes que la loi habilite (loi n° 22/069, titre III, chapitre II).</p>
           <p>{article("réclamations")} Toute réclamation se dépose dans une agence{e.plaintes ? ` ou auprès de l'Unité centrale de traitement des plaintes : ${e.plaintes}` : ""}.
