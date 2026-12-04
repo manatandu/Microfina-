@@ -688,6 +688,26 @@ def controles(u, annee: int, mois: int | None) -> list[dict]:
                                            order by numero""", (i,))]
     ajouter("Membres des organes sans statut de personne politiquement exposée", not ppe,
             "Personne politiquement exposée (Instr. BCC 41, art. 18 : démission immédiate) : " + ", ".join(ppe))
+    from .services import est_coopec
+    if est_coopec(u):
+        # Instr. BCC 41, art. 21, 2e tiret : le membre d'un organe d'une COOPEC détient « un compte épargne suffisamment alimenté ». Aucun texte lu ne
+        # chiffre ce niveau : chacun a un compte d'épargne au solde positif, et le solde de chacun est montré pour que l'institution en juge (choix q28)
+        soldes = {}
+        for r in lignes("""select t.numero, trim(k.devise) as devise,
+                                  coalesce(sum(case l.sens when 'C' then l.montant_devise else -l.montant_devise end), 0) as solde
+                           from tiers t left join compte_depot k on k.tiers_id = t.id
+                                and k.produit_id in (select id from produit_epargne where categorie_compte = 'Epargne')
+                           left join ligne_ecriture l on l.contrat_ref = 'depot:' || k.id
+                                and l.ecriture_id in (select id from ecriture where date_valeur <= %s)
+                           where t.institution_id = %s and t.apparente in ('administrateur', 'dirigeant')
+                           group by t.numero, k.devise order by t.numero, k.devise""", (fin, i)):
+            x = soldes.setdefault(r["numero"], {})
+            if r["devise"]:
+                x[r["devise"]] = x.get(r["devise"], 0) + int(r["solde"])
+        sans = [n for n, x in soldes.items() if not any(v > 0 for v in x.values())]
+        montrer = lambda x: " et ".join(f"{v / 100:,.2f} {d}".replace(",", " ") for d, v in sorted(x.items())) or "aucun compte"
+        out.append({"libelle": "Membres des organes avec une épargne au solde positif", "ok": not sans, "bloquant": False,
+                    "detail": "Soldes d'épargne (Instr. BCC 41, art. 21) : " + " ; ".join(f"{n} {montrer(x)}" for n, x in soldes.items()) if soldes else ""})
     # B4 : compte courant débiteur sans mouvement créditeur depuis plus de 30 jours, inclus dans les crédits douteux (Instr. BCC 003, art. 7, al. 2). Le seuil
     # du mouvement « significatif » n'étant défini par aucun texte lu, le dernier versement est montré pour que l'institution en juge
     deb = []

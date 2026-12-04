@@ -252,6 +252,8 @@ def ecriture_ajouter(u, d) -> dict:
     if aux and not une("select 1 from tiers_comptable where id = %s and institution_id = %s and actif", (aux, u["institution_id"])):
         raise ErreurMetier("Compte auxiliaire inconnu (Comptabilité > Plan des tiers).")
     tb, lb = budget(u, d)
+    from .conseil import decision_placement
+    decision = decision_placement([compte] if debit else [], d)         # Instr. BCC 007, art. 17 : le Conseil autorise les placements (choix q22)
     if not o:
         jour = entier(d, "jour")
         if not jour or not 1 <= jour <= calendar.monthrange(annee, mois)[1]:
@@ -265,7 +267,8 @@ def ecriture_ajouter(u, d) -> dict:
         o = une("select * from operation_comptable where id = %s", (oid,))
     l = list(lg(o))
     l.append({"rang": max([x["rang"] for x in l], default=0) + 1, "compte": compte, "intitule": valeur("select libelle from compte where numero = %s and (institution_id is null or institution_id = %s) order by institution_id nulls last limit 1", (compte, u["institution_id"])) or "",
-              "libelle": libelle, "sens": "D" if debit else "C", "montant": debit or credit, "auxiliaireId": aux, "typeBudgetId": tb, "ligneBudgetId": lb})
+              "libelle": libelle, "sens": "D" if debit else "C", "montant": debit or credit, "auxiliaireId": aux, "typeBudgetId": tb, "ligneBudgetId": lb,
+              **({"decisionConseil": decision} if decision else {})})
     ranger(o, l)
     return vue_ecriture(une("select * from operation_comptable where id = %s", (o["id"],)), j, periode)
 
@@ -408,6 +411,11 @@ def enregistrer_diverse(u, d) -> dict:
     if sens == "DECAISSEMENT":                                              # payée en caisse : loi 22/068, art. 24
         from .services import controler_especes_art24
         controler_especes_art24([x["compte"] for x in l])
+        from .conseil import decision_placement, est_placement
+        decision = decision_placement([x["compte"] for x in l], d)     # Instr. BCC 007, art. 17 : le Conseil autorise les placements (choix q22)
+        for x in l:
+            if decision and est_placement(x["compte"]):
+                x["decisionConseil"] = decision
     tb, lb = budget(u, d)
     devise = texte(d, "devise") or "CDF"
     if not une("select 1 from coupure where devise = %s limit 1", (devise,)):

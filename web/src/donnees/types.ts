@@ -12,6 +12,8 @@ export interface Institution {
   partEffet?: string;   // date d'effet de la valeur de la part (statuts ; registre T134)
   autorisationModifReference?: string; autorisationModifLe?: string;   // registre T273 : Instr. BCC 41, art. 4, 5 et 31
   enDissolution?: boolean;   // en phase de dissolution : mention après l'agrément (Instr. BCC 41, art. 61, al. 2 ; registre T376)
+  seuilImmoConseil?: number | null;   // Instr. BCC 007, art. 17 : seuil du manuel des procédures, au-delà le Conseil décide (choix q23)
+  fusionControleReference?: string; fusionControleLe?: string;   // Instr. BCC 008, art. 22 ; Instr. BCC 41, art. 38 : fusion autorisée (choix q24)
   inactiviteMinutes?: number;   // verrouillage de la session après inactivité, 5 à 60 minutes, 15 par défaut (registre T211)
   motDePasseJours?: number; motDePasseHistorique?: number;   // expiration (0 : jamais, 30 à 365 jours) et derniers mots de passe refusés (0 à 12), registre T218
   // S32 Info générale
@@ -254,6 +256,7 @@ export interface ReglementFournisseur {
 }
 /** S109, S116, S117 : opération saisie en comptabilité, visée (S113), validée (S114), puis comptabilisée (S111) ou payée en caisse (S82) */
 export interface LigneOc { rang?: number; compte?: string; intitule?: string; libelle?: string; sens?: "D" | "C"; montant: number; auxiliaireId?: number | null;
+  decisionConseil?: string;   // Instr. BCC 007, art. 17 (choix q22)
   typeBudgetId?: number | null; ligneBudgetId?: number | null; compteDepotId?: number; numero?: string; client?: string; autorisation?: string }
 /** Loi 22/068, art. 163 : ordre de virement suspendu au profit d'une personne gelée, ou reçu d'elle (registre T309) */
 export interface SuspensionGel { gelMotif?: string; gelInformeLe?: string; gelReferenceInformation?: string; gelDecisionJudiciaire?: string; gelBlocageId?: number | null;
@@ -265,6 +268,7 @@ export interface OperationCompta extends SuspensionGel {
   compteDepotId: number | null; compteDepotDestId: number | null; agenceClientId: number | null; numeroClient: string; nomClient: string;
   donneurOrdre?: DonneurOrdre | null; beneficiaire?: BeneficiaireVirement | null;   // A12
   ordreClient?: string;   // plan d'allègement, point 7.3 : référence de l'ordre du client pour un prélèvement (Code civil, livre III, art. 185, 2°)
+  decisionConseil?: string;   // Instr. BCC 007, art. 17 : décision du Conseil qui autorise un placement (choix q22)
   typeBudgetId: number | null; ligneBudgetId: number | null; saisiPar: number; visePar?: number; viseLe?: string; validePar?: number; dateValidation?: string;
   piece: string; ecritureId?: number; operationId?: number; refletEcritureId?: number;
 }
@@ -278,6 +282,7 @@ export interface OperationBanque extends SuspensionGel {
   compteDepotId?: number | null;   // S53 : compte du client
   recuOperationId?: number | null;   // plan d'allègement, point 7.5 : banque vers caisse, reçu par le caissier
   ordreClient?: string;   // plan d'allègement, point 7.3 : référence de l'ordre du client pour un prélèvement (Code civil, livre III, art. 185, 2°)
+  decisionConseil?: string;   // Instr. BCC 007, art. 17 : décision du Conseil qui autorise un placement (choix q22)
   tiersId?: number | null; parts?: number | null; premierDepot?: number | null;   // S56 : adhésion par banque
 }
 
@@ -549,7 +554,7 @@ export interface Etat {
   immoMouvements: { id: number; bienId: number; type: "affectation" | "transfert" | "liberation"; ancienDetenteurId: number | null; nouveauDetenteurId: number | null; ancienneLocalisationId: number | null; nouvelleLocalisationId: number | null; date: string; par: number }[];   // S138
   immoAmortissements: { id: number; bienId: number; exercice: number; dotation: number; cumul: number; vnc: number; ecritureId: number | null; par: number; le: string }[];   // S139
   immoInventaires: { id: number; bienId: number; etat: string; date: string; observation: string; par: number }[];   // S139
-  immoSorties: { id: number; bienId: number; type: string; date: string; observation: string; vnc: number; cumul: number; ecritureId: number; par: number; prixCession?: number; compteContrepartie?: string }[];   // S139
+  immoSorties: { id: number; bienId: number; type: string; date: string; observation: string; vnc: number; cumul: number; ecritureId: number; par: number; prixCession?: number; compteContrepartie?: string; decisionConseil?: string }[];   // S139
   activationsUtilisateurs?: { utilisateurId: number; actif: boolean; motif: string; par: number; le: string }[];   // S05 : désactivations (registre S05-4)
   paieMaquette: { id: number; employeId: number; rubriqueId: number; montant: number; session: string; active: boolean; intersession: boolean; permanente: boolean; saisiPar: number }[];   // S134
   paieRetenues: { id: number; employeId: number; typeId: number; session: string; montant: number; duree: number; statut: "saisie" | "visee"; saisiPar: number; visePar: number | null }[];   // S135
@@ -750,4 +755,5 @@ export interface ImmoBien {
   montantTtc: number; tva: number; prixAcquisition: number; amortissable: boolean; subventionne: boolean; immatriculation: string; chassis: string; carburant: string;
   titreFoncier: string; description: string; statut: "LIBRE" | "AFFECTE" | "SORTI"; detenteurId: number | null; creePar: number;
   autorisationBcc?: string;   // Instr. BCC 41, art. 33 : acquisition au-delà de 10 % des fonds propres de base
+  decisionConseil?: string;   // Instr. BCC 007, art. 17 : décision du Conseil au-delà du seuil du manuel des procédures (choix q23)
 }

@@ -11,6 +11,7 @@ from datetime import date, datetime
 from .bd import ErreurMetier, executer, lignes, une, valeur
 from .services import exiger, journee_courante, nom_utilisateur, nouvelle_piece, poster
 from .fuseau import jour_agence
+from .conseil import decision_immobilisation, seuil_immobilisation
 
 ETATS = ["Bon", "Moyen", "Mauvais", "Hors d'usage"]           # registre S139-3
 SORTIES = ["Cession", "Mise au rebut"]                         # PCCI, classe 2 : cession, mise au rebut (673)
@@ -62,6 +63,7 @@ def contexte(u) -> dict:
             "factures": lignes("""select f.id, f.fournisseur_id as "fournisseurId", f.numero, round(f.ttc / 100.0)::bigint as "montant", f.date_facture::text as "date", t.intitule as fournisseur
                                   from facture_fournisseur f join tiers_comptable t on t.id = f.fournisseur_id where f.institution_id = %s order by f.id""", (i,)),
             "seuilAutorisationBcc": seuil_autorisation(u),
+            "seuilConseil": seuil_immobilisation(u),                     # Instr. BCC 007, art. 17 : seuil du manuel des procédures (choix q23)
             "employes": [{"id": r["id"], "matricule": r["matricule"], "nom": f"{r['nom']} {r['prenoms']}", "departement": r["fonction"]}
                          for r in lignes("select id, matricule, nom, prenoms, fonction from paie_employe where institution_id = %s order by matricule", (i,))],
             "etats": ETATS, "sorties": SORTIES, "systemes": ["Linéaire", "Dégressif"], "periodicites": ["Annuelle", "Mensuelle"],
@@ -116,6 +118,7 @@ def vue(u, b: dict) -> dict:
             "localisation": loc["libelle"], "dateMiseService": b["date_mise_service"].isoformat(), "fournisseurId": b["fournisseur_id"], "factureId": b["facture_id"],
             "montantTtc": b["montant_ttc"], "tva": b["tva"], "prixAcquisition": b["prix_acquisition"], "amortissable": b["amortissable"], "subventionne": b["subventionne"],
             "immatriculation": b["immatriculation"], "chassis": b["chassis"], "carburant": b["carburant"], "titreFoncier": b["titre_foncier"], "description": b["description"], "autorisationBcc": b.get("autorisation_bcc") or "",
+            "decisionConseil": b.get("decision_conseil") or "",
             "statut": b["statut"], "detenteurId": b["detenteur_id"], "detenteur": f"{det['matricule']} {det['nom']} {det['prenoms']}" if det else "",
             "departement": det["fonction"] if det else "", "systeme": f["systeme"], "periodicite": f["periodicite"],
             "comptes": {k: f[c] for k, c in (("acquisition", "compte_acquisition"), ("dotation", "compte_dotation"), ("amortissement", "compte_amortissement"),
@@ -182,6 +185,8 @@ def valider(u, d: dict, bid: int | None) -> dict:
     if not v["autorisation_bcc"]:
         if v["prix_acquisition"] * CENTIMES > seuil_autorisation(u):
             raise ErreurMetier("Acquisition au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).")
+    # Au-delà du seuil du manuel des procédures porté sur la fiche Société, le Conseil d'administration décide de l'acquisition (Instr. BCC 007, art. 17 ; choix q23)
+    v["decision_conseil"] = decision_immobilisation(u, v["prix_acquisition"], d, "Acquisition") or None
     return v
 
 
@@ -454,6 +459,10 @@ def sortir(u, d) -> dict:
         # registre T273 : le montant de l'opération est aussi le prix de cession (art. 33, al. 1)
         if max(b["prix_acquisition"] * CENTIMES, pc) * 10 > max(base, 0):
             raise ErreurMetier("Cession au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).")
+    decision = ""
+    if d["type"] == "Cession":         # le Conseil décide de la vente au-delà du seuil du manuel des procédures (Instr. BCC 007, art. 17 ; choix q23)
+        pc = d.get("prixCession") if isinstance(d.get("prixCession"), (int, float)) and not isinstance(d.get("prixCession"), bool) else 0
+        decision = decision_immobilisation(u, max(b["prix_acquisition"], round(pc / CENTIMES)), d, "Cession")
     prix, contrepartie = 0, ""         # prix de cession en centimes, comme tout montant saisi à l'écran
     if d["type"] == "Cession":
         prix = d.get("prixCession")
@@ -485,8 +494,8 @@ def sortir(u, d) -> dict:
     obs = d.get("observation").strip() if isinstance(d.get("observation"), str) else ""
     if autorisation:
         obs = (obs + " " if obs else "") + f"Autorisation BCC : {autorisation}"
-    executer("insert into immo_sortie (bien_id, type, date_sortie, observation, vnc, cumul, ecriture_id, par, prix_cession, compte_contrepartie)"
-             " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (b["id"], d["type"], q, obs, vnc, cumul, eid, u["id"], prix / CENTIMES, contrepartie))
+    executer("insert into immo_sortie (bien_id, type, date_sortie, observation, vnc, cumul, ecriture_id, par, prix_cession, compte_contrepartie, decision_conseil)"
+             " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (b["id"], d["type"], q, obs, vnc, cumul, eid, u["id"], prix / CENTIMES, contrepartie, decision or None))
     executer("update immo_bien set statut = 'SORTI' where id = %s", (b["id"],))
     return {**vue(u, bien(u, b["id"])), "vnc": vnc, "prixCession": prix / CENTIMES, "resultatCession": ecart / CENTIMES if d["type"] == "Cession" else 0}
 

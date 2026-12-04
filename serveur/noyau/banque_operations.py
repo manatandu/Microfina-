@@ -138,7 +138,7 @@ def enregistrer(u, d, client: bool = False) -> dict:
         raise ErreurMetier("Montant : un montant supérieur à zéro.")
     origine = compte_bancaire(u, entier(d, "compteBancaireId"), "Compte Banque" if type_ != "banque_banque" else "Compte Banque d'origine")
     compte = libelle = cheque = None
-    guichet = dest = type_budget = ligne_budget = compte_client = ordre = None
+    guichet = dest = type_budget = ligne_budget = compte_client = ordre = decision = None
     if type_ in ("encaissement", "decaissement"):
         compte = texte(d, "compte")
         if not compte:
@@ -154,6 +154,9 @@ def enregistrer(u, d, client: bool = False) -> dict:
         if compte.startswith(("56", "57")):                 # registre S52-4 : banque et caisse ont leurs onglets de virement
             raise ErreurMetier("Compte : un compte de banque (56) ou de caisse (57) passe par les onglets de virement.")
         libelle = texte(d, "libelle") or TYPES[type_]
+        if type_ == "decaissement":                         # Instr. BCC 007, art. 17 : le Conseil autorise les placements (choix q22)
+            from .conseil import decision_placement
+            decision = decision_placement([compte], d)
         cheque = (texte(d, "cheque") or None) if type_ == "decaissement" else None
         if type_ == "encaissement" and texte(d, "cheque"):
             raise ErreurMetier("N° de chèque : seulement pour un décaissement.")
@@ -206,10 +209,10 @@ def enregistrer(u, d, client: bool = False) -> dict:
     donneur, beneficiaire = virements.controler(d, type_ == "virement_client", type_ == "prelevement_client")
     oid = valeur("""insert into operation_banque (institution_id, agence_id, type, date_operation, compte_bancaire_id, compte_bancaire_dest_id, guichet_id, compte,
                                                   libelle, montant, devise, cheque, budget_type_id, budget_ligne_id, cle_idempotence, saisi_par, compte_depot_id,
-                                                  donneur_ordre, beneficiaire, ordre_client)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                                                  donneur_ordre, beneficiaire, ordre_client, decision_conseil)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (i, u["agence_id"], type_, date_op, origine["id"], dest, guichet, compte, libelle, montant, origine["devise"], cheque,
-                  type_budget, ligne_budget, cle, u["id"], compte_client, Jsonb(donneur) if donneur else None, Jsonb(beneficiaire) if beneficiaire else None, ordre))
+                  type_budget, ligne_budget, cle, u["id"], compte_client, Jsonb(donneur) if donneur else None, Jsonb(beneficiaire) if beneficiaire else None, ordre, decision))
     if cheque:                                                # registre S60-2 : un chèque d'un chéquier du compte, une seule fois
         chequiers.utiliser(origine["id"], cheque, oid)
     from .gel import controler_virement
@@ -223,7 +226,8 @@ def vue(o: dict) -> dict:
             "montant": o["montant"], "devise": o["devise"].strip(), "cheque": o["cheque"] or "", "statut": o["statut"], "piece": o["piece"] or "",
             "compteDepotId": o.get("compte_depot_id"), "tiersId": o.get("tiers_id"), "parts": o.get("parts"), "premierDepot": o.get("premier_depot"),
             "donneurOrdre": json_lu(o.get("donneur_ordre")) or None, "beneficiaire": json_lu(o.get("beneficiaire")) or None,   # A12
-            "avertissement": message_suspension(o) if o["statut"] == "suspendue" else ""}   # loi 22/068, art. 163 (registre T309)
+            "avertissement": message_suspension(o) if o["statut"] == "suspendue" else "",   # loi 22/068, art. 163 (registre T309)
+            "decisionConseil": o.get("decision_conseil") or ""}                         # Instr. BCC 007, art. 17 (choix q22)
 
 
 # ---------- S57 : Visa puis Validation (manuel p. 65 à 67) ----------

@@ -68,6 +68,13 @@ function InformationSociete() {
             {/* Registre T273 : changer de catégorie, modifier les statuts ou s'affilier à une faîtière demande l'autorisation préalable de la BCC (Instr. BCC 41, art. 4, 5 et 31) */}
             {texte("autorisationModifReference", "Autorisation BCC de la modification :", "saisie code")}
             <ChampDate libelle="Date de l'autorisation :" valeur={String(v.autorisationModifLe ?? "")} onChange={(x) => maj({ autorisationModifLe: x })} />
+            {/* Instr. BCC 008, art. 22, al. 2 ; Instr. BCC 41, art. 38 : fusion de fonctions de contrôle autorisée par la BCC (choix q24) */}
+            {texte("fusionControleReference", "Autorisation BCC de fusion des fonctions de contrôle :", "saisie code")}
+            <ChampDate libelle="Date de l'autorisation de fusion :" valeur={String(v.fusionControleLe ?? "")} onChange={(x) => maj({ fusionControleLe: x })} />
+            {/* Instr. BCC 007, art. 17 : seuil du manuel des procédures relatif aux immobilisations, au-delà le Conseil décide (choix q23) */}
+            <Champ libelle="Seuil des immobilisations (décision du Conseil) :">{(p) => <span className="avec-unite"><input {...p} className="saisie montant" inputMode="numeric"
+              value={v.seuilImmoConseil === null || v.seuilImmoConseil === undefined ? "" : String(v.seuilImmoConseil)}
+              onChange={(e) => { const x = e.target.value.replace(/\D/g, ""); maj({ seuilImmoConseil: x ? Number(x) : null }); }} /><span>CDF</span></span>}</Champ>
             {/* Instr. BCC 40, art. 14 : coordonnées de l'Unité de traitement des plaintes, reprises dans le contrat de crédit (registre T216) */}
             {texte("plaintesContact", "Unité des plaintes (contact) :")}
             <Champ libelle="Journée Maxi ouvert : *">{(p) => <input {...p} className="saisie code" inputMode="numeric" value={String(v.journeeMax ?? "")}

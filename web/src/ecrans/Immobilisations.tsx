@@ -71,7 +71,7 @@ export function CreationBien() {
     utilisationId: v("utilisationId") ? Number(v("utilisationId")) : null, localisationId: v("localisationId") ? Number(v("localisationId")) : null, dateMiseService: v("dateMiseService"),
     fournisseurId: v("fournisseurId") ? Number(v("fournisseurId")) : null, factureId: v("factureId") ? Number(v("factureId")) : null, montantTtc: v("montantTtc") ? Number(v("montantTtc")) : null,
     amortissable: v("amortissable") === "oui", subventionne: v("subventionne") === "oui", immatriculation: v("immatriculation"), chassis: v("chassis"), carburant: v("carburant"),
-    titreFoncier: v("titreFoncier"), description: v("description"), autorisationBcc: v("autorisationBcc") });
+    titreFoncier: v("titreFoncier"), description: v("description"), autorisationBcc: v("autorisationBcc"), decisionConseil: v("decisionConseil") });
   const sel = (k: string, l: string, o: { id: number; libelle: string }[], req = true) => <Champ libelle={`${l}${req ? " *" : ""}`}>{(p) => <select {...p} className="saisie" value={v(k)} onChange={(e) => maj(k, e.target.value)}>
     <option value=""></option>{o.map((x) => <option key={x.id} value={String(x.id)}>{x.libelle}</option>)}</select>}</Champ>;
   const txt = (k: string, l: string, req = false) => <Champ libelle={`${l}${req ? " *" : ""}`}>{(p) => <input {...p} className="saisie" value={v(k)} onChange={(e) => maj(k, e.target.value)} />}</Champ>;
@@ -92,6 +92,8 @@ export function CreationBien() {
         {fam?.terrainBatiment && txt("titreFoncier", "Ref. titre foncier")}{txt("description", "Description")}
         {/* Instr. BCC 41, art. 33 : au-delà de 10 % des fonds propres de base seulement (plan d'allègement, point 9.6) */}
         {ttc - tva > ctx.seuilAutorisationBcc && txt("autorisationBcc", "Autorisation BCC (au-delà de 10 % des fonds propres de base)")}
+        {/* Instr. BCC 007, art. 17 : au-delà du seuil du manuel des procédures porté sur la fiche Société (choix q23) */}
+        {ctx.seuilConseil !== null && ttc - tva > ctx.seuilConseil && txt("decisionConseil", "Décision du Conseil d'administration", true)}
       </fieldset>
       <fieldset className="cadre-champs formulaire"><legend className="sr-only">Acquisition</legend>
         {/* Point 9.6 : la facture se choisit d'abord ; fournisseur, montant et date d'acquisition se remplissent */}
@@ -227,13 +229,16 @@ export function TraitementsBiens() {
         <button className="bouton" type="submit">Enregistrer</button></div>
     </Formulaire>}
     {page === "sortie" && <Formulaire className="bloc pile" label="Sortie de biens du patrimoine" envoyer={() => c.confirmer("Voulez-vous vraiment sortir ce bien du patrimoine ?", () => api.immobilisations.sortir({ type: f.type, bienId: bien?.id, date: f.date, observation: f.observation, autorisationBcc: f.autorisationBcc,
-          prixCession: f.type === "Cession" ? lireMontant(f.prix ?? "") : null, compteContrepartie: f.contrepartie }))}><h2>Sortie de biens du patrimoine</h2>
+          prixCession: f.type === "Cession" ? lireMontant(f.prix ?? "") : null, compteContrepartie: f.contrepartie, decisionConseil: f.type === "Cession" ? f.decisionConseil : "" }))}><h2>Sortie de biens du patrimoine</h2>
       <fieldset className="cadre-champs formulaire"><legend className="sr-only">Sortie</legend>
         <Champ libelle="Type de sortie *">{(p) => <select {...p} className="saisie" value={f.type ?? ""} onChange={(e) => maj("type", e.target.value)}><option value=""></option>{ctx.sorties.map((x) => <option key={x} value={x}>{enClair(x)}</option>)}</select>}</Champ>
         {choixBien}<ChampDate libelle="Date de sortie *" valeur={f.date ?? ""} onChange={(x) => maj("date", x)} />
         <Champ libelle="Observation">{(p) => <textarea {...p} className="saisie" rows={2} value={f.observation ?? ""} onChange={(e) => maj("observation", e.target.value)} />}</Champ>
         {f.type === "Cession" && <Champ libelle="Autorisation BCC (au-delà de 10 % des fonds propres de base)">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.autorisationBcc ?? ""}
           onChange={(e) => maj("autorisationBcc", e.target.value)} />}</Champ>}
+        {f.type === "Cession" && bien && ctx.seuilConseil !== null && Math.max(bien.prixAcquisition, (lireMontant(f.prix ?? "") ?? 0) / 100) > ctx.seuilConseil
+          && <Champ libelle="Décision du Conseil d'administration *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.decisionConseil ?? ""}
+            onChange={(e) => maj("decisionConseil", e.target.value)} />}</Champ>}
         {f.type === "Cession" && <>
           <ChampMontant libelle="Prix de cession *" valeur={f.prix ?? ""} onChange={(x) => maj("prix", x)} devise="CDF" />
           <Champ libelle="Compte qui reçoit le prix *">{(p) => <input {...p} className="saisie code" inputMode="numeric" autoComplete="off"

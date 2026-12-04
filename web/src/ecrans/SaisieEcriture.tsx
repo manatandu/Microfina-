@@ -3,13 +3,13 @@
 // (Compte *, Intitulé, Sens, Montant *) ; cadre Budget ; Ajouter, Supprimer, Effacer ; l'équilibre de la pièce sous la grille. Registre S109-1 à S109-7.
 import { useState } from "react";
 import { blocBudget } from "../lib/budget";
-import { api } from "../donnees/api";
+import { api, estPlacement } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { lireMontant, montant } from "@design/montant.js";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, Lecture, Textes, type Boite } from "../composants";
 
 type Ecr = Awaited<ReturnType<typeof api.operationsCompta.ecritureOuvrir>>;
-const VIDE = { reference: "", libelle: "", auxiliaire: "", compte: "", sens: "D", montant: "", typeBudget: "", ligneBudget: "" };
+const VIDE = { reference: "", libelle: "", auxiliaire: "", compte: "", sens: "D", montant: "", typeBudget: "", ligneBudget: "", decision: "" };
 const periodeDe = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
 
 export default function SaisieEcriture() {
@@ -50,7 +50,8 @@ export default function SaisieEcriture() {
       // une pièce équilibrée est partie au visa : la ligne suivante commence une autre transaction (registre S109-2)
       const e = await api.operationsCompta.ecritureAjouter({ journalId: ecr.journalId, periode: ecr.periode, id: ecr.statut === "saisie" ? null : ecr.id, jour: tete.date ? Number(tete.date.slice(8, 10)) : null, reference: f.reference,
         libelle: f.libelle, compte: f.compte.trim(), debit: f.sens === "D" ? m : null, credit: f.sens === "C" ? m : null,
-        auxiliaireId: f.auxiliaire ? Number(f.auxiliaire) : null, typeBudgetId: f.typeBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.typeBudget) : null, ligneBudgetId: f.ligneBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.ligneBudget) : null });
+        auxiliaireId: f.auxiliaire ? Number(f.auxiliaire) : null, typeBudgetId: f.typeBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.typeBudget) : null, ligneBudgetId: f.ligneBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.ligneBudget) : null,
+        decisionConseil: f.sens === "D" && estPlacement(f.compte) ? f.decision : "" });
       const partie = e.statut === "saisie" && ecr.statut !== "saisie";
       poser(e); maj({ compte: "", montant: "", auxiliaire: "" });
       if (partie) setBoite({ type: "succes", message: "Enregistré avec succès !" });
@@ -84,6 +85,7 @@ export default function SaisieEcriture() {
             <Champ libelle="Intitulé:">{(p) => <Lecture {...p} value={intitule} />}</Champ>
             <Champ libelle="Sens:">{(p) => <select {...p} className="saisie court" value={f.sens} onChange={(e) => maj({ sens: e.target.value })}><option value="D">Débit</option><option value="C">Crédit</option></select>}</Champ>
             <Champ libelle="Montant: *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" value={f.montant} onChange={(e) => maj({ montant: e.target.value })} />}</Champ>
+            {f.sens === "D" && estPlacement(f.compte) && <Champ libelle="Décision du Conseil d'administration *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.decision} onChange={(e) => maj({ decision: e.target.value })} />}</Champ>}
           </div>
           <datalist id="comptes-saisie">{ctx.comptes.map((c) => <option key={c.numero} value={c.numero}>{c.libelle}</option>)}</datalist>
         </fieldset>

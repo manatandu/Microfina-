@@ -42,6 +42,10 @@ def lire(u) -> dict:
     r["autorisationModifReference"], r["autorisationModifLe"] = (lambda x: (x["autorisation_modif_reference"] or "", x["autorisation_modif_le"].isoformat() if x["autorisation_modif_le"] else ""))(
         une("select autorisation_modif_reference, autorisation_modif_le from institution where id = %s", (i,)))
     r["enDissolution"] = bool(valeur("select en_dissolution from institution where id = %s", (i,)))    # Instr. BCC 41, art. 61, al. 2 (registre T376)
+    x = une("select seuil_immo_conseil, fusion_controle_reference, fusion_controle_le from institution where id = %s", (i,))
+    r["seuilImmoConseil"] = x["seuil_immo_conseil"]                     # Instr. BCC 007, art. 17 (choix q23)
+    r["fusionControleReference"] = x["fusion_controle_reference"] or ""   # Instr. BCC 008, art. 22 ; Instr. BCC 41, art. 38 (choix q24)
+    r["fusionControleLe"] = x["fusion_controle_le"].isoformat() if x["fusion_controle_le"] else ""
     from .adresse import arbre
     return {"institution": r, "types": [{"code": k, "libelle": v} for k, v in PROFILS.items()], "localites": localites(), "arbreLieux": arbre(),
             "agences": lignes(f"""select id, code, code_rib as "codeRib", nom, coalesce(autorisation_bcc_reference, '') as "autorisationReference",
@@ -131,6 +135,22 @@ def enregistrer(u, d) -> dict:
                 raise ErreurMetier(f"{motif} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5, 31 et 61).")
             raise ErreurMetier(f"{motif} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).")
         executer("update institution set autorisation_modif_reference = %s, autorisation_modif_le = %s where id = %s", (aref, ale, i))
+    # Instr. BCC 007, art. 17 : seuil du manuel des procédures relatif aux immobilisations, en francs ; au-delà, le Conseil décide (choix q23)
+    seuil = d.get("seuilImmoConseil")
+    if seuil in (None, ""):
+        seuil = None
+    elif not isinstance(seuil, int) or isinstance(seuil, bool) or seuil < 0:
+        raise ErreurMetier("Seuil des immobilisations (décision du Conseil) : un montant positif ou nul.")
+    # Instr. BCC 008, art. 22, al. 2 ; Instr. BCC 41, art. 38 : fusion de fonctions de contrôle de deuxième niveau, autorisation de la BCC (choix q24)
+    fref, fle = t("fusionControleReference"), t("fusionControleLe")
+    if (fref or fle) and not (fref and re.fullmatch(r"\d{4}-\d{2}-\d{2}", fle)):
+        raise ErreurMetier("Fusion des fonctions de contrôle : autorisation de la BCC, référence et date (Instr. BCC 008, art. 22 ; Instr. BCC 41, art. 38).")
+    if not fref and valeur("select fusion_controle_reference from institution where id = %s", (i,)):
+        from .droits import profils_fusionnes
+        if (f := profils_fusionnes(i)):
+            raise ErreurMetier(f"Profils qui fusionnent des fonctions de contrôle : {', '.join(f)}. Les séparer d'abord (Instr. BCC 008, art. 22).")
+    executer("update institution set seuil_immo_conseil = %s, fusion_controle_reference = %s, fusion_controle_le = %s where id = %s",
+             (seuil, fref or None, fle or None, i))
     if part_change:
         from .frais import fixer_valeur_part
         fixer_valeur_part(u, vp)

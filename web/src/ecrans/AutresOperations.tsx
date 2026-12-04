@@ -3,7 +3,7 @@
 // le virement compte à compte est sous Épargne > Virement entre comptes (SE03, point 5.12), le virement et prélèvement sous Banque (S53, point 7.3). Saisies ici, visées (S113), puis validées (S114) et comptabilisées (S111), ou payées en caisse (S82). Registre S116-1 à S116-7.
 import { useState } from "react";
 import { blocBudget } from "../lib/budget";
-import { api, TYPES_CHEQUE, type LigneOperationCompta } from "../donnees/api";
+import { api, estPlacement, TYPES_CHEQUE, type LigneOperationCompta } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";
@@ -146,7 +146,7 @@ const PAR = [["banque", "Banque", "S52"], ["caisse", "Caisse", "S116"]] as const
  *  visé, puis payé ou encaissé au guichet (S82). Au guichet, la caisse est imposée (S78). */
 function EncaissementsDecaissements({ ctx, poser }: { ctx: Ctx; poser: Poser }) {
   const g = useLignes();
-  const VIDE = { sens: "DECAISSEMENT", par: "" as "" | (typeof PAR)[number][0], date: "", banque: "", compte: "", cheque: "", typeBudget: "", ligneBudget: "" };
+  const VIDE = { sens: "DECAISSEMENT", par: "" as "" | (typeof PAR)[number][0], date: "", banque: "", compte: "", cheque: "", typeBudget: "", ligneBudget: "", decision: "" };
   const [f, setF] = useState(VIDE);
   const [cle, setCle] = useState(nouvelleCle);
   const [relu, setRelu] = useState(0);
@@ -166,14 +166,15 @@ function EncaissementsDecaissements({ ctx, poser }: { ctx: Ctx; poser: Poser }) 
   const ligne = ctx.lignesBudget.find((l) => String(l.id) === f.ligneBudget);
   const comptes = banque ? [g.s.compte] : [g.s.compte, ...g.l.map((x) => x.compte)];
   const budget = blocBudget(ctx.lignesBudget, comptes);
+  const placement = f.sens === "DECAISSEMENT" && comptes.some(estPlacement);   // Instr. BCC 007, art. 17 (choix q22)
   const annuler = () => { g.vider(); setF((v) => ({ ...VIDE, par: v.par })); setCle(nouvelleCle()); };   // « Par » reste choisi
   function enregistrer() {
     const imputation = budget ? { typeBudgetId: f.typeBudget ? Number(f.typeBudget) : null, ligneBudgetId: f.ligneBudget ? Number(f.ligneBudget) : null } : { typeBudgetId: null, ligneBudgetId: null };
     const date = f.date || ctx.date;
     const envoi = banque
       ? () => api.banqueOperations.enregistrer({ cle, date, type: f.sens === "ENCAISSEMENT" ? "encaissement" : "decaissement", compteBancaireId: f.compte ? Number(f.compte) : undefined,
-          compte: g.s.compte.trim(), libelle: g.s.libelle, montant: lireMontant(g.s.montant) ?? 0, cheque: f.cheque, ...imputation })
-      : () => api.operationsCompta.enregistrerDiverse({ cle, sens: f.sens, date, multiligne: g.multi, lignes: g.envoi(), ...imputation });
+          compte: g.s.compte.trim(), libelle: g.s.libelle, montant: lireMontant(g.s.montant) ?? 0, cheque: f.cheque, decisionConseil: placement ? f.decision : "", ...imputation })
+      : () => api.operationsCompta.enregistrerDiverse({ cle, sens: f.sens, date, multiligne: g.multi, lignes: g.envoi(), decisionConseil: placement ? f.decision : "", ...imputation });
     poser({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
       try { await envoi(); annuler(); setRelu((v) => v + 1); poser({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { poser({ type: "erreur", message: message(x) }); }
@@ -200,6 +201,7 @@ function EncaissementsDecaissements({ ctx, poser }: { ctx: Ctx; poser: Poser }) 
       </div>}
       {par === "caisse" && <label className="case"><input type="checkbox" checked={g.multi} onChange={(e) => g.setMulti(e.target.checked)} /><span>Opération multiligne</span></label>}
       <ChampsLignes g={g} ctx={ctx} devise={(cb?.devise ?? "CDF") as Devise} libelleRequis={!banque} />
+      {placement && <Champ libelle="Décision du Conseil d'administration *">{(p) => <input {...p} className="saisie" value={f.decision} onChange={(e) => maj({ decision: e.target.value })} />}</Champ>}
       {budget && <div className="formulaire">
         <Champ libelle="Type budget">{(p) => <select {...p} className="saisie" value={f.typeBudget} onChange={(e) => maj({ typeBudget: e.target.value })}>
           <option value="">Choisissez un budget</option>{ctx.typesBudget.map((t) => <option key={t.id} value={t.id}>{t.libelle}</option>)}</select>}</Champ>

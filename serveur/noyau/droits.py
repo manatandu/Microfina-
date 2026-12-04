@@ -45,9 +45,42 @@ SECURITE = GESTION_ACCES | {"SA01", "SA02"}   # SA02, journal des activités : l
 
 
 
-def controler_separation(voulus, code: str | None = None) -> None:
+# Fonctions de contrôle de deuxième niveau qu'une autorisation de la BCC permet de fusionner (Instr. BCC 008, art. 22, al. 2 ; Instr. BCC 41, art. 38) :
+# conformité (SC01) et gestion des risques (SC06) ; le contrôle permanent n'a pas de droit d'écriture propre, il se reconnaît au code du profil (choix q24)
+FUSIONNABLES = {"SC01", "SC06"}
+
+
+def fusion(v: set, code: str | None) -> bool:
+    """Le profil réunit des fonctions de contrôle de deuxième niveau, et rien d'autre en écriture"""
+    ecrits = {c for _, e in ROUTES for c in e}
+    if code in CONTROLE and code != "auditeur":
+        hors = (v & ecrits) - CONTROLE[code] - GESTION_ACCES
+    else:
+        hors = (v & ecrits) - CONFORMITE if v & CONFORMITE else set()
+    return bool(hors) and hors <= FUSIONNABLES
+
+
+def fusion_autorisee(institution_id: int | None) -> bool:
+    return bool(institution_id and valeur("select fusion_controle_reference from institution where id = %s and fusion_controle_le is not null", (institution_id,)))
+
+
+def profils_fusionnes(institution_id: int) -> list[str]:
+    out = []
+    for p in lignes("select id, code, nom from profil where institution_id = %s and not supprime order by nom", (institution_id,)):
+        v = {r["droit_code"] for r in lignes("select droit_code from profil_droit where profil_id = %s", (p["id"],))}
+        if fusion(v, p["code"]):
+            out.append(p["nom"])
+    return out
+
+
+def controler_separation(voulus, code: str | None = None, institution_id: int | None = None) -> None:
     v = set(voulus)
     ecrits = {c for _, e in ROUTES for c in e}
+    if fusion(v, code):
+        if not fusion_autorisee(institution_id):
+            raise ErreurMetier("Fusion de fonctions de contrôle : autorisation préalable de la BCC, référence et date, sur la fiche Société "
+                               "(Instr. BCC 008, art. 22 ; Instr. BCC 41, art. 38).")
+        v = v - FUSIONNABLES                                           # fusion autorisée : le reste du profil suit les règles ci-dessous
     # Art. 16 : la gestion des accès reste hors de l'exploitation ; quand la taille de l'établissement ne justifie pas un responsable attitré, la fonction
     # de gestion des risques l'assume : elle garde alors ses lectures et ses incidents (registre T272)
     if v & GESTION_ACCES and (v - SECURITE) & ecrits - {"SC06"}:
@@ -492,7 +525,7 @@ def enregistrer(u, pid, d) -> dict:
     inconnus = set(voulus) - codes()
     if inconnus:
         raise ErreurMetier("Droit inconnu : " + ", ".join(sorted(inconnus)) + ".")
-    controler_separation(voulus, valeur("select code from profil where id = %s", (pid,)))
+    controler_separation(voulus, valeur("select code from profil where id = %s", (pid,)), u["institution_id"])
     for c in voulus:
         if not une("select 1 from droit where code = %s", (c,)):
             nom = next(e["nom"] for e in ecrans() if e["id"] == c)

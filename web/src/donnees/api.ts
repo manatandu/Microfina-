@@ -279,6 +279,23 @@ function controlerEspecesArt24(comptes: (string | null | undefined)[]) {
     throw new ErreurMetier("Espèces refusées : les rémunérations et indemnités dues au personnel ou aux prestataires, les impôts et taxes dus à l'État se paient par virement, par la banque ou par chèque, quel qu'en soit le montant (loi 22/068, art. 24).");
 }
 
+/** Instr. BCC 007, art. 17 : le Conseil d'administration « autorise les placements ». PCCI 520 et 521 (titres à court terme) et 530 (prêts à terme,
+ *  « placements en compte à terme » auprès de la faîtière ou d'intermédiaires financiers). Choix du porteur q22. Comme le serveur (conseil.py). */
+export const estPlacement = (compte: string | null | undefined) => ["520", "521", "530"].some((p) => (compte ?? "").trim().startsWith(p));
+function decisionPlacement(comptesDebites: (string | null | undefined)[], decision: string | undefined): string | undefined {
+  if (!comptesDebites.some(estPlacement)) return undefined;
+  const ref = decision?.trim() ?? "";
+  if (!ref) throw new ErreurMetier("Placement : à remplir, Décision du Conseil d'administration (Instr. BCC 007, art. 17 : le Conseil autorise les placements).");
+  return ref;
+}
+/** Instr. BCC 007, art. 17 : au-delà du seuil du manuel des procédures porté sur la fiche Société, le Conseil décide de l'acquisition et de la vente
+ *  d'une immobilisation (choix q23). Comme le serveur (conseil.decision_immobilisation). */
+function decisionImmobilisation(montant: number, decision: string | undefined, quoi: string): string {
+  const ref = decision?.trim() ?? "", s = E.institution.seuilImmoConseil;
+  if (!ref && s != null && montant > s) throw new ErreurMetier(`${quoi} au-delà du seuil du manuel des procédures : à remplir, Décision du Conseil d'administration (Instr. BCC 007, art. 17).`);
+  return ref;
+}
+
 /** Solde d'un contrat (compte de dépôt, parts, guichet) lu dans le grand livre : la vue auxiliaire n'a pas de solde à elle */
 function soldeContrat(contrat: string, devise: Devise, sensNormal: "D" | "C"): number {
   return E.ecritures.flatMap((e) => e.lignes).filter((x) => x.contrat === contrat && x.devise === devise)
@@ -1932,6 +1949,7 @@ export interface SaisieOperationBanque {
   compte?: string; libelle?: string; montant: number; cheque?: string; typeBudgetId?: number | null; ligneBudgetId?: number | null; compteDepotId?: number;
   donneurOrdre?: Partial<DonneurOrdre>; beneficiaire?: Partial<BeneficiaireVirement>;   // A12
   ordreClient?: string;   // plan d'allègement, point 7.3
+  decisionConseil?: string;   // Instr. BCC 007, art. 17 (choix q22)
 }
 /** Plan d'allègement, point 7.3 : un prélèvement sur le compte d'un client se fait sur son ordre (référence de l'ordre écrit ou de la clause du contrat).
  *  Code civil, livre III, art. 185, 2° ; loi 11/020, art. 48 ; registre T71. Comme noyau/virements.py (ordre_du_client). */
@@ -2256,7 +2274,9 @@ function enregistrerOperationBanque(d: SaisieOperationBanque, client: boolean): 
       const tb = d.typeBudgetId ?? null, lb = d.ligneBudgetId ?? null;
       if (tb && !(E.budget["types_budget"] ?? []).some((x) => x.id === tb && x.actif)) throw new ErreurMetier("Type budget inconnu.");
       if (lb && !(E.budget["lignes"] ?? []).some((x) => x.id === lb && x.actif)) throw new ErreurMetier("Ligne budgétaire inconnue.");
-      Object.assign(o, { compte, libelle: d.libelle?.trim() || TYPES_OPERATION_BANQUE[d.type], cheque: d.type === "decaissement" ? d.cheque?.trim() ?? "" : "", typeBudgetId: tb, ligneBudgetId: lb });
+      const decision = d.type === "decaissement" ? decisionPlacement([compte], d.decisionConseil) : undefined;   // Instr. BCC 007, art. 17 (choix q22)
+      Object.assign(o, { compte, libelle: d.libelle?.trim() || TYPES_OPERATION_BANQUE[d.type], cheque: d.type === "decaissement" ? d.cheque?.trim() ?? "" : "", typeBudgetId: tb, ligneBudgetId: lb,
+        decisionConseil: decision ?? "" });
     } else if (client) {                                     // S53 (p. 61)
       const c = E.comptes.find((x) => x.id === d.compteDepotId);
       if (!c) throw new ErreurMetier("À remplir : N° Compte du client.");
@@ -8662,7 +8682,7 @@ const operationsCompta = {
   },
   /** S109, bouton Ajouter : une ligne de plus dans la transaction. Jour, Réf. Pièce et Libellé d'en-tête sont ceux de la première ligne (registre S109-3). */
   ecritureAjouter(d: { journalId: number; periode: string; id?: number | null; jour?: number | null; reference?: string; libelle: string; compte: string; debit?: number | null; credit?: number | null;
-    auxiliaireId?: number | null; typeBudgetId?: number | null; ligneBudgetId?: number | null }) {
+    auxiliaireId?: number | null; typeBudgetId?: number | null; ligneBudgetId?: number | null; decisionConseil?: string }) {
     const u = exiger(); const { j, annee, mois, periode } = journalPeriodeOc(d);
     let o = d.id ? E.operationsCompta.find((x) => x.id === d.id && x.type === "ecriture" && x.saisiPar === u.id) : brouillonOc(u.id, j.id, periode);
     if (o && !["brouillon", "saisie"].includes(o.statut)) throw new ErreurMetier("Cette écriture est déjà visée : elle ne se modifie plus (PCCI § 3.4).");
@@ -8674,6 +8694,7 @@ const operationsCompta = {
     const aux = entierOc(d.auxiliaireId);
     if (aux && !valeursRef("tiers", "tiers").some((x) => x.id === aux)) throw new ErreurMetier("Compte auxiliaire inconnu (Comptabilité > Plan des tiers).");
     const { tb, lb } = budgetOc(d);
+    const decision = decisionPlacement(debit ? [compte] : [], d.decisionConseil);   // Instr. BCC 007, art. 17 : le Conseil autorise les placements (choix q22)
     if (!o) {
       const jour = entierOc(d.jour), dernier = new Date(Date.UTC(annee, mois, 0)).getUTCDate();
       if (!jour || jour < 1 || jour > dernier) throw new ErreurMetier("À remplir : Jour.");
@@ -8684,7 +8705,7 @@ const operationsCompta = {
       E.operationsCompta.push(o);
     }
     o.lignes.push({ rang: o.lignes.reduce((m, x) => Math.max(m, x.rang ?? 0), 0) + 1, compte, intitule: intitulesComptes().get(compte) ?? "", libelle, sens: debit ? "D" : "C", montant: debit || credit,
-      auxiliaireId: aux, typeBudgetId: tb, ligneBudgetId: lb });
+      auxiliaireId: aux, typeBudgetId: tb, ligneBudgetId: lb, ...(decision ? { decisionConseil: decision } : {}) });
     rangerOc(o); enregistrer(); return vueEcritureOc(o, j, periode);
   },
   /** S109, bouton Supprimer : retire la ligne choisie, tant que l'écriture n'est pas visée (PCCI § 3.3 et 3.4 : ensuite, correction par écriture inverse) */
@@ -8730,11 +8751,16 @@ const operationsCompta = {
     return nouvelleOc(u, cle, tontine ? "tontine_dav" : "compte_a_compte", date, `Virement du compte ${e.numero} au compte ${r.numero}`, m, e.devise, { compteDepotId: e.id, compteDepotDestId: r.id, ordreClient });
   },
   /** S116, onglet Opération diverse (p. 134 et 135 ; texte p. 161) : initiée en comptabilité, visée (S113) puis payée en caisse (S82) */
-  enregistrerDiverse(d: { cle: string; sens: string; date?: string; multiligne?: boolean; devise?: string; lignes: { compte: string; libelle: string; montant: number }[]; typeBudgetId?: number | null; ligneBudgetId?: number | null }) {
+  enregistrerDiverse(d: { cle: string; sens: string; date?: string; multiligne?: boolean; devise?: string; lignes: { compte: string; libelle: string; montant: number }[]; typeBudgetId?: number | null; ligneBudgetId?: number | null;
+    decisionConseil?: string }) {
     const u = exiger(), cle = cleOc(d.cle), prec = dejaOc(cle); if (prec) return prec;
     if (d.sens !== "ENCAISSEMENT" && d.sens !== "DECAISSEMENT") throw new ErreurMetier("À remplir : Type opération.");
     const date = dateOperationOc(d.date), l = lignesComptaOc(d);
-    if (d.sens === "DECAISSEMENT") controlerEspecesArt24(l.map((x) => x.compte));   // payée en caisse : loi 22/068, art. 24
+    if (d.sens === "DECAISSEMENT") {
+      controlerEspecesArt24(l.map((x) => x.compte));   // payée en caisse : loi 22/068, art. 24
+      const decision = decisionPlacement(l.map((x) => x.compte), d.decisionConseil);   // Instr. BCC 007, art. 17 (choix q22)
+      if (decision) for (const x of l) if (estPlacement(x.compte)) x.decisionConseil = decision;
+    }
     const { tb, lb } = budgetOc(d), devise = (texteOc(d.devise) || "CDF") as Devise;
     if (!devisesTenues().includes(devise)) throw new ErreurMetier(`Devise ${devise} : le guichet ne la tient pas.`);
     return nouvelleOc(u, cle, "diverse", date, l[0]!.libelle!, l.reduce((t, x) => t + x.montant, 0), devise, { sens: d.sens, lignes: l, typeBudgetId: tb, ligneBudgetId: lb });
@@ -10112,6 +10138,21 @@ function controlesFin(a: number, m: number | null) {
   // Registre T273 : les membres des organes n'ont pas le statut de personne politiquement exposée (Instr. BCC 41, art. 18). Comme le serveur.
   const ppeOrganes = E.tiers.filter((t) => (t.apparente === "administrateur" || t.apparente === "dirigeant") && t.personneExposee).map((t) => t.numero).sort();
   ajouter("Membres des organes sans statut de personne politiquement exposée", ppeOrganes.length === 0, `Personne politiquement exposée (Instr. BCC 41, art. 18 : démission immédiate) : ${ppeOrganes.join(", ")}`);
+  if (estCoopec()) {
+    // Instr. BCC 41, art. 21, 2e tiret : le membre d'un organe d'une COOPEC détient « un compte épargne suffisamment alimenté ». Aucun texte lu ne chiffre
+    // ce niveau : chacun a un compte d'épargne au solde positif, et le solde de chacun est montré (choix q28). Comme fin_periode.controles
+    const epargne = E.produits.filter((p) => p.categorie === "Epargne");
+    const soldes = E.tiers.filter((t) => t.apparente === "administrateur" || t.apparente === "dirigeant").sort((a, b) => a.numero.localeCompare(b.numero)).map((t) => {
+      const x = new Map<string, number>();
+      for (const c of E.comptes.filter((k) => k.tiersId === t.id && epargne.some((p) => duProduit(k, p))))
+        x.set(c.devise, (x.get(c.devise) ?? 0) + E.ecritures.filter((e) => dateEcr(e) <= fin).flatMap((e) => e.lignes)
+          .filter((l) => l.contrat === `depot:${c.id}`).reduce((s, l) => s + (l.sens === "C" ? l.montant : -l.montant), 0));
+      return [t.numero, x] as const;
+    });
+    const montrer = (x: Map<string, number>) => [...x].sort().map(([d, v]) => `${(v / 100).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\u202f/g, " ")} ${d}`).join(" et ") || "aucun compte";
+    out.push({ libelle: "Membres des organes avec une épargne au solde positif", ok: soldes.every(([, x]) => [...x.values()].some((v) => v > 0)), bloquant: false,
+      detail: soldes.length ? `Soldes d'épargne (Instr. BCC 41, art. 21) : ${soldes.map(([n, x]) => `${n} ${montrer(x)}`).join(" ; ")}` : "" });
+  }
   if (ba) {
     // B2 : provision requise (crédits et comptes courants douteux, art. 7, al. 2) contre provision constatée (380) ; pénalité mensuelle de 1 % de l'insuffisance
     // (Instr. BCC 003, art. 12 et 14). B3 : irrécupérables (art. 9 et 10)
@@ -11821,6 +11862,7 @@ const immobilisations = {
       factures: E.facturesFournisseurs.map((f) => ({ id: f.id, fournisseurId: f.fournisseurId, numero: f.numero, montant: Math.round(f.ttc / CENTIMES_IMMO), date: f.date,
         fournisseur: String(stockRef("tiers", "tiers").find((t) => t.id === f.fournisseurId)?.intitule ?? "") })),
       seuilAutorisationBcc: seuilAutorisationImmo(),
+      seuilConseil: E.institution.seuilImmoConseil ?? null,   // Instr. BCC 007, art. 17 : seuil du manuel des procédures (choix q23)
       employes: [...E.paieEmployes].sort((a, b) => a.matricule.localeCompare(b.matricule)).map((e) => ({ id: e.id, matricule: e.matricule, nom: `${e.nom} ${e.prenoms}`, departement: e.fonction })),
       etats: ETATS_IMMO, sorties: SORTIES_IMMO, systemes: ["Linéaire", "Dégressif"], periodicites: ["Annuelle", "Mensuelle"],
       coefficients: valeursRef("immobilisations", "coefficients").map((c) => ({ coefficient: String(c.coefficient), de: Number(c.de), a: Number(c.a) })) };
@@ -11860,12 +11902,13 @@ const immobilisations = {
     const autorisationBcc = t("autorisationBcc");
     if (!autorisationBcc) { const { s, resultat, anterieurs } = soldesEf(j.date, Number(j.date.slice(0, 4)), true);
       if ((ttc - tva) * CENTIMES_IMMO * 10 > Math.max(fondsPropresInstitution(j.date, s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Acquisition au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33)."); }
+    const decisionConseil = decisionImmobilisation(ttc - tva, t("decisionConseil"), "Acquisition");   // Instr. BCC 007, art. 17 (choix q23)
     const b: ImmoBien = { id: ancien?.id ?? prochain(E.immoBiens), actif: true, numeroPiece: ancien?.numeroPiece ?? "",   // aucune pièce sans écriture (PCCI § 3.4 ; registre S137-2)
       dateOperation: ancien?.dateOperation ?? j.date,
       codification: t("codification"), refConstructeur: t("refConstructeur"), categorieId: Number(f.categorieId), familleId: f.id, libelle: t("libelle"), dateAcquisition: t("dateAcquisition"),
       dureeVie: ent("dureeVie")!, utilisationId: ut.id, localisationId: ent("localisationId")!, dateMiseService: t("dateMiseService"), fournisseurId: ent("fournisseurId"), factureId: ent("factureId"),
       montantTtc: ttc, tva, prixAcquisition: ttc - tva, amortissable: d.amortissable !== false, subventionne: d.subventionne === true, immatriculation: opt("immatriculation"), chassis: opt("chassis"),
-      carburant: opt("carburant"), titreFoncier: opt("titreFoncier"), description: opt("description"), autorisationBcc, statut: ancien?.statut ?? "LIBRE", detenteurId: ancien?.detenteurId ?? null, creePar: ancien?.creePar ?? u.id };
+      carburant: opt("carburant"), titreFoncier: opt("titreFoncier"), description: opt("description"), autorisationBcc, decisionConseil, statut: ancien?.statut ?? "LIBRE", detenteurId: ancien?.detenteurId ?? null, creePar: ancien?.creePar ?? u.id };
     if (ancien) Object.assign(ancien, b); else E.immoBiens.push(b);
     enregistrer(); return vueBien(b);
   },
@@ -11962,7 +12005,7 @@ const immobilisations = {
   },
   /** S139 Sortie : PCCI, classe 2 : prix de cession au débit d'un compte de trésorerie ou de tiers, 674 moins-value, 774 plus-value, 673 mise au rebut
    *  (plan d'allègement, point 0.1 ; registre S139-5) */
-  sortir(d: { type?: string; bienId?: number | null; date?: string; observation?: string; autorisationBcc?: string; prixCession?: number | null; compteContrepartie?: string }) {
+  sortir(d: { type?: string; bienId?: number | null; date?: string; observation?: string; autorisationBcc?: string; prixCession?: number | null; compteContrepartie?: string; decisionConseil?: string }) {
     const u = exiger();
     if (!d.type || !SORTIES_IMMO.includes(d.type)) throw new ErreurMetier("À remplir : Type de sortie.");
     const b = bienImmo(d.bienId);
@@ -11978,6 +12021,8 @@ const immobilisations = {
       const pc = typeof d.prixCession === "number" ? d.prixCession : 0;   // registre T273 : le montant de l'opération est aussi le prix de cession (art. 33, al. 1)
       if (Math.max(b.prixAcquisition * CENTIMES_IMMO, pc) * 10 > Math.max(fondsPropresInstitution(j.date, s, resultat + anterieurs).base, 0)) throw new ErreurMetier("Cession au-delà de 10 % des fonds propres de base : à remplir, Autorisation BCC (Instr. BCC 41, art. 33).");
     }
+    // Le Conseil décide de la vente au-delà du seuil du manuel des procédures (Instr. BCC 007, art. 17 ; choix q23)
+    const decisionConseil = d.type === "Cession" ? decisionImmobilisation(Math.max(b.prixAcquisition, Math.round((typeof d.prixCession === "number" ? d.prixCession : 0) / CENTIMES_IMMO)), d.decisionConseil, "Cession") : "";
     let prix = 0, contrepartie = "";
     if (d.type === "Cession") {
       if (typeof d.prixCession !== "number" || !Number.isFinite(d.prixCession) || d.prixCession < 0) throw new ErreurMetier("À remplir : Prix de cession (0 si le bien est cédé sans prix).");
@@ -11998,7 +12043,7 @@ const immobilisations = {
       else if (ecart > 0) lg.push(l(gestion(v.comptes.produit, "774"), "C", ecart));
     }
     const e = poster({ evenement: "immo_sortie", journal: "OD", journeeId: j.id, libelle: `Sortie du patrimoine (${d.type}), bien ${b.codification}`, valeur: d.date, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
-    E.immoSorties.push({ id: prochain(E.immoSorties), bienId: b.id, type: d.type, date: d.date!, observation: [(d.observation ?? "").trim(), autorisation ? `Autorisation BCC : ${autorisation}` : ""].filter(Boolean).join(" "), vnc, cumul, ecritureId: e.id, par: u.id, prixCession: prix / C, compteContrepartie: contrepartie });
+    E.immoSorties.push({ id: prochain(E.immoSorties), bienId: b.id, type: d.type, date: d.date!, observation: [(d.observation ?? "").trim(), autorisation ? `Autorisation BCC : ${autorisation}` : ""].filter(Boolean).join(" "), vnc, cumul, ecritureId: e.id, par: u.id, prixCession: prix / C, compteContrepartie: contrepartie, decisionConseil });
     b.statut = "SORTI"; enregistrer(); return { ...vueBien(b), vnc, prixCession: prix / C, resultatCession: d.type === "Cession" ? ecart / C : 0 };
   },
   periode(p: { rechercher?: string; du?: string; au?: string }) {
@@ -12638,7 +12683,9 @@ export type InfoSociete = { code: string; denomination: string; typeBase: string
   telephoneFixe: string; adresse: string; logo: string | null; delegationAdmission?: string; membresAuxiliaires?: string; faitiereAffiliation?: string; nrc?: string;
   assuranceAssureur?: string; assurancePolice?: string; assuranceEcheance?: string; valeurPart?: number | null; partEffet?: string;
   autorisationModifReference?: string; autorisationModifLe?: string;   // registre T273 : Instr. BCC 41, art. 4, 5 et 31
-  enDissolution?: boolean };   // registre T376 : Instr. BCC 41, art. 5, 60 et 61
+  enDissolution?: boolean;   // registre T376 : Instr. BCC 41, art. 5, 60 et 61
+  seuilImmoConseil?: number | null;   // Instr. BCC 007, art. 17 (choix q23)
+  fusionControleReference?: string; fusionControleLe?: string };   // Instr. BCC 008, art. 22 ; Instr. BCC 41, art. 38 (choix q24)
 const societe = {
   lire() {
     exiger();
@@ -12650,7 +12697,8 @@ const societe = {
       telephoneFixe: i.telephoneFixe ?? "", adresse: i.adresse ?? "", logo: i.logo ?? null, delegationAdmission: i.delegationAdmission ?? "", membresAuxiliaires: i.membresAuxiliaires ?? "", faitiereAffiliation: i.faitiereAffiliation ?? "", nrc: i.nrc ?? "",
       assuranceAssureur: i.assuranceAssureur ?? "", assurancePolice: i.assurancePolice ?? "", assuranceEcheance: i.assuranceEcheance ?? "",
       valeurPart: E.paramAdhesion.find((x) => estPart(x.compte) && (x.valeur ?? 0) > 0)?.valeur ?? null, partEffet: i.partEffet ?? "",   // registre T134
-      autorisationModifReference: i.autorisationModifReference ?? "", autorisationModifLe: i.autorisationModifLe ?? "", enDissolution: !!i.enDissolution };
+      autorisationModifReference: i.autorisationModifReference ?? "", autorisationModifLe: i.autorisationModifLe ?? "", enDissolution: !!i.enDissolution,
+      seuilImmoConseil: i.seuilImmoConseil ?? null, fusionControleReference: i.fusionControleReference ?? "", fusionControleLe: i.fusionControleLe ?? "" };
     return { institution, types: Object.entries(PROFILS_INSTITUTION).map(([code, libelle]) => ({ code, libelle })), localites: localites(), arbreLieux: arbreLieux(),
       agences: E.agences.filter((a) => !a.supprime).sort((a, b) => a.code.localeCompare(b.code)).map(({ id, code, codeRib, nom, autorisationReference, autorisationLe, fuseau, siege, ...x }) => ({ id, code, codeRib: codeRib ?? "", nom,
         autorisationReference: autorisationReference ?? "", autorisationLe: autorisationLe ?? "", fuseau: fuseau ?? FUSEAU_PAR_DEFAUT, siege: !!siege,   // A3 ; point 11.4 ; T233
@@ -12709,6 +12757,18 @@ const societe = {
       throw new ErreurMetier(`${motif} : autorisation préalable de la BCC, référence et date (Instr. BCC 41, art. 4, 5 et 31).`);
     }
     if (motifs.length) Object.assign(E.institution, { autorisationModifReference: aref, autorisationModifLe: ale });
+    // Instr. BCC 007, art. 17 : seuil du manuel des procédures relatif aux immobilisations, en francs ; au-delà, le Conseil décide (choix q23). Comme le serveur.
+    const seuil = d.seuilImmoConseil === undefined || d.seuilImmoConseil === null ? null : d.seuilImmoConseil;
+    if (seuil !== null && (!Number.isInteger(seuil) || seuil < 0)) throw new ErreurMetier("Seuil des immobilisations (décision du Conseil) : un montant positif ou nul.");
+    // Instr. BCC 008, art. 22, al. 2 ; Instr. BCC 41, art. 38 : fusion de fonctions de contrôle de deuxième niveau, autorisation de la BCC (choix q24)
+    const [fref, fle] = [t(d.fusionControleReference), t(d.fusionControleLe)];
+    if ((fref || fle) && !(fref && /^\d{4}-\d{2}-\d{2}$/.test(fle)))
+      throw new ErreurMetier("Fusion des fonctions de contrôle : autorisation de la BCC, référence et date (Instr. BCC 008, art. 22 ; Instr. BCC 41, art. 38).");
+    if (!fref && E.institution.fusionControleReference) {
+      const f = E.profils.filter((x) => !x.supprime && fusionControle(x.droits, x.code)).map((x) => x.nom).sort();
+      if (f.length) throw new ErreurMetier(`Profils qui fusionnent des fonctions de contrôle : ${f.join(", ")}. Les séparer d'abord (Instr. BCC 008, art. 22).`);
+    }
+    Object.assign(E.institution, { seuilImmoConseil: seuil, fusionControleReference: fref, fusionControleLe: fle });
     const logo = d.logo ?? null;
     if (logo) {
       if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(logo)) throw new ErreurMetier("Logo : une image PNG ou JPEG.");
@@ -13071,6 +13131,15 @@ const profils = {
 const GESTION_ACCES = new Set(["S03", "S04", "S05", "S06", "S07"]);
 /** Profils de contrôle et le seul droit d'écriture de chacun (Instr. BCC 008, art. 17, 18, 28, 49 ; registre T272), comme droits.CONTROLE */
 const CONTROLE: Record<string, string[]> = /* @__PURE__ */ (() => ({ auditeur: [...LECTURES_AUDIT], controle_permanent: [], conformite: ["SC01"], gestion_risques: ["SC06"] }))();
+/** Instr. BCC 008, art. 22, al. 2 ; Instr. BCC 41, art. 38 : conformité (SC01) et gestion des risques (SC06) se fusionnent avec l'autorisation de la BCC
+ *  portée sur la fiche Société (choix q24). Comme droits.fusion */
+const FUSIONNABLES = new Set(["SC01", "SC06"]);
+function fusionControle(v: string[], code: string | undefined): boolean {
+  const ecrits = new Set(Object.values(DROITS_METHODES).flat()), c = CONTROLE[code ?? ""];
+  const hors = c && code !== "auditeur" ? v.filter((x) => ecrits.has(x) && !c.includes(x) && !GESTION_ACCES.has(x))
+    : v.includes("SC01") ? v.filter((x) => ecrits.has(x) && x !== "SC01") : [];
+  return hors.length > 0 && hors.every((x) => FUSIONNABLES.has(x));
+}
 const droits = {
   lire(profil?: number) {
     lectureAdmin(["S04"]);
@@ -13090,16 +13159,22 @@ const droits = {
     if (!Array.isArray(d.droits) || !d.droits.every((x) => typeof x === "string")) throw new ErreurMetier("Droits invalides.");
     const inconnus = d.droits.filter((x) => !(x in NOMS_ECRANS) || x === "S01" || x === "S02");
     if (inconnus.length) throw new ErreurMetier(`Droit inconnu : ${[...new Set(inconnus)].sort().join(", ")}.`);
+    let w = d.droits;
+    if (fusionControle(d.droits, p.code)) {
+      if (!(E.institution.fusionControleReference && E.institution.fusionControleLe))
+        throw new ErreurMetier("Fusion de fonctions de contrôle : autorisation préalable de la BCC, référence et date, sur la fiche Société (Instr. BCC 008, art. 22 ; Instr. BCC 41, art. 38).");
+      w = d.droits.filter((x) => !FUSIONNABLES.has(x));   // fusion autorisée : le reste du profil suit les règles ci-dessous
+    }
     // Instr. BCC 008, art. 16 : la gestion des accès est indépendante de l'exploitation (registre T29) ; la gestion des risques peut l'assumer avec ses
     // lectures et ses incidents (registre T272)
     const ecrits = new Set(Object.values(DROITS_METHODES).flat());
-    if (d.droits.some((x) => GESTION_ACCES.has(x)) && d.droits.some((x) => !GESTION_ACCES.has(x) && x !== "SA01" && x !== "SA02" && x !== "SC06" && ecrits.has(x)))
+    if (w.some((x) => GESTION_ACCES.has(x)) && w.some((x) => !GESTION_ACCES.has(x) && x !== "SA01" && x !== "SA02" && x !== "SC06" && ecrits.has(x)))
       throw new ErreurMetier("Un profil qui gère les accès (profils, droits, utilisateurs) ne porte aucun droit d'opération : la sécurité informatique est indépendante de l'exploitation (Instr. BCC 008, art. 16).");
     // Instr. BCC 008, art. 17 et 18 : un profil de contrôle ne porte aucun droit d'opération (registres T271, T272)
     const permis = CONTROLE[p.code ?? ""];
-    if (permis && d.droits.some((x) => ecrits.has(x) && !permis.includes(x) && !GESTION_ACCES.has(x)))
+    if (permis && w.some((x) => ecrits.has(x) && !permis.includes(x) && !GESTION_ACCES.has(x)))
       throw new ErreurMetier("Un profil de contrôle (contrôle permanent, conformité, gestion des risques, audit interne) ne porte aucun droit d'opération : le contrôle de premier niveau ne se fusionne avec aucun autre niveau (Instr. BCC 008, art. 17 et 18).");
-    const v = p.code === "auditeur" ? d.droits.filter((x) => !LECTURES_AUDIT.has(x)) : d.droits;   // l'auditeur lit la conformité sans la tenir (art. 56)
+    const v = p.code === "auditeur" ? w.filter((x) => !LECTURES_AUDIT.has(x)) : w;   // l'auditeur lit la conformité sans la tenir (art. 56)
     if (v.includes("SC01") && v.some((x) => x !== "SC01" && ecrits.has(x)))
       throw new ErreurMetier("Un profil qui tient la conformité ne porte aucun droit d'opération : le contrôle de deuxième niveau n'exerce pas de fonctions opérationnelles (Instr. BCC 008, art. 17 et 18).");
     p.droits = [...new Set(d.droits)].sort();
