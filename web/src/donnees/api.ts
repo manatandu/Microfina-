@@ -115,7 +115,7 @@ function verifierDroit(cle: string) {
 /** L'audit interne « accède, pour les besoins de sa mission, aux archives, dossiers et données » (Instr. BCC 008, art. 56 ; Instr. BCC 15, art. 81 ;
  *  loi 22/068, art. 44, 4°) : le profil auditeur lit les écrans de toutes les lectures reliées à un droit, hors gestion des accès, et n'en écrit aucune
  *  (registres T209, T372). Comme droits.LECTURES_AUDIT */
-const LECTURES_AUDIT = new Set(LECTURES_AUDIT_);
+const LECTURES_AUDIT = /* @__PURE__ */ new Set(LECTURES_AUDIT_);
 // Écart E17 : journal de sécurité (Instr. BCC 008, art. 16). Le serveur note aussi les refus de mot de passe, les blocages et la limite de requêtes (noyau/securite.py).
 const EVENEMENTS_SECURITE: Record<string, string> = { connexion: "Connexion", connexion_refusee: "Connexion refusée (mot de passe)", connexion_impossible: "Connexion impossible",
   connexion_bloquee: "Connexion bloquée (trop d'essais)", acces_refuse: "Accès refusé (droit manquant)", limite_requetes: "Limite de requêtes dépassée",
@@ -13064,7 +13064,7 @@ const profils = {
 // ---------- Administration > Profil > Assigner droit ; Modifier droit d'un profil (S04, manuel p. 15 et 16). Règles identiques côté serveur (noyau/droits.py). ----------
 const GESTION_ACCES = new Set(["S03", "S04", "S05", "S06", "S07"]);
 /** Profils de contrôle et le seul droit d'écriture de chacun (Instr. BCC 008, art. 17, 18, 28, 49 ; registre T272), comme droits.CONTROLE */
-const CONTROLE: Record<string, string[]> = { auditeur: [...LECTURES_AUDIT], controle_permanent: [], conformite: ["SC01"], gestion_risques: ["SC06"] };
+const CONTROLE: Record<string, string[]> = /* @__PURE__ */ (() => ({ auditeur: [...LECTURES_AUDIT], controle_permanent: [], conformite: ["SC01"], gestion_risques: ["SC06"] }))();
 const droits = {
   lire(profil?: number) {
     lectureAdmin(["S04"]);

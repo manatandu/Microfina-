@@ -137,7 +137,11 @@ jobs:
           SITE: ${{ steps.cfg.outputs.site }}
           VITE_DONNEES: serveur
         run: |
-          cd web && npm ci && npx vite build --outDir dist --emptyOutDir && cd ..
+          # Une commande par ligne : si la construction échoue, l'étape s'arrête au lieu de publier un dossier incomplet (incident du 04/12/2026)
+          cd web
+          npm ci
+          npx vite build --outDir dist --emptyOutDir
+          cd ..
           # Adresse du logiciel : SITE.web.app (demande du porteur, 27/11/2026 ; registre T255)
           npx --yes firebase-tools@14 hosting:sites:get "$SITE" --project "$PROJET" --non-interactive > /dev/null 2>&1 \
             || npx --yes firebase-tools@14 hosting:sites:create "$SITE" --project "$PROJET" --non-interactive
