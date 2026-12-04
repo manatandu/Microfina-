@@ -7222,6 +7222,16 @@ def solde_compte(n):
                     join compte c on c.id = l.compte_id where c.numero like %s""", (n + '%',))
 
 
+def test_contexte_operations_sans_agence(clients, journee):
+    """Un utilisateur laissé sans agence (audit interne, conformité, vérification) ouvre Virement entre comptes (SE03) : agence vide, comme le contexte
+    général (services.contexte), au lieu d'une agence absente qui faisait tomber l'écran (contrôle du site en ligne, 04/12/2026)"""
+    from noyau.bd import executer
+    executer("update utilisateur set agence_id = null where login = 'plumbala'")
+    r = clients["compta"].get(f"{OC}/contexte", **H)
+    assert r.status_code == 200, r.content
+    assert r.json()["agence"] == {"id": None, "code": "", "nom": ""}
+
+
 def test_saisie_ecriture(clients, journee):
     """S109 (p. 128 et 129) : choix du journal et de la période, lignes ajoutées une à une ; l'écriture équilibrée part au visa (S113), puis à la validation
     (S114) et passe à la comptabilisation (S111) ; journaux comptables (S115). Registre S109-1 à S109-6, S102-10."""

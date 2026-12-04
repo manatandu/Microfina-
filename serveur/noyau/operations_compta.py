@@ -165,7 +165,8 @@ def lire(u) -> dict:
         "journaux": lignes("""select id, code, libelle, type from journal where institution_id = %s and actif and not supprime and type <> 'a_nouveaux'
                               order by code""", (i,)),
         "periodes": [f"{m:02d}/{a}" for a in annees for m in range(1, 13) if f"{a}-{m:02d}" <= fin],
-        "agence": une("select id, code, nom from agence where id = %s", (u["agence_id"],)),
+        # utilisateur sans agence (« Toutes les agences » : audit interne, conformité, vérification) : agence vide, comme services.contexte
+        "agence": une("select id, code, nom from agence where id = %s", (u["agence_id"],)) or {"id": None, "code": "", "nom": ""},
         "agences": lignes("select id, code, nom from agence where institution_id = %s and not supprime order by code", (i,)),
         "typesBudget": lignes("select id, code, libelle from budget_type where institution_id = %s and actif order by code", (i,)),
         "lignesBudget": lignes("""select l.id, l.numero, l.libelle, coalesce(b.nom, '') as bailleur from budget_ligne l left join bailleur b on b.id = l.bailleur_id
