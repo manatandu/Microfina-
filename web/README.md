@@ -1,6 +1,6 @@
 # Likelemba, application web
 
-Écrans en React et TypeScript. Deux sources de données : la démonstration dans le navigateur (`src/donnees/api.ts`), ou le serveur Django avec `VITE_DONNEES=serveur` (voir `../replica/backend.md`).
+Écrans en React et TypeScript. Deux sources de données : la démonstration dans le navigateur (`src/donnees/api.ts`), ou le serveur Django avec `VITE_DONNEES=serveur` (voir `../replica/backend.md`). Les écrans passent par `src/donnees/acces.ts` ; dans la version publiée, la démonstration est remplacée par `sans-locale.ts` (alias `@donnees-locales`) et sort du paquet de départ.
 
 ```bash
 npm install
