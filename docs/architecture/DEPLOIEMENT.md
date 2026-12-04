@@ -108,6 +108,29 @@ Ensuite, dans le logiciel, dans cet ordre :
 1. Le premier administrateur se connecte, remplace son mot de passe, crée les utilisateurs et leur donne un profil (Administration > Utilisateurs). Il règle la durée des mots de passe et le second facteur (Règles de connexion).
 2. Le chef d'agence ajoute le quartier du siège (Paramétrage > Localisation), puis remplit la fiche Société : adresse, numéro d'agrément, valeur de la part sociale des statuts pour une COOPEC, contact de l'Unité des plaintes.
 3. Il vérifie les devises et les coupures, saisit le cours du jour, crée les produits d'épargne et de crédit, les frais, les guichets et leurs affectations.
-4. Il ouvre la première journée. Les soldes de départ entrent par la reprise des données (point B4).
+4. Il ouvre la première journée. Les soldes de départ entrent par la reprise des données (ci-dessous).
 
 L'essai `serveur/tests/test_installation.py` suit ce chemin, de la base vide au premier dépôt.
+
+## Reprise des données de Microfina++ (audit du 21/11/2026, point bloquant B4 ; registre T437)
+
+À la date de bascule, l'institution exporte de Microfina++ six fichiers CSV séparés par « ; », en UTF-8, dans un même dossier. Montants en unités de la devise.
+
+- `membres.csv` : numero, type (physique, morale ou groupe), nom, postnom, prenom, sexe, piece_type, piece_numero, piece_validite, adresse, date_adhesion.
+- `comptes.csv` : numero, membre, produit (code du produit d'épargne créé dans Exofina), devise, ouvert_le, solde.
+- `parts.csv` : membre, nombre.
+- `credits.csv` : numero, membre, produit (numéro du produit de crédit), capital_restant, date_deblocage, duree_mois, degre, provision, interets_hors_bilan.
+- `echeances.csv` : les échéances non payées ; credit, rang, date_due, capital, interet.
+- `balance.csv` : la balance de Microfina++ à la même date ; compte, devise, debit, credit.
+
+```bash
+python manage.py reprendre <dossier> --saisi-par <identifiant> --valide-par <identifiant>
+```
+
+```bash
+python manage.py reprendre <dossier> --saisi-par <identifiant> --valide-par <identifiant> --appliquer
+```
+
+Sans `--appliquer`, c'est un essai à blanc : tout est contrôlé, rien n'est gardé. La commande demande une journée ouverte et le cours du jour, deux utilisateurs distincts (Instr. BCC 008, art. 66), et ne passe qu'une fois. Elle refuse une balance déséquilibrée, une pièce d'identité non admise ou déjà prise (Instr. BCC 15, art. 14 et 23), un échéancier dont le capital n'égale pas le capital restant dû, et tout compte du PCCI dont le détail (dépôts, parts, capital des crédits, provisions, intérêts hors bilan) diffère de la balance. Le reste de la balance passe tel quel dans une seule écriture d'à-nouveaux au journal AN (PCCI § 3.3, 3.4 et 7.1).
+
+L'essai `serveur/tests/test_reprise.py` suit ce chemin sur une institution installée.
