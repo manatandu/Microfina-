@@ -2623,6 +2623,8 @@ def recu(oid: int) -> dict:
     return {"o": vue_operation(o), "piece": e["piece"] if e else "", "lignes": lignes_ecriture(e["id"]) if e else [], "titulaire": titulaire(o["tiers_id"]) if t else "",
             "numeroMembre": t["numero"] if t else "", "compte": compte["numero"] if compte else "", "date": j["date_comptable"].isoformat(),
             "caissier": nom_utilisateur(o["saisi_par"]), "viseur": nom_utilisateur(o["vise_par"]),
+            # Le guichet où l'opération a été faite, comme le poste d'un reçu bancaire (registre T436 ; Instr. BCC 17, art. 14 : piste d'audit)
+            "guichet": (valeur("select g.nom from session_caisse s join guichet g on g.id = s.guichet_id where s.id = %s", (o["session_caisse_id"],)) or "") if o["session_caisse_id"] else "",
             # Le reçu porte l'institution et l'agence où l'opération a eu lieu (registre D01-7 ; point bloquant B12)
             "entete": entete(o["institution_id"]), "agence": valeur("select nom from agence where id = %s", (o["agence_id"],)) or ""}
 

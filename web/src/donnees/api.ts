@@ -8014,7 +8014,8 @@ const operations = {
     const t = E.tiers.find((x) => x.id === o.tiersId);   // aucun client pour un encaissement ou décaissement divers (S78)
     const c = E.comptes.find((x) => x.id === o.compteId);
     const j = E.journees.find((x) => E.sessions.some((s) => s.id === o.sessionId && s.journeeId === x.id))!;
-    return { o, piece: e?.piece ?? "", lignes: e?.lignes ?? [], titulaire: t ? titulaire(t) : "", numeroMembre: t?.numero ?? "", compte: c?.numero ?? "", date: j.date, caissier: nomUtilisateur(o.saisiPar), viseur: nomUtilisateur(o.visePar),
+    const guichet = E.guichets.find((g) => g.id === E.sessions.find((s) => s.id === o.sessionId)?.guichetId)?.nom ?? "";   // le poste de l'opération (registre T436)
+    return { o, piece: e?.piece ?? "", lignes: e?.lignes ?? [], titulaire: t ? titulaire(t) : "", numeroMembre: t?.numero ?? "", compte: c?.numero ?? "", date: j.date, caissier: nomUtilisateur(o.saisiPar), viseur: nomUtilisateur(o.visePar), guichet,
       entete: enteteDocument(), agence: E.agence.nom };   // la démonstration n'a qu'une agence   // registre D01-7 ; point bloquant B12
   },
   lire: (id: number) => E.operations.find((o) => o.id === id) ?? null,

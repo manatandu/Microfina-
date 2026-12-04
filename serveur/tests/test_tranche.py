@@ -9749,6 +9749,9 @@ def test_impressions_original_duplicata(clients, journee):
     o = caisse.post("/api/guichet/depots", {"cle": cle(), "compteId": C("0412-000318-02"), "montant": 1000000, "coupures": {"10000": 1}, "mandataire": ""}, **H).json()
     r = caisse.get(f"/api/operations/{o['id']}/recu", **H).json()
     assert r["entete"]["nom"] and r["agence"] == "Matete"
+    # Le guichet de l'opération, comme le poste d'un reçu bancaire (registre T436)
+    from noyau.bd import valeur
+    assert r["guichet"] and r["guichet"] == valeur("select g.nom from session_caisse s join guichet g on g.id = s.guichet_id where s.id = %s", (o["sessionId"],))
     x1 = caisse.post("/api/impressions", {"document": "recu", "objet": o["id"]}, **H).json()
     x2 = caisse.post("/api/impressions", {"document": "recu", "objet": o["id"]}, **H).json()
     assert (x1["exemplaire"], x1["duplicata"], x2["exemplaire"], x2["duplicata"]) == (1, 0, 2, 1) and x2["par"] == "Esther Ngalula"

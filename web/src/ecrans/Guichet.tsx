@@ -332,6 +332,7 @@ export function Recu({ id, onNouveau, echap = false }: { id: number; onNouveau: 
             <div className="ticket-lettres"><dt>En lettres</dt><dd>{lettres}</dd></div>
             {r.o.remisPar ? <div><dt>{SORTIE.has(r.o.type) ? "Remis à" : "Versé par"}</dt><dd>{r.o.remisPar}</dd></div> : null}
             {r.o.motif ? <div><dt>Motif</dt><dd>{r.o.motif}</dd></div> : null}
+            {r.guichet && <div><dt>Guichet</dt><dd>{r.guichet}</dd></div>}
             <div><dt>Caissier</dt><dd>{r.caissier}{r.viseur ? `, visa ${r.viseur}` : ""}</dd></div>
           </dl>
           <div className="ticket-signatures"><span>Le caissier</span><span>{SORTIE.has(r.o.type) ? "Le bénéficiaire" : "Le déposant"}</span></div>
