@@ -589,6 +589,8 @@ select.saisie { max-width: 100%; }
 .releve-pied { display: grid; gap: 1px; border-top: 1px solid var(--nuit); padding-top: 4px; color: var(--encre-2); font-size: 0.5625rem; }
 .releve-pied strong { color: var(--tampon); font-size: 9.5px; }
 @media (max-width: 720px) { .releve-tete, .releve-haut { grid-template-columns: minmax(0, 1fr); } .releve-titre { justify-self: start; } .releve-logo { justify-items: start; text-align: left; } }
+/* Sur téléphone, un mot long d'une colonne étroite (Conditions de banque, neuf colonnes) passe à la ligne au lieu de faire glisser la page (contrôle du site en ligne, 04/12/2026) */
+@media screen and (max-width: 720px) { .releve-detail th, .releve-detail td { overflow-wrap: anywhere; hyphens: auto; } }
 @media print {
   .releve-std { padding: 0; font-size: 8.5pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .releve-detail th { font-size: 8pt; } .releve-pied { font-size: 7pt; } .releve-titre { font-size: 11pt; }
