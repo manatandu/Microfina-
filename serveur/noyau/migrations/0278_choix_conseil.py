@@ -1,7 +1,7 @@
 from pathlib import Path
 from django.db import migrations
 
-SQL = (Path(__file__).resolve().parent.parent / "sql" / "0278_choix_conseil_c.sql").read_text(encoding="utf-8")
+SQL = (Path(__file__).resolve().parent.parent / "sql" / "0278_choix_conseil.sql").read_text(encoding="utf-8")
 
 
 class Migration(migrations.Migration):

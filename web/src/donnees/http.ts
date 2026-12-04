@@ -168,6 +168,7 @@ export function creerApiHttp(notifier: () => void): ApiDonnees {
       provisionner: (p: unknown) => post("/credit/provisions/provisionner", p),
       tout: (p: unknown) => post("/credit/provisions/tout", p),
       radier: (p: unknown) => post("/credit/provisions/radiation", p),
+      decisionBcc: (p: unknown) => post("/credit/provisions/decision-bcc", p),
     },
     creancesRadiees: {
       lister: () => get("/credit/provisions/radies"),

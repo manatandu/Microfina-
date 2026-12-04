@@ -90,6 +90,21 @@ def tenu_par_la_gestion(u, numero: str) -> bool:
                                                         where cb.institution_id = %s and cb.supprime_le is null and c.numero = %s""", (u["institution_id"], numero)))
 
 
+# Choix du porteur (04/12/2026, q27) : débiter un compte 251 « Titres de participation » (PCCI, classe 2, compte 25), c'est prendre une participation ;
+# elle demande l'autorisation préalable de la Banque Centrale du Congo (Instr. BCC 41, art. 5, 9e tiret, et art. 62 ; Instr. BCC 53, art. 38 et 41 pour
+# une participation ou des titres à l'étranger). L'écriture porte la référence de cette autorisation, sinon elle est refusée.
+PARTICIPATIONS = "251"
+
+
+def autorisation_participation(d, comptes_debites) -> str | None:
+    if not any(str(c or "").startswith(PARTICIPATIONS) for c in comptes_debites):
+        return None
+    ref = texte(d, "autorisationBcc")
+    if not ref:
+        raise ErreurMetier("À remplir : Autorisation de la BCC (compte 251 au débit).")
+    return ref
+
+
 def compte_libre(u, numero: str, quoi: str) -> str:
     """Compte du plan, ouvert et saisissable (T16, S102-10), hors comptes tenus par la gestion (registre S109-4)"""
     if not numero:
@@ -248,6 +263,7 @@ def ecriture_ajouter(u, d) -> dict:
     debit, credit = entier(d, "debit") or 0, entier(d, "credit") or 0
     if debit < 0 or credit < 0 or (debit > 0) == (credit > 0):
         raise ErreurMetier("Débit ou Crédit : un seul des deux, supérieur à zéro.")
+    aut = autorisation_participation(d, [compte] if debit else [])           # q27 : Instr. BCC 41, art. 5 et 62
     aux = entier(d, "auxiliaireId")
     if aux and not une("select 1 from tiers_comptable where id = %s and institution_id = %s and actif", (aux, u["institution_id"])):
         raise ErreurMetier("Compte auxiliaire inconnu (Comptabilité > Plan des tiers).")
@@ -268,7 +284,7 @@ def ecriture_ajouter(u, d) -> dict:
     l = list(lg(o))
     l.append({"rang": max([x["rang"] for x in l], default=0) + 1, "compte": compte, "intitule": valeur("select libelle from compte where numero = %s and (institution_id is null or institution_id = %s) order by institution_id nulls last limit 1", (compte, u["institution_id"])) or "",
               "libelle": libelle, "sens": "D" if debit else "C", "montant": debit or credit, "auxiliaireId": aux, "typeBudgetId": tb, "ligneBudgetId": lb,
-              **({"decisionConseil": decision} if decision else {})})
+              **({"decisionConseil": decision} if decision else {}), **({"autorisationBcc": aut} if aut else {})})
     ranger(o, l)
     return vue_ecriture(une("select * from operation_comptable where id = %s", (o["id"],)), j, periode)
 
@@ -293,8 +309,8 @@ def ecriture_supprimer(u, oid: int, rang: int) -> dict:
 
 
 # ---------- S116 : Autres opérations (p. 133 à 135 ; 160 et 161) ----------
-def lignes_compta(u, d, multiligne: bool) -> list[dict]:
-    """Cadre « Comptabilite » : Compte, Libellé, Montant ; plusieurs lignes quand la case multiligne est cochée"""
+def lignes_compta(u, d, multiligne: bool, debite: bool = False) -> list[dict]:
+    """Cadre « Comptabilite » : Compte, Libellé, Montant ; plusieurs lignes quand la case multiligne est cochée. debite : les lignes du plan sont débitées"""
     brut = d.get("lignes") if isinstance(d.get("lignes"), list) else []
     if not brut:
         raise ErreurMetier("À remplir : Compte, Libellé et Montant.")
@@ -309,6 +325,10 @@ def lignes_compta(u, d, multiligne: bool) -> list[dict]:
         if not m or m <= 0:
             raise ErreurMetier("Montant : un montant supérieur à zéro.")
         out.append({"compte": compte, "libelle": libelle, "montant": m})
+    aut = autorisation_participation(d, [x["compte"] for x in out] if debite else [])     # q27 : Instr. BCC 41, art. 5 et 62
+    for x in out:
+        if aut and x["compte"].startswith(PARTICIPATIONS):
+            x["autorisationBcc"] = aut
     return out
 
 
@@ -343,7 +363,7 @@ def enregistrer_virement(u, d) -> dict:
         raise ErreurMetier("À remplir : Type opération.")
     date_op = date_operation(u, d)
     c = compte_client(u, entier(d, "compteDepotId"), "N° Compte", True)
-    l = lignes_compta(u, d, bool(d.get("multiligne")))
+    l = lignes_compta(u, d, bool(d.get("multiligne")), type_ == "virement")        # virement : le client est crédité, le compte du plan débité
     total = sum(x["montant"] for x in l)
     if type_ == "prelevement" and total > disponible(c):
         raise ErreurMetier("Solde disponible insuffisant sur le compte du client.")
@@ -407,7 +427,7 @@ def enregistrer_diverse(u, d) -> dict:
     if sens not in ("ENCAISSEMENT", "DECAISSEMENT"):
         raise ErreurMetier("À remplir : Type opération.")
     date_op = date_operation(u, d)
-    l = lignes_compta(u, d, bool(d.get("multiligne")))
+    l = lignes_compta(u, d, bool(d.get("multiligne")), sens == "DECAISSEMENT")
     if sens == "DECAISSEMENT":                                              # payée en caisse : loi 22/068, art. 24
         from .services import controler_especes_art24
         controler_especes_art24([x["compte"] for x in l])

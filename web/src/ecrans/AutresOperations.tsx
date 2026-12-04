@@ -3,7 +3,7 @@
 // le virement compte à compte est sous Épargne > Virement entre comptes (SE03, point 5.12), le virement et prélèvement sous Banque (S53, point 7.3). Saisies ici, visées (S113), puis validées (S114) et comptabilisées (S111), ou payées en caisse (S82). Registre S116-1 à S116-7.
 import { useState } from "react";
 import { blocBudget } from "../lib/budget";
-import { api, estPlacement, TYPES_CHEQUE, type LigneOperationCompta } from "../donnees/api";
+import { api, estPlacement, PARTICIPATIONS, TYPES_CHEQUE, type LigneOperationCompta } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";
@@ -22,7 +22,8 @@ const SOURCES = ["Manuel Microfina++, p. 133 à 135 : Autres opérations, quatre
   "Manuel Microfina++, p. 160 et 161 : transfert entre comptes, virement et prélèvement sur compte, opérations diverses ; p. 94 : une opération déplacée est faite par le client d'une agence dans une autre agence",
   "Instr. BCC 37, art. 2 et 3, annexe, point 2 : le virement de compte à compte dans le même établissement est gratuit",
   "PCCI, compte 451 : comptes de liaison inter agences ; § 3.4 : toute donnée entrée est validée avant d'être définitive",
-  "Instr. BCC 008, art. 66 : séparation des tâches ; registre S116-1 à S116-7, T21 (une somme engagée ne se dépense pas deux fois)"];
+  "Instr. BCC 008, art. 66 : séparation des tâches ; registre S116-1 à S116-7, T21 (une somme engagée ne se dépense pas deux fois)",
+  "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (choix du porteur du 04/12/2026)"];
 
 /** Client choisi et ses comptes : cadres « Identifiant » et « Compte » des onglets (p. 134) */
 export function useClient() {
@@ -59,16 +60,20 @@ export function Recherche({ ouverte, fermer, choisir }: { ouverte: boolean; ferm
     <RechercheClient source={async (x) => (x ? (await api.tiers.rechercher(x)).filter((y) => y.statut === "actif") : [])} choisir={(x) => { choisir(x); fermer(); }} fermer={fermer} />
   </Fiche>;
 }
-/** Lignes « Compte, Libelle, Montant » ; avec la case multiligne, plusieurs lignes ajoutées une à une */
+/** Lignes « Compte, Libelle, Montant » ; avec la case multiligne, plusieurs lignes ajoutées une à une. aut : référence de l'autorisation de la BCC quand un
+ * compte 251 est débité (Instr. BCC 41, art. 5 et 62 ; choix du porteur du 04/12/2026, q27) */
 export function useLignes() {
   const [multi, setMulti] = useState(false);
+  const [aut, setAut] = useState("");
   const [s, setS] = useState({ compte: "", libelle: "", montant: "" });
   const [l, setL] = useState<{ compte: string; libelle: string; montant: number }[]>([]);
   const courante = () => ({ compte: s.compte.trim(), libelle: s.libelle.trim(), montant: lireMontant(s.montant) ?? 0 });
   return { multi, setMulti: (v: boolean) => { setMulti(v); setL([]); }, s, setS, l, ajouter: () => { setL([...l, courante()]); setS({ compte: "", libelle: "", montant: "" }); },
-    retirer: (i: number) => setL(l.filter((_, k) => k !== i)), envoi: () => (multi ? l : [courante()]), vider: () => { setS({ compte: "", libelle: "", montant: "" }); setL([]); } };
+    retirer: (i: number) => setL(l.filter((_, k) => k !== i)), envoi: () => (multi ? l : [courante()]), aut, setAut,
+    vider: () => { setS({ compte: "", libelle: "", montant: "" }); setL([]); setAut(""); } };
 }
-export function ChampsLignes({ g, ctx, devise, libelleRequis = true }: { g: ReturnType<typeof useLignes>; ctx: Ctx; devise: Devise; libelleRequis?: boolean }) {
+export function ChampsLignes({ g, ctx, devise, libelleRequis = true, debite = false }: { g: ReturnType<typeof useLignes>; ctx: Ctx; devise: Devise; libelleRequis?: boolean; debite?: boolean }) {
+  const participation = debite && [g.s.compte, ...(g.multi ? g.l.map((x) => x.compte) : [])].some((c) => c.trim().startsWith(PARTICIPATIONS));
   return <>
     <div className="ligne-champ">
       <Champ libelle="Compte *">{(p) => <input {...p} className="saisie code" inputMode="numeric" autoComplete="off" list="comptes-libres" value={g.s.compte} onChange={(e) => g.setS({ ...g.s, compte: e.target.value })} />}</Champ>
@@ -76,6 +81,7 @@ export function ChampsLignes({ g, ctx, devise, libelleRequis = true }: { g: Retu
       <Champ libelle="Montant *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" value={g.s.montant} onChange={(e) => g.setS({ ...g.s, montant: e.target.value })} />}</Champ>
       {g.multi && <button className="bouton secondaire" type="button" onClick={g.ajouter}>Ajouter</button>}
     </div>
+    {participation && <Champ libelle="Autorisation de la BCC *">{(p) => <input {...p} className="saisie" autoComplete="off" value={g.aut} onChange={(e) => g.setAut(e.target.value)} />}</Champ>}
     <datalist id="comptes-libres">{ctx.comptes.map((c) => <option key={c.numero} value={c.numero}>{c.libelle}</option>)}</datalist>
     {g.multi && <div className="defile-x"><table className="grille">
       <thead><tr><th scope="col">Compte</th><th scope="col">Libellé</th><th scope="col" className="num">Montant</th><th scope="col"><span className="sr-only">Retirer</span></th></tr></thead>
@@ -173,8 +179,8 @@ function EncaissementsDecaissements({ ctx, poser }: { ctx: Ctx; poser: Poser }) 
     const date = f.date || ctx.date;
     const envoi = banque
       ? () => api.banqueOperations.enregistrer({ cle, date, type: f.sens === "ENCAISSEMENT" ? "encaissement" : "decaissement", compteBancaireId: f.compte ? Number(f.compte) : undefined,
-          compte: g.s.compte.trim(), libelle: g.s.libelle, montant: lireMontant(g.s.montant) ?? 0, cheque: f.cheque, decisionConseil: placement ? f.decision : "", ...imputation })
-      : () => api.operationsCompta.enregistrerDiverse({ cle, sens: f.sens, date, multiligne: g.multi, lignes: g.envoi(), decisionConseil: placement ? f.decision : "", ...imputation });
+          compte: g.s.compte.trim(), libelle: g.s.libelle, montant: lireMontant(g.s.montant) ?? 0, cheque: f.cheque, decisionConseil: placement ? f.decision : "", autorisationBcc: g.aut, ...imputation })
+      : () => api.operationsCompta.enregistrerDiverse({ cle, sens: f.sens, date, multiligne: g.multi, lignes: g.envoi(), decisionConseil: placement ? f.decision : "", autorisationBcc: g.aut, ...imputation });
     poser({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
       try { await envoi(); annuler(); setRelu((v) => v + 1); poser({ type: "succes", message: "Enregistré avec succès !" }); }
       catch (x) { poser({ type: "erreur", message: message(x) }); }
@@ -200,7 +206,7 @@ function EncaissementsDecaissements({ ctx, poser }: { ctx: Ctx; poser: Poser }) 
         <Champ libelle="Solde banque">{(p) => <Lecture {...p} value={cb ? montant(cb.solde, cb.devise as Devise) : ""} />}</Champ>
       </div>}
       {par === "caisse" && <label className="case"><input type="checkbox" checked={g.multi} onChange={(e) => g.setMulti(e.target.checked)} /><span>Opération multiligne</span></label>}
-      <ChampsLignes g={g} ctx={ctx} devise={(cb?.devise ?? "CDF") as Devise} libelleRequis={!banque} />
+      <ChampsLignes g={g} ctx={ctx} devise={(cb?.devise ?? "CDF") as Devise} libelleRequis={!banque} debite={f.sens === "DECAISSEMENT"} />
       {placement && <Champ libelle="Décision du Conseil d'administration *">{(p) => <input {...p} className="saisie" value={f.decision} onChange={(e) => maj({ decision: e.target.value })} />}</Champ>}
       {budget && <div className="formulaire">
         <Champ libelle="Type budget">{(p) => <select {...p} className="saisie" value={f.typeBudget} onChange={(e) => maj({ typeBudget: e.target.value })}>

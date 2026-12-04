@@ -1401,12 +1401,14 @@
      },
      {
       "libelle": "Crédits litigieux nets (8) = (1)+(2)+(3)+(4)+(5)",
-      "gras": true
+      "gras": true,
+      "calcul": "litigieuxNets"
      },
      {
       "libelle": "Taux de provisionnement des crédits litigieux (9)=(6)/(7) en %",
       "gras": true,
-      "taux": true
+      "taux": true,
+      "calcul": "provisionnement"
      },
      {
       "libelle": "Total crédits nets (10)",
@@ -1429,12 +1431,14 @@
      {
       "libelle": "Part des crédits litigieux nets/Total crédits nets (14)=(8)/(10) en %",
       "gras": true,
-      "taux": true
+      "taux": true,
+      "calcul": "partNets"
      },
      {
       "libelle": "Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %",
       "gras": true,
-      "taux": true
+      "taux": true,
+      "calcul": "partFondsPropres"
      },
      {
       "libelle": "Volume des crédits prorogés",
@@ -1493,7 +1497,8 @@
     "lignes": [
      {
       "libelle": "PAR30",
-      "norme": "< 5 %"
+      "norme": "< 5 %",
+      "calcul": "par30"
      },
      {
       "libelle": "Ratio d'abondon des créances",

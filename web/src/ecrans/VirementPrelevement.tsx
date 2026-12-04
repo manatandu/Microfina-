@@ -49,7 +49,8 @@ export function VirementPrelevement() {
     const envoi = cp === "banque"
       ? () => api.banqueOperations.enregistrerVirement({ cle, date, type: f.type === "virement" ? "virement_client" : "prelevement_client", compteDepotId: k.c?.id,
         compteBancaireId: f.compte ? Number(f.compte) : undefined, libelle: f.libelle, montant: lireMontant(f.montant) ?? 0, ordreClient, ...parties })
-      : () => api.operationsCompta.enregistrerVirement({ cle, type: f.type, date, compteDepotId: k.c?.id ?? null, multiligne: g.multi, lignes: g.envoi(), ordreClient, ...parties });
+      : () => api.operationsCompta.enregistrerVirement({ cle, type: f.type, date, compteDepotId: k.c?.id ?? null, multiligne: g.multi, lignes: g.envoi(), ordreClient,
+        autorisationBcc: g.aut, ...parties });
     setBoite({ type: "confirmation", message: "Voulez-vous vraiment enregistrer ?", oui: async () => {
       try {
         const client = nomDe(k.t), compte = k.c?.numero ?? "", ordre = f.type === "prelevement" ? f.ordre : "";
@@ -98,7 +99,7 @@ export function VirementPrelevement() {
             </div>
             <p>Solde Banque : <strong className="chiffres">{cb ? montant(cb.solde, cb.devise as Devise) : "0"}</strong></p>
           </>}
-          {cp === "compte" && ctx && <ChampsLignes g={g} ctx={ctx} devise={(k.c?.devise ?? "CDF") as Devise} />}
+          {cp === "compte" && ctx && <ChampsLignes g={g} ctx={ctx} devise={(k.c?.devise ?? "CDF") as Devise} debite={f.type === "virement"} />}
         </fieldset>
         <PartiesVirement valeur={parties} maj={setParties} recu={bancaire && f.type === "virement"} sortant={bancaire && f.type === "prelevement"} />
         <div className="actions-onglets">
@@ -110,6 +111,7 @@ export function VirementPrelevement() {
         <Textes sources={["Manuel Microfina++, p. 61 (Virement prélèvement, contrepartie bancaire) et p. 134 (onglet Virement/Prélèvement, autre compte) ; plan d'allègement, point 7.3",
           "Prélèvement : sur le solde disponible du compte, sur l'ordre du client (Code civil, livre III, art. 185, 2° ; loi 11/020, art. 48)",
           "Donneur d'ordre et bénéficiaire d'un virement entre institutions : loi 22/068, art. 57 et 61",
+          "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (choix du porteur du 04/12/2026)",
           "Instr. BCC 40, art. 13 : un bordereau à tout client qui a bénéficié d'un service financier (bouton Imprimer)"]} />
       </Formulaire>
       <Recherche ouverte={recherche} fermer={() => setRecherche(false)} choisir={k.choisir} />

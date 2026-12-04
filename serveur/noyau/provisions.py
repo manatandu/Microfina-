@@ -11,7 +11,10 @@ Montant prêt, Date déblocage, Capital Restant…). Le manuel n'a pas de texte 
 - Radier par anticipation : seulement un crédit irrécupérable, et seulement au 31 décembre, clôture du bilan (Instr. BCC 003, art. 9 et 10 ; CR-18) ;
   irrécupérable : plus de 12 mois de retard, quelle que soit sa classe (prorogé, contentieux compris : leur degré porte le retard) ; perte 6910 (couverte par la provision) et 6911 (le reste), reprise de la provision ; suivi en hors bilan : 0612 contre 096 (PCCI, hors bilan, 06 et 096).
 - Société de microfinance, entreprise de microcrédit : la radiation du crédit d'une personne apparentée demande l'autorisation préalable de la BCC, dont la
-  référence est gardée (Instr. BCC 51, art. 2 et 14 ; registre T335)."""
+  référence est gardée (Instr. BCC 51, art. 2 et 14 ; registre T335).
+- Décision de la BCC sur un crédit (Instr. BCC 003, art. 13, al. 2 ; choix du porteur du 04/12/2026, q11) : sa référence et la provision imposée ; la
+  provision ne descend plus sous ce montant, dans la limite du capital restant ; un crédit sain qui la porte la tient au compte 389 « Autres provisions »
+  (PCCI, compte 38) ; avec la référence, le passage en perte accepte le crédit à toute date et quelle que soit sa classe."""
 import uuid
 from datetime import date
 
@@ -23,6 +26,16 @@ from .remboursements import etat
 from .services import est_coopec, exiger, journee_courante, nouvelle_piece, poster, titulaire
 
 PROVISION = {2: "3800", 3: "3801", 4: "3802", 5: "3803", 6: "3804", 7: "3804"}      # PCCI 380, par tranche de retard
+
+
+def compte_provision(degre: int | None) -> str:
+    """Compte 380 de la tranche ; 389 pour la provision imposée par la BCC sur un crédit sain (Instr. BCC 003, art. 13, al. 2 ; PCCI, compte 38)"""
+    return PROVISION.get(degre, "389")
+
+
+def requise(l: dict, imposee: int) -> int:
+    """La provision de la tranche, jamais sous celle que la BCC impose, dans la limite du capital restant (Instr. BCC 003, art. 12 et 13, al. 2)"""
+    return max(l["capital_restant"] * taux(cible(l)) // 100, min(imposee or 0, l["capital_restant"]))
 
 
 def taux(degre: int) -> int:
@@ -68,7 +81,8 @@ def charger(u, p) -> list[dict]:
     from .cloison import clause
     ag, pa = clause(u, "(select t.agence_id from tiers t where t.id = l.tiers_id)")      # les crédits de ses membres (registres T213 et T230)
     coopec = est_coopec(u)                                                                # Instr. BCC 51, art. 2 : sociétés de microfinance, entreprises de microcrédit
-    for l in lignes(f"""select l.*, c.numero, c.debloque_le, c.provision, c.statut, coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom,
+    for l in lignes(f"""select l.*, c.numero, c.debloque_le, c.provision, c.statut, c.decision_bcc_ref, c.provision_imposee,
+                               coalesce(p.nom, m.raison_sociale) as nom, p.postnom, p.prenom,
                                (select t.apparente from tiers t where t.id = l.tiers_id) as lien
                         from balance_agee_ligne l join credit c on c.id = l.credit_id
                         left join tiers_personne p on p.tiers_id = l.tiers_id left join tiers_morale m on m.tiers_id = l.tiers_id
@@ -78,8 +92,9 @@ def charger(u, p) -> list[dict]:
                     "devise": l["devise"],
                     "dateDeblocage": l["debloque_le"].isoformat(), "capitalRestant": l["capital_restant"], "joursRetard": l["jours_retard"],
                     "degre": DEGRES[g - 1]["libelle"] + (" (assimilé)" if l["assimile"] else ""), "tranche": g - 1, "taux": taux(g),
-                    "provisionRequise": l["capital_restant"] * taux(g) // 100, "provision": l["provision"], "statut": l["statut"],
-                    "irrecuperable": l["degre"] == len(DEGRES), "apparente": not coopec and l["lien"] is not None})
+                    "provisionRequise": requise(l, l["provision_imposee"]), "provision": l["provision"], "statut": l["statut"],
+                    "irrecuperable": l["degre"] == len(DEGRES), "apparente": not coopec and l["lien"] is not None,
+                    "decisionBcc": l["decision_bcc_ref"] or "", "provisionImposee": l["provision_imposee"]})
     return out
 
 
@@ -98,7 +113,7 @@ def provisionner_un(u, c: dict, l: dict | None, d: date, j: date) -> bool:
     g_av, p_av = c["degre_comptable"], c["provision"]
     g = cible(l) if l else 1
     capital = l["capital_restant"] if l else 0
-    p = capital * taux(g) // 100
+    p = requise(l, c["provision_imposee"]) if l else 0              # Instr. BCC 003, art. 13, al. 2 : jamais sous la provision imposée
     gp_av = c["degre_provision"]
     lg: list[dict] = []
     k = f"credit:{c['id']}"
@@ -106,8 +121,8 @@ def provisionner_un(u, c: dict, l: dict | None, d: date, j: date) -> bool:
         de, vers = comptes_credit(c, g_av)["capital"], comptes_credit(c, g)["capital"]
         if de != vers:
             lg += [{"compte": vers, "contrat": k, "sens": "D", "devise": dv, "montant": capital}, {"compte": de, "contrat": k, "sens": "C", "devise": dv, "montant": capital}]
-    cp_av = PROVISION.get(gp_av) if p_av else None
-    cp = PROVISION.get(g) if p else None
+    cp_av = compte_provision(gp_av) if p_av else None
+    cp = compte_provision(g) if p else None
     if p_av and cp and cp_av != cp:                                    # la provision suit la tranche
         m = min(p_av, p)
         lg += [{"compte": cp_av, "contrat": k, "sens": "D", "devise": dv, "montant": m}, {"compte": cp, "contrat": k, "sens": "C", "devise": dv, "montant": m}]
@@ -256,10 +271,13 @@ def radier(u, p) -> dict:
     p = p if isinstance(p, dict) else {}
     d = date_operation(u, p.get("date"))
     j = jour(u)
-    if (d.month, d.day) != (12, 31):
+    ids = [int(x) for x in (p.get("credits") or []) if isinstance(x, int) and not isinstance(x, bool)]
+    # Décision de la BCC (Instr. BCC 003, art. 13, al. 2 ; q11) : le crédit qui la porte passe en perte à toute date et quelle que soit sa classe
+    bcc = {r["id"]: r["decision_bcc_ref"] for r in lignes("select id, decision_bcc_ref from credit where institution_id = %s and id = any(%s) and decision_bcc_ref is not null",
+                                                          (u["institution_id"], ids))} if ids else {}
+    if (d.month, d.day) != (12, 31) and (not ids or any(i not in bcc for i in ids)):
         raise ErreurMetier("Radiation : seulement à la clôture du bilan, au 31 décembre (Instr. BCC 003, art. 10).")
     b = balance(u, d)
-    ids = [int(x) for x in (p.get("credits") or []) if isinstance(x, int) and not isinstance(x, bool)]
     if not ids:
         raise ErreurMetier("Cocher au moins un crédit.")
     par_credit = {l["credit_id"]: l for l in lignes("select * from balance_agee_ligne where balance_id = %s", (b,))}
@@ -269,11 +287,11 @@ def radier(u, p) -> dict:
         l = par_credit.get(i)
         if not l:
             raise ErreurMetier("Crédit absent de la balance âgée de cette date.")
-        if l["degre"] != len(DEGRES):                                 # plus de 12 mois de retard, prorogé et contentieux compris (art. 9)
+        if l["degre"] != len(DEGRES) and i not in bcc:                # plus de 12 mois de retard, prorogé et contentieux compris (art. 9)
             n = valeur("select numero from credit where id = %s", (i,))
             raise ErreurMetier(f"Crédit {n} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).")
         # Société de microfinance, entreprise de microcrédit : autorisation préalable de la BCC pour la radiation du crédit d'un apparenté (Instr. BCC 51, art. 14)
-        refs[i] = str(aut.get(str(i)) or "").strip() or None
+        refs[i] = str(aut.get(str(i)) or "").strip() or bcc.get(i)
         if not coopec and not refs[i] and valeur("select t.apparente from credit c join tiers t on t.id = c.tiers_id where c.id = %s", (i,)):
             n = valeur("select numero from credit where id = %s", (i,))
             raise ErreurMetier(f"Crédit {n} : personne apparentée, référence de l'autorisation préalable de la Banque Centrale du Congo pour la radiation "
@@ -289,7 +307,7 @@ def radier(u, p) -> dict:
             lg.append({"compte": "6911", "contrat": k, "sens": "D", "devise": dv, "montant": r - pv})
         lg.append({"compte": cap, "contrat": k, "sens": "C", "devise": dv, "montant": r})
         if pv:
-            lg += [{"compte": PROVISION[c["degre_provision"]], "contrat": k, "sens": "D", "devise": dv, "montant": pv},
+            lg += [{"compte": compte_provision(c["degre_provision"]), "contrat": k, "sens": "D", "devise": dv, "montant": pv},
                    {"compte": "7902", "contrat": k, "sens": "C", "devise": dv, "montant": pv}]
         lg += [{"compte": "0612", "contrat": k, "sens": "D", "devise": dv, "montant": r}, {"compte": "096", "contrat": k, "sens": "C", "devise": dv, "montant": r}]
         eid = poster(u, journal="OD", journee_id=journee_courante(u)["id"], libelle=f"Passage en perte du crédit {c['numero']}", piece=nouvelle_piece(u, "OD", j),
@@ -299,6 +317,30 @@ def radier(u, p) -> dict:
                     capital_restant, ecriture_id, par, autorisation_bcc_ref) values (%s, %s, %s, 'radiation', %s, %s, %s, 0, %s, %s, %s, %s)""",
                  (u["institution_id"], i, d, c["degre_comptable"], c["degre_comptable"], pv, r, eid, u["id"], refs[i]))
     return {"credits": len(ids), "lignes": charger(u, {"date": d.isoformat()})}
+
+
+def decision_bcc(u, p) -> dict:
+    """Décision de la BCC sur le crédit choisi : référence et provision imposée (Instr. BCC 003, art. 13, al. 2 ; choix du porteur du 04/12/2026, q11)"""
+    exiger(u)
+    p = p if isinstance(p, dict) else {}
+    d = date_operation(u, p.get("date"))
+    balance(u, d)
+    cid = p.get("credit")
+    x = next((x for x in charger(u, {"date": d.isoformat()}) if isinstance(cid, int) and x["id"] == cid), None)   # crédits de la balance, cloisonnés
+    if not x:
+        raise ErreurMetier("Crédit absent de la balance âgée de cette date.")
+    if x["statut"] == "passe_en_perte":
+        raise ErreurMetier(f"Crédit {x['numero']} : déjà passé en perte.")
+    ref = p["reference"].strip() if isinstance(p.get("reference"), str) else ""
+    if not ref:
+        raise ErreurMetier("À remplir : Référence de la décision.")
+    m = p.get("provision")
+    if not isinstance(m, int) or isinstance(m, bool) or m < 0:
+        raise ErreurMetier("À remplir : Provision imposée.")
+    if m > x["capitalRestant"]:
+        raise ErreurMetier("Provision imposée : au plus le capital restant dû.")
+    executer("update credit set decision_bcc_ref = %s, provision_imposee = %s where id = %s", (ref, m, cid))
+    return {"lignes": charger(u, {"date": d.isoformat()})}
 
 
 def reste_radie(c: dict) -> int:

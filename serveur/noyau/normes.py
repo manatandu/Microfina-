@@ -119,7 +119,9 @@ def calculer(profil: str, s: dict, resultat: int, connexes_n: int, produits_n1: 
     stables = fpp + c(s, "34") + c(s, "35") + c(s, "16") - c(s, "1622")
     emplois = d(s, "2") + d(s, "30", "31") + d(s, "39", "38")
     out.append(ligne("ressources", "Ressources stables / emplois stables", "Instr. BCC 002, art. 31 à 33" + (" ; loi 002/2002, art. 59, 2°" if coopec else ""), stables, emplois, 100, "min"))
-    immobilisations = d(s, "2") - d(s, "251") - d(s, "255") - d(s, "20")
+    # Choix du porteur (04/12/2026, q10) : seul le sous-compte 2510, réservé aux participations dans des établissements de crédit ou institutions
+    # financières, est retranché, ici comme des fonds propres (art. 8, B) et des actifs pondérés ; l'art. 34 et l'Instr. BCC 005, art. 2, écrivent 251
+    immobilisations = d(s, "2") - d(s, "2510") - d(s, "255") - d(s, "20")
     # jugé sur les montants : des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 005, art. 3 et 4 ; T323)
     out.append(sur_les_montants(ligne("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36", immobilisations, fpp, 50, "max")))
     out.append(ligne("connexes", "Produits des opérations connexes / produits de l'année précédente", "Instr. BCC 002, art. 39", connexes_n, produits_n1, 20, "max"))

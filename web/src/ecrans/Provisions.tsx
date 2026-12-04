@@ -1,5 +1,6 @@
 // S98 et S99 : Crédit > Balance âgée et provisions (manuel Microfina++, p. 120 et 121 ; plan d'allègement, point 6.13). Registre S98-1 à S99-7, CR-16 à CR-18 ;
-// Instr. BCC 003, art. 6, 9, 10, 12 et 13 ; PCCI, comptes 38, 39, 690, 691, 790 et hors bilan 06.
+// Instr. BCC 003, art. 6, 9, 10, 12 et 13 ; PCCI, comptes 38, 39, 690, 691, 790 et hors bilan 06. Décision de la BCC sur un crédit (art. 13, al. 2 ;
+// choix du porteur du 04/12/2026, q11).
 import { useState } from "react";
 import { api } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
@@ -20,10 +21,13 @@ export default function Provisions() {
   const [etat, setEtat] = useState<Etat | null>(null);
   const [boite, setBoite] = useState<Boite | null>(null);
   const [aut, setAut] = useState<Record<number, string>>({});
+  const [choisi, setChoisi] = useState<number | null>(null);
+  const [dec, setDec] = useState({ reference: "", provision: "" });
   if (j === undefined) return <Chargement />;
   const d = date ?? j?.date ?? "";
   const erreur = (x: unknown) => setBoite({ type: "erreur", message: message(x) });
   const relire = async () => { setL(await api.provisions.charger(d)); setEtat(await api.finPeriode.etatProvisions({ date: d })); };
+  const choisir = (x: Ligne) => { setChoisi(x.id); setDec({ reference: x.decisionBcc, provision: x.provisionImposee ? String(x.provisionImposee) : "" }); };
   async function calculer() {
     try { await api.balanceAgee.lancer({ date: d }); await relire(); } catch (x) { erreur(x); }
   }
@@ -35,11 +39,12 @@ export default function Provisions() {
   const lignes = l ?? [];
   const perte = lignes.filter((x) => x.irrecuperable).map((x) => x.id);
   const apparentes = lignes.filter((x) => x.irrecuperable && x.apparente);   // Instr. BCC 51, art. 14
+  const c = lignes.find((x) => x.id === choisi && x.statut !== "passe_en_perte") ?? null;
   return (
     <>
       <section className="bloc pile" aria-label="Balance âgée et provisions">
         <div className="ligne-champ">
-          <ChampDate libelle="Calculer la balance âgée au : *" valeur={d} onChange={(x) => { setDate(x); setL(null); setEtat(null); }} requis />
+          <ChampDate libelle="Calculer la balance âgée au : *" valeur={d} onChange={(x) => { setDate(x); setL(null); setEtat(null); setChoisi(null); }} requis />
           <button className="bouton" type="button" onClick={calculer}>Calculer</button>
         </div>
         {l && <>
@@ -49,12 +54,23 @@ export default function Provisions() {
               <th scope="col" className="num">Provision requise</th><th scope="col" className="num">Provision constituée</th></tr>
               <LigneFiltres titres={["N° crédit", "Client", null, null, null, null, null, null, null, null]} /></thead>
             <tbody>{v.length === 0 && <tr><td colSpan={10}>Aucune ligne.</td></tr>}
-              {v.map((x) => <tr key={x.id}><td className="code">{x.numero}</td><td>{x.client}</td><td className="num chiffres">{montant(x.montant, x.devise as Devise)}</td><td className="chiffres">{fr(x.dateDeblocage)}</td>
+              {v.map((x) => <tr key={x.id} className="ligne-choix" tabIndex={0} aria-selected={x.id === choisi} onClick={() => choisir(x)}
+                onKeyDown={(e) => { if (e.key === "Enter") choisir(x); }}><td className="code">{x.numero}</td><td>{x.client}</td><td className="num chiffres">{montant(x.montant, x.devise as Devise)}</td><td className="chiffres">{fr(x.dateDeblocage)}</td>
                 <td className="num chiffres">{montant(x.capitalRestant, x.devise as Devise)}</td><td className="num chiffres">{x.joursRetard}</td><td><span className="puce" data-tranche={x.tranche}>{x.degre}</span></td>
                 <td className="num chiffres">{x.taux} %</td><td className="num chiffres">{montant(x.provisionRequise, x.devise as Devise)}</td>
                 <td className="num chiffres">{montant(x.provision, x.devise as Devise)}</td></tr>)}</tbody>
           </table></div>)}</Paginee>
           {etat && <TableProvisions r={etat} />}
+          {c && <fieldset className="pile cadre-champs champs-a-gauche"><legend>Décision de la BCC, crédit {c.numero}</legend>
+            <Champ libelle="Référence de la décision : *">{(p) => <input {...p} className="saisie" autoComplete="off" value={dec.reference} onChange={(e) => setDec({ ...dec, reference: e.target.value })} />}</Champ>
+            <Champ libelle="Provision imposée : *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" value={dec.provision} onChange={(e) => setDec({ ...dec, provision: e.target.value })} />}</Champ>
+            <div className="actions-onglets">
+              <button className="bouton" type="button" onClick={() => agir("Voulez-vous vraiment enregistrer la décision de la BCC ?",
+                () => api.provisions.decisionBcc({ date: d, credit: c.id, reference: dec.reference, provision: dec.provision.trim() ? lireMontant(dec.provision) : null }))}>Enregistrer</button>
+              <button className="bouton secondaire" type="button" disabled={!c.decisionBcc}
+                onClick={() => agir("Voulez-vous vraiment passer ce crédit en perte ?", () => api.provisions.radier({ date: d, credits: [c.id] }))}>Passer en perte</button>
+            </div>
+          </fieldset>}
           {apparentes.map((x) => <Champ key={x.id} libelle={`Autorisation de la BCC pour la radiation, crédit ${x.numero} (personne apparentée)`}>{(p) =>
             <input {...p} className="saisie" autoComplete="off" value={aut[x.id] ?? ""} onChange={(e) => setAut({ ...aut, [x.id]: e.target.value })} />}</Champ>)}
           <div className="actions-onglets">
@@ -69,6 +85,7 @@ export default function Provisions() {
         <Textes sources={["Manuel Microfina++, p. 120 (génération de balance âgée) et p. 121 (déclassement et provisionnement) ; plan d'allègement, point 6.13 : un écran",
           "Registre CR-21b, CR-19 : avant de provisionner un crédit en retard, son dépôt nanti paie l'échu par compensation (loi 11/020, art. 48) ; intérêts non réglés d'un crédit litigieux en hors bilan, 0630 contre 096 (Instr. BCC 003, art. 11)",
           "Registre S99-1 à S99-6 : capital déclassé au compte 390 de la tranche ; provision au compte 380, dotation 6902, reprise 7902 ; passage en perte d'un irrécupérable au 31 décembre seulement, perte 6910 (6911 au-delà de la provision), hors bilan 0612 contre 096",
+          "Instr. BCC 003, art. 13, al. 2 : provision ou passage en perte imposé par la BCC sur un crédit, avec la référence de sa décision (choix du porteur du 04/12/2026)",
           "Instr. BCC 003, art. 2 à 10, 12 et 14 : classement des crédits ; irrécupérable au-delà de 12 mois, passé en perte à la clôture du bilan au 31 décembre ; provisions mensuelles 5, 25, 50, 75 et 100 % du capital restant dû",
           "Instr. BCC 003, art. 7, al. 2 ; PCCI, fiche du compte 33 : le compte courant débiteur sans versement depuis plus de 30 jours est un crédit douteux (registre T84, T86)"]} />
       </section>

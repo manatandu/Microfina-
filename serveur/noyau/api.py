@@ -793,6 +793,12 @@ def provisions_radier(request, corps: dict = Body(...)):
     return pv.radier(u(request), corps)
 
 
+@api.post("/credit/provisions/decision-bcc")
+def provisions_decision_bcc(request, corps: dict = Body(...)):
+    from . import provisions as pv
+    return pv.decision_bcc(u(request), corps)
+
+
 # ---------- S100 : engagement par signature (p. 121) ----------
 @api.get("/credit/engagements")
 def engagements_lister(request):

@@ -1950,6 +1950,7 @@ export interface SaisieOperationBanque {
   donneurOrdre?: Partial<DonneurOrdre>; beneficiaire?: Partial<BeneficiaireVirement>;   // A12
   ordreClient?: string;   // plan d'allègement, point 7.3
   decisionConseil?: string;   // Instr. BCC 007, art. 17 (choix q22)
+  autorisationBcc?: string;   // q27 : compte 251 au débit
 }
 /** Plan d'allègement, point 7.3 : un prélèvement sur le compte d'un client se fait sur son ordre (référence de l'ordre écrit ou de la clause du contrat).
  *  Code civil, livre III, art. 185, 2° ; loi 11/020, art. 48 ; registre T71. Comme noyau/virements.py (ordre_du_client). */
@@ -2275,8 +2276,9 @@ function enregistrerOperationBanque(d: SaisieOperationBanque, client: boolean): 
       if (tb && !(E.budget["types_budget"] ?? []).some((x) => x.id === tb && x.actif)) throw new ErreurMetier("Type budget inconnu.");
       if (lb && !(E.budget["lignes"] ?? []).some((x) => x.id === lb && x.actif)) throw new ErreurMetier("Ligne budgétaire inconnue.");
       const decision = d.type === "decaissement" ? decisionPlacement([compte], d.decisionConseil) : undefined;   // Instr. BCC 007, art. 17 (choix q22)
+      const aut = autorisationParticipation(d, d.type === "decaissement" ? [compte] : []);   // q27 : Instr. BCC 41, art. 5 et 62
       Object.assign(o, { compte, libelle: d.libelle?.trim() || TYPES_OPERATION_BANQUE[d.type], cheque: d.type === "decaissement" ? d.cheque?.trim() ?? "" : "", typeBudgetId: tb, ligneBudgetId: lb,
-        decisionConseil: decision ?? "" });
+        decisionConseil: decision ?? "", ...(aut ? { autorisationBcc: aut } : {}) });
     } else if (client) {                                     // S53 (p. 61)
       const c = E.comptes.find((x) => x.id === d.compteDepotId);
       if (!c) throw new ErreurMetier("À remplir : N° Compte du client.");
@@ -4963,6 +4965,10 @@ const COMPTE_PROVISION: Record<number, string> = { 2: "3800", 3: "3801", 4: "380
 const tauxProvision = (g: number) => (g > 1 ? Number(fixeCredit("degres")[g - 1]!.taux) : 0);
 type LigneBalanceAgee = BalanceAgee["lignes"][number];
 const degreCible = (l: LigneBalanceAgee) => (l.assimile ? 2 : l.degre);
+// Décision de la BCC (Instr. BCC 003, art. 13, al. 2 ; choix du porteur du 04/12/2026, q11) : jamais sous la provision imposée, dans la limite du capital
+// restant ; un crédit sain la tient au compte 389 « Autres provisions » (PCCI, compte 38). Comme provisions.requise et compte_provision du serveur
+const compteProvision = (g: number | null | undefined) => COMPTE_PROVISION[g ?? 0] ?? "389";
+const provisionRequise = (l: LigneBalanceAgee, imposee = 0) => Math.max(Math.floor(l.capitalRestant * tauxProvision(degreCible(l)) / 100), Math.min(imposee, l.capitalRestant));
 const frDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 function dateProvision(d?: string) {
   if (!d) throw new ErreurMetier("Date Opération : obligatoire.");
@@ -4979,10 +4985,10 @@ function provisionnerUn(c: CreditPret, l: LigneBalanceAgee | undefined, d: strin
   if (c.provisionneLe && c.provisionneLe > d) throw new ErreurMetier(`Crédit ${c.numero} : déjà provisionné au ${frDate(c.provisionneLe)} ; choisir une date égale ou postérieure.`);
   if (E.remboursementsCredit.some((r) => r.creditId === c.id && r.date > d)) throw new ErreurMetier(`Crédit ${c.numero} : remboursé après le ${frDate(d)} ; lancer la balance âgée à une date plus récente.`);
   const dv = c.devise, gAv = c.degreComptable ?? 1, pAv = c.provision ?? 0, g = l ? degreCible(l) : 1, capital = l ? l.capitalRestant : 0;
-  const p = Math.floor(capital * tauxProvision(g) / 100), k = `credit:${c.id}`, lg: Ligne[] = [];
+  const p = l ? provisionRequise(l, c.provisionImposee) : 0, k = `credit:${c.id}`, lg: Ligne[] = [];
   const mv = (de: string, vers: string, m: number) => { lg.push({ compte: de, contrat: k, sens: "D", devise: dv, montant: m, montantCdf: cdf(m, dv) }, { compte: vers, contrat: k, sens: "C", devise: dv, montant: m, montantCdf: cdf(m, dv) }); };
   if (l && g !== gAv && capital) { const de = comptesCredit(c, gAv).capital, vers = comptesCredit(c, g).capital; if (de !== vers) mv(vers, de, capital); }
-  const cpAv = pAv ? COMPTE_PROVISION[c.degreProvision ?? 0] : undefined, cp = p ? COMPTE_PROVISION[g] : undefined;
+  const cpAv = pAv ? compteProvision(c.degreProvision) : undefined, cp = p ? compteProvision(g) : undefined;
   if (pAv && cp && cpAv !== cp) mv(cpAv!, cp, Math.min(pAv, p));
   if (p > pAv) mv("6902", cp!, p - pAv);
   else if (p < pAv) mv(cpAv!, "7902", pAv - p);
@@ -5055,8 +5061,9 @@ const provisions = {
       const g = degreCible(l);
       return { id: c.id, numero: c.numero, client: titulaire(E.tiers.find((t) => t.id === c.tiersId)!), montant: c.montant, devise: c.devise, dateDeblocage: c.debloqueLe,
         capitalRestant: l.capitalRestant, joursRetard: l.joursRetard, degre: String(fixeCredit("degres")[g - 1]!.libelle) + (l.assimile ? " (assimilé)" : ""), tranche: g - 1, taux: tauxProvision(g),
-        provisionRequise: Math.floor(l.capitalRestant * tauxProvision(g) / 100), provision: c.provision ?? 0, statut: c.statut, irrecuperable: l.degre === fixeCredit("degres").length,
-        apparente: !estCoopec() && !!E.tiers.find((t) => t.id === c.tiersId)?.apparente };   // Instr. BCC 51, art. 2 et 14, comme le serveur
+        provisionRequise: provisionRequise(l, c.provisionImposee), provision: c.provision ?? 0, statut: c.statut, irrecuperable: l.degre === fixeCredit("degres").length,
+        apparente: !estCoopec() && !!E.tiers.find((t) => t.id === c.tiersId)?.apparente,   // Instr. BCC 51, art. 2 et 14, comme le serveur
+        decisionBcc: c.decisionBcc ?? "", provisionImposee: c.provisionImposee ?? 0 };
     });
   },
   provisionner(p: { date?: string; credits?: unknown[] }, tout = false) {
@@ -5081,14 +5088,17 @@ const provisions = {
   tout(p: { date?: string }) { return provisions.provisionner(p, true); },
   radier(p: { date?: string; credits?: unknown[]; autorisationsBcc?: Record<string, string> }) {
     const u = exiger(), d = dateProvision(p.date);
-    if (d.slice(5) !== "12-31") throw new ErreurMetier("Radiation : seulement à la clôture du bilan, au 31 décembre (Instr. BCC 003, art. 10).");
+    // Décision de la BCC (Instr. BCC 003, art. 13, al. 2 ; q11) : le crédit qui la porte passe en perte à toute date et quelle que soit sa classe
+    const bcc = (i: number) => E.credits.find((x) => x.id === i)?.decisionBcc ?? "";
+    const coches = Array.isArray(p.credits) ? p.credits.filter((x): x is number => typeof x === "number") : [];
+    if (d.slice(5) !== "12-31" && (!coches.length || coches.some((i) => !bcc(i)))) throw new ErreurMetier("Radiation : seulement à la clôture du bilan, au 31 décembre (Instr. BCC 003, art. 10).");
     const b = balanceDe(d), ids = idsCoches(p), par = new Map(b.lignes.map((l) => [l.creditId, l]));
     const aut = p.autorisationsBcc && typeof p.autorisationsBcc === "object" ? p.autorisationsBcc : {};
-    const refBcc = (i: number) => { const v = aut[String(i)]; return typeof v === "string" ? v.trim() : ""; };
+    const refBcc = (i: number) => { const v = aut[String(i)]; return (typeof v === "string" ? v.trim() : "") || bcc(i); };
     for (const i of ids) {
       const l = par.get(i);
       if (!l) throw new ErreurMetier("Crédit absent de la balance âgée de cette date.");
-      if (l.degre !== fixeCredit("degres").length) throw new ErreurMetier(`Crédit ${E.credits.find((x) => x.id === i)!.numero} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).`);
+      if (l.degre !== fixeCredit("degres").length && !bcc(i)) throw new ErreurMetier(`Crédit ${E.credits.find((x) => x.id === i)!.numero} : seul un crédit irrécupérable (plus de 12 mois de retard) passe en perte (Instr. BCC 003, art. 9 et 10).`);
       // société de microfinance, entreprise de microcrédit : autorisation préalable de la BCC pour la radiation du crédit d'un apparenté (Instr. BCC 51, art. 14)
       const c = E.credits.find((x) => x.id === i)!, ref = refBcc(i);
       if (!estCoopec() && !ref && E.tiers.find((t) => t.id === c.tiersId)?.apparente)
@@ -5100,7 +5110,7 @@ const provisions = {
       const dv = c.devise, k = `credit:${i}`, r = l.capitalRestant, pv = c.provision ?? 0, lg: Ligne[] = [];
       const ln = (compte: string, sens: "D" | "C", m: number) => { if (m) lg.push({ compte, contrat: k, sens, devise: dv, montant: m, montantCdf: cdf(m, dv) }); };
       ln("6910", "D", Math.min(pv, r)); ln("6911", "D", r - Math.min(pv, r)); ln(comptesCredit(c, c.degreComptable ?? 1).capital, "C", r);
-      if (pv) { ln(COMPTE_PROVISION[c.degreProvision ?? 7]!, "D", pv); ln("7902", "C", pv); }
+      if (pv) { ln(compteProvision(c.degreProvision), "D", pv); ln("7902", "C", pv); }
       ln("0612", "D", r); ln("096", "C", r);
       const e = poster({ evenement: "radiation_credit", journal: "OD", journeeId: jourDeblocage().id, libelle: `Passage en perte du crédit ${c.numero}`, piece: piece("OD"), saisiPar: u.id, validePar: u.id, lignes: lg });
       E.provisionsCredit.push({ id: prochain(E.provisionsCredit), creditId: i, date: d, nature: "radiation", degreAvant: c.degreComptable ?? 1, degreApres: c.degreComptable ?? 1,
@@ -5109,6 +5119,22 @@ const provisions = {
     }
     enregistrer();
     return { credits: ids.length, lignes: provisions.charger(d) };
+  },
+  /** Décision de la BCC sur le crédit choisi : référence et provision imposée (Instr. BCC 003, art. 13, al. 2 ; q11). Comme provisions.decision_bcc */
+  decisionBcc(p: { date?: string; credit?: unknown; reference?: unknown; provision?: unknown }) {
+    exiger();
+    const d = dateProvision(p.date); balanceDe(d);
+    const x = provisions.charger(d).find((y) => typeof p.credit === "number" && y.id === p.credit);
+    if (!x) throw new ErreurMetier("Crédit absent de la balance âgée de cette date.");
+    if (x.statut === "passe_en_perte") throw new ErreurMetier(`Crédit ${x.numero} : déjà passé en perte.`);
+    const ref = typeof p.reference === "string" ? p.reference.trim() : "";
+    if (!ref) throw new ErreurMetier("À remplir : Référence de la décision.");
+    const m = p.provision;
+    if (typeof m !== "number" || !Number.isInteger(m) || m < 0) throw new ErreurMetier("À remplir : Provision imposée.");
+    if (m > x.capitalRestant) throw new ErreurMetier("Provision imposée : au plus le capital restant dû.");
+    Object.assign(E.credits.find((c) => c.id === x.id)!, { decisionBcc: ref, provisionImposee: m });
+    enregistrer();
+    return { lignes: provisions.charger(d) };
   },
 };
 
@@ -8603,17 +8629,29 @@ function nouvelleOc(u: Utilisateur, cle: string, type: OperationCompta["type"], 
 }
 const dejaOc = (cle: string) => { const o = E.operationsCompta.find((x) => x.cle === cle); return o ? vueOc(o) : null; };
 function cleOc(c: unknown) { const x = texteOc(c); if (!x) throw new ErreurMetier("Clé d'opération invalide."); return x; }
-/** Cadre « Comptabilite » : Compte, Libelle, Montant ; plusieurs lignes quand la case multiligne est cochée */
-function lignesComptaOc(d: { lignes?: unknown; multiligne?: unknown }): LigneOc[] {
+// Choix du porteur (04/12/2026, q27) : débiter un compte 251 « Titres de participation » (PCCI, classe 2, compte 25) demande l'autorisation préalable de la
+// BCC (Instr. BCC 41, art. 5, 9e tiret, et art. 62 ; Instr. BCC 53, art. 38 et 41) : sa référence, sinon refus. Comme operations_compta.autorisation_participation
+export const PARTICIPATIONS = "251";
+function autorisationParticipation(d: { autorisationBcc?: unknown }, debites: string[]) {
+  if (!debites.some((c) => c.startsWith(PARTICIPATIONS))) return "";
+  const ref = texteOc(d.autorisationBcc);
+  if (!ref) throw new ErreurMetier("À remplir : Autorisation de la BCC (compte 251 au débit).");
+  return ref;
+}
+/** Cadre « Comptabilite » : Compte, Libelle, Montant ; plusieurs lignes quand la case multiligne est cochée. debite : les lignes du plan sont débitées */
+function lignesComptaOc(d: { lignes?: unknown; multiligne?: unknown; autorisationBcc?: unknown }, debite = false): LigneOc[] {
   const brut = Array.isArray(d.lignes) ? (d.lignes as Record<string, unknown>[]) : [];
   if (!brut.length) throw new ErreurMetier("À remplir : Compte, Libellé et Montant.");
   if (brut.length > 1 && !d.multiligne) throw new ErreurMetier("Plusieurs lignes : cocher la case multiligne.");
-  return brut.map((x) => {
+  const out: LigneOc[] = brut.map((x) => {
     const compte = compteLibre(x.compte, "Compte"), libelle = texteOc(x.libelle), m = entierOc(x.montant);
     if (!libelle) throw new ErreurMetier("À remplir : Libellé.");
     if (!m || m <= 0) throw new ErreurMetier("Montant : un montant supérieur à zéro.");
     return { compte, libelle, montant: m };
   });
+  const aut = autorisationParticipation(d, debite ? out.map((x) => x.compte!) : []);
+  if (aut) for (const x of out) if (x.compte!.startsWith(PARTICIPATIONS)) x.autorisationBcc = aut;
+  return out;
 }
 type LigneGl = { compte: string; sens: "D" | "C"; devise: Devise; montant: number; contrat?: string; budget?: number };
 const ligneDepotOc = (cid: number, sens: "D" | "C", devise: Devise, montant: number): LigneGl => { const k = E.comptes.find((x) => x.id === cid)!; return { compte: k.pcci, sens, devise, montant, contrat: `depot:${k.id}` }; };
@@ -8682,7 +8720,7 @@ const operationsCompta = {
   },
   /** S109, bouton Ajouter : une ligne de plus dans la transaction. Jour, Réf. Pièce et Libellé d'en-tête sont ceux de la première ligne (registre S109-3). */
   ecritureAjouter(d: { journalId: number; periode: string; id?: number | null; jour?: number | null; reference?: string; libelle: string; compte: string; debit?: number | null; credit?: number | null;
-    auxiliaireId?: number | null; typeBudgetId?: number | null; ligneBudgetId?: number | null; decisionConseil?: string }) {
+    auxiliaireId?: number | null; typeBudgetId?: number | null; ligneBudgetId?: number | null; decisionConseil?: string; autorisationBcc?: string }) {
     const u = exiger(); const { j, annee, mois, periode } = journalPeriodeOc(d);
     let o = d.id ? E.operationsCompta.find((x) => x.id === d.id && x.type === "ecriture" && x.saisiPar === u.id) : brouillonOc(u.id, j.id, periode);
     if (o && !["brouillon", "saisie"].includes(o.statut)) throw new ErreurMetier("Cette écriture est déjà visée : elle ne se modifie plus (PCCI § 3.4).");
@@ -8691,6 +8729,7 @@ const operationsCompta = {
     if (!libelle) throw new ErreurMetier("À remplir : Libellé.");
     const compte = compteLibre(d.compte, "Compte"), debit = entierOc(d.debit) ?? 0, credit = entierOc(d.credit) ?? 0;
     if (debit < 0 || credit < 0 || (debit > 0) === (credit > 0)) throw new ErreurMetier("Débit ou Crédit : un seul des deux, supérieur à zéro.");
+    const aut = autorisationParticipation(d, debit ? [compte] : []);   // q27 : Instr. BCC 41, art. 5 et 62
     const aux = entierOc(d.auxiliaireId);
     if (aux && !valeursRef("tiers", "tiers").some((x) => x.id === aux)) throw new ErreurMetier("Compte auxiliaire inconnu (Comptabilité > Plan des tiers).");
     const { tb, lb } = budgetOc(d);
@@ -8705,7 +8744,7 @@ const operationsCompta = {
       E.operationsCompta.push(o);
     }
     o.lignes.push({ rang: o.lignes.reduce((m, x) => Math.max(m, x.rang ?? 0), 0) + 1, compte, intitule: intitulesComptes().get(compte) ?? "", libelle, sens: debit ? "D" : "C", montant: debit || credit,
-      auxiliaireId: aux, typeBudgetId: tb, ligneBudgetId: lb, ...(decision ? { decisionConseil: decision } : {}) });
+      auxiliaireId: aux, typeBudgetId: tb, ligneBudgetId: lb, ...(decision ? { decisionConseil: decision } : {}), ...(aut ? { autorisationBcc: aut } : {}) });
     rangerOc(o); enregistrer(); return vueEcritureOc(o, j, periode);
   },
   /** S109, bouton Supprimer : retire la ligne choisie, tant que l'écriture n'est pas visée (PCCI § 3.3 et 3.4 : ensuite, correction par écriture inverse) */
@@ -8722,10 +8761,10 @@ const operationsCompta = {
   },
   /** S116, onglet Virement/Prélèvement (p. 134 ; texte p. 161) : le compte du client contre un compte du plan (registre S116-2) */
   enregistrerVirement(d: { cle: string; type: string; date?: string; compteDepotId: number | null; multiligne?: boolean; lignes: { compte: string; libelle: string; montant: number }[];
-    donneurOrdre?: Partial<DonneurOrdre>; beneficiaire?: Partial<BeneficiaireVirement>; ordreClient?: string }) {
+    donneurOrdre?: Partial<DonneurOrdre>; beneficiaire?: Partial<BeneficiaireVirement>; ordreClient?: string; autorisationBcc?: string }) {
     const u = exiger(), cle = cleOc(d.cle), prec = dejaOc(cle); if (prec) return prec;
     if (d.type !== "virement" && d.type !== "prelevement") throw new ErreurMetier("À remplir : Type opération.");
-    const date = dateOperationOc(d.date), c = compteClientOc(d.compteDepotId, "N° Compte"), l = lignesComptaOc(d), total = l.reduce((t, x) => t + x.montant, 0);
+    const date = dateOperationOc(d.date), c = compteClientOc(d.compteDepotId, "N° Compte"), l = lignesComptaOc(d, d.type === "virement"), total = l.reduce((t, x) => t + x.montant, 0);
     if (d.type === "prelevement" && total > disponibleOc(c)) throw new ErreurMetier("Solde disponible insuffisant sur le compte du client.");
     const ordre = d.type === "prelevement" ? { ordreClient: ordreDuClient(d.ordreClient) } : {};
     if (d.type === "prelevement") { interdictions.refuser(c.tiersId); controlerService(c.tiersId, "prélèvement"); }   // loi 18/019, art. 91 ; T396
@@ -8752,10 +8791,10 @@ const operationsCompta = {
   },
   /** S116, onglet Opération diverse (p. 134 et 135 ; texte p. 161) : initiée en comptabilité, visée (S113) puis payée en caisse (S82) */
   enregistrerDiverse(d: { cle: string; sens: string; date?: string; multiligne?: boolean; devise?: string; lignes: { compte: string; libelle: string; montant: number }[]; typeBudgetId?: number | null; ligneBudgetId?: number | null;
-    decisionConseil?: string }) {
+    decisionConseil?: string; autorisationBcc?: string }) {
     const u = exiger(), cle = cleOc(d.cle), prec = dejaOc(cle); if (prec) return prec;
     if (d.sens !== "ENCAISSEMENT" && d.sens !== "DECAISSEMENT") throw new ErreurMetier("À remplir : Type opération.");
-    const date = dateOperationOc(d.date), l = lignesComptaOc(d);
+    const date = dateOperationOc(d.date), l = lignesComptaOc(d, d.sens === "DECAISSEMENT");
     if (d.sens === "DECAISSEMENT") {
       controlerEspecesArt24(l.map((x) => x.compte));   // payée en caisse : loi 22/068, art. 24
       const decision = decisionPlacement(l.map((x) => x.compte), d.decisionConseil);   // Instr. BCC 007, art. 17 (choix q22)
@@ -9708,7 +9747,8 @@ interface ModeleEtats { liquidites: string[]; bilan: { actif: PosteBilan[]; pass
     ratios: { libelle: string; code?: string; fondsPropres?: boolean }[]; indicateurs: { type: string; libelle: string; ratio: string }[] };
   // Rapport Pilier III : tableaux VI à VIII de l'annexe de l'Instr. BCC 55 (art. 11 ; registre T337)
   pilier3: { tableaux: { titre: string; unite?: string; entete: string; note?: string; colonnes: string[]; vide?: number; lignes: LigneP3[] }[] } }
-type LigneP3 = { libelle: string; fondsPropres?: "base" | "retenus" | "prudentiels"; debiteur?: string[]; crediteur?: string[]; calcul?: "bruts" | "nets" | "proroges" | "part";
+type LigneP3 = { libelle: string; fondsPropres?: "base" | "retenus" | "prudentiels"; debiteur?: string[]; crediteur?: string[];
+  calcul?: "bruts" | "nets" | "proroges" | "part" | "litigieuxNets" | "provisionnement" | "partNets" | "partFondsPropres" | "par30";
   code?: string; ratio?: string; norme?: string; taux?: boolean; gras?: boolean };
 const ME = MODELE_ETATS as unknown as ModeleEtats;
 const TYPES_EF: Record<string, string> = { developpe: "Version développée", modele: "Modèle PCCI" }, TYPES_BILAN_EF: Record<string, string> = { ...TYPES_EF, masses: "Par masses" }, TYPES_HB: Record<string, string> = { developpe: "Hors bilan développé", modele: "Modèle PCCI" };
@@ -11020,7 +11060,8 @@ function calculerNormes(profil: string, s: Map<string, number>, resultat: number
   out.push(surLesMontants(ligneNorme("participations", "Participations / fonds propres prudentiels", "Instr. BCC 002, art. 30", debitNormes(s, ["25"]) - (coopec ? debitNormes(s, ["252"]) : 0), fpp, 25, "max")));
   out.push(ligneNorme("ressources", "Ressources stables / emplois stables", `Instr. BCC 002, art. 31 à 33${coopec ? " ; loi 002/2002, art. 59, 2°" : ""}`,
     fpp + creditNormes(s, ["34"]) + creditNormes(s, ["35"]) + creditNormes(s, ["16"]) - creditNormes(s, ["1622"]), debitNormes(s, ["2"]) + debitNormes(s, ["30", "31"]) + debitNormes(s, ["39", "38"]), 100, "min"));
-  const immobilisations = debitNormes(s, ["2"]) - debitNormes(s, ["251"]) - debitNormes(s, ["255"]) - debitNormes(s, ["20"]);
+  // Choix du porteur (04/12/2026, q10) : seul le sous-compte 2510 est retranché, comme des fonds propres (Instr. BCC 002, art. 8, B, et 34 ; Instr. BCC 005, art. 2)
+  const immobilisations = debitNormes(s, ["2"]) - debitNormes(s, ["2510"]) - debitNormes(s, ["255"]) - debitNormes(s, ["20"]);
   // jugé sur les montants : des fonds propres nuls ou négatifs ne couvrent rien (Instr. BCC 005, art. 3 et 4 ; T323)
   out.push(surLesMontants(ligneNorme("immobilisations", "Immobilisations retenues / fonds propres prudentiels", "Instr. BCC 002, art. 34 à 36", immobilisations, fpp, 50, "max")));
   out.push(ligneNorme("connexes", "Produits des opérations connexes / produits de l'année précédente", "Instr. BCC 002, art. 39", connexesN, produitsN1, 20, "max"));
@@ -11212,13 +11253,20 @@ function colonneP3(d: string, du: string) {
   // PCCI, terminologie : « Encours brut de crédit », le principal, sans les intérêts courus des créances rattachées (308, 318, 328, 398 ; PCCI, classe 3) ;
   // « Encours net de crédit » : le brut moins les provisions sur ce principal, sans les provisions sur créances rattachées (388). Comme pilier3.colonne
   const bruts = debitNormes(s, ["30", "31", "32", "39"], ["308", "318", "328", "398"]);
-  return { s, fp: n?.fondsPropres ?? null, normes: new Map((n?.normes ?? []).map((x) => [x.code, x])), ind, bruts, nets: bruts + debitNormes(s, ["38"], ["388"]), proroges: vol };
+  // Choix du porteur (04/12/2026, q15 et q16) : (8) = (7) moins les provisions, au sens du PCCI ; PAR30 : lignes (2) à (5) sur (11). Comme pilier3.colonne
+  const litigieux = debitNormes(s, ["3900", "3901", "3902", "3903", "3904"]), provisions = creditNormes(s, ["3800", "3801", "3802", "3803", "3804"]);
+  return { s, fp: n?.fondsPropres ?? null, normes: new Map((n?.normes ?? []).map((x) => [x.code, x])), ind, bruts, nets: bruts + debitNormes(s, ["38"], ["388"]), proroges: vol,
+    litigieux, provisions, litigieuxNets: litigieux - provisions, plus30: debitNormes(s, ["3901", "3902", "3903", "3904"]) };
 }
 function valeurP3(l: LigneP3, k: ReturnType<typeof colonneP3>): number | null {
   if (l.fondsPropres) return k.fp ? millionsP3(k.fp[l.fondsPropres]) : null;
   if (l.debiteur) return millionsP3(debitNormes(k.s, l.debiteur));
   if (l.crediteur) return millionsP3(creditNormes(k.s, l.crediteur));
-  if (l.calcul === "part") return pctRa(debitNormes(k.s, ["3900", "3901", "3902", "3903", "3904"]), k.bruts);   // (13) = (7) / (11)
+  if (l.calcul === "part") return pctRa(k.litigieux, k.bruts);                    // (13) = (7) / (11)
+  if (l.calcul === "provisionnement") return pctRa(k.provisions, k.litigieux);     // (9) = (6) / (7)
+  if (l.calcul === "partNets") return pctRa(k.litigieuxNets, k.nets);              // (14) = (8) / (10)
+  if (l.calcul === "partFondsPropres") return k.fp ? pctRa(k.litigieuxNets, k.fp.base) : null;   // (15) = (8) / (12)
+  if (l.calcul === "par30") return pctRa(k.plus30, k.bruts);                       // PAR30 : (2) à (5) / (11)
   if (l.calcul) return millionsP3(k[l.calcul]);
   if (l.code) return k.normes.get(l.code)?.ratio ?? null;
   if (l.ratio) return k.ind.get(l.ratio) ?? null;

@@ -3661,9 +3661,11 @@ describe("journée de guichet", () => {
       vii!.get("Total crédits nets (10)")![0], vii!.get("Fonds propres de base (12)")![0], vii!.get("Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %")![0],
       vii!.get("Volume des crédits prorogés")![0], vii!.get("Total crédits sortis du bilan")![0]])
       .toEqual([M(-cdf("380")), M(total), M(bruts), M(bruts + cdf("38") - cdf("388")), M(fp.base), Math.round(total * 10000 / bruts) / 100, M(E.credits.find((x) => x.id === pr)!.montant), M(cdf("0612"))]);
-    // Lignes que les textes ne définissent pas, et seconde colonne « VALEUR DE LA PERIODE CONCERNEE » : vides
+    // Choix du porteur (04/12/2026, q16) : (8) = (7) moins les provisions, au sens du PCCI ; (9), (14) et (15) en découlent ; q17 : seconde colonne vide
+    const prov = -cdf("380"), nets = bruts + cdf("38") - cdf("388"), pc = (a: number, b: number) => Math.round(a * 10000 / b) / 100;
     expect(["Crédits litigieux nets (8) = (1)+(2)+(3)+(4)+(5)", "Taux de provisionnement des crédits litigieux (9)=(6)/(7) en %", "Part des crédits litigieux nets/Total crédits nets (14)=(8)/(10) en %",
-      "Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %"].map((l) => vii!.get(l))).toEqual(Array(4).fill([null, null, null, null, null]));
+      "Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %"].map((l) => vii!.get(l)![0]))
+      .toEqual([M(total - prov), pc(prov, total), pc(total - prov, nets), pc(total - prov, fp.base)]);
     expect([...vii!.values()].every((v) => v[1] === null)).toBe(true);
     // Tableau VIII : ratios prudentiels des normes (Instr. BCC 002) ; indicateurs de performance (Instr. BCC 004) sous les libellés de l'annexe
     const code = new Map(n.normes.map((x) => [x.code, x.ratio]));
@@ -3674,7 +3676,9 @@ describe("journée de guichet", () => {
     expect([ind!.get("Rendement sur actif")![0], ind!.get("Ratio d'abondon des créances")![0], ind!.get("Taux des immoblisations")![0], ind!.get("Taux d'encaisses oisives")![4]])
       .toEqual([i.get("Rendement sur actif"), i.get("Ratio d'abandon des créances"), i.get("Taux des immobilisations"), "< 20 %"]);
     expect(i.get("Ratio d'abandon des créances")).toBeGreaterThan(0);
-    expect(["PAR30", "Taux de capitalisation", "Coefficient d'exploitation"].map((l) => ind!.get(l)!.slice(0, 4))).toEqual(Array(3).fill([null, null, null, null]));
+    // q15 : PAR30 = lignes (2) à (5) du tableau VII sur les crédits bruts (11) ; q13 et q14 : sans formule, vides avec leur norme
+    expect([ind!.get("PAR30")![0], ind!.get("PAR30")![4]]).toEqual([pc(tranches.slice(1).reduce((t, v) => t + v, 0), bruts), "< 5 %"]);
+    expect(["Taux de capitalisation", "Coefficient d'exploitation"].map((l) => ind!.get(l)!.slice(0, 4))).toEqual(Array(2).fill([null, null, null, null]));
     // Colonnes N-1 à N-3 : fins des trois trimestres précédents (30/09, 30/06, 31/03)
     await connecter("plumbala");
     for (const [k, d] of [[2, "2026-09-30"], [3, "2026-06-30"], [4, "2026-03-31"]] as const) {
