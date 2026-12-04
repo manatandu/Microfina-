@@ -254,7 +254,8 @@ export interface ReglementFournisseur {
 }
 /** S109, S116, S117 : opération saisie en comptabilité, visée (S113), validée (S114), puis comptabilisée (S111) ou payée en caisse (S82) */
 export interface LigneOc { rang?: number; compte?: string; intitule?: string; libelle?: string; sens?: "D" | "C"; montant: number; auxiliaireId?: number | null;
-  typeBudgetId?: number | null; ligneBudgetId?: number | null; compteDepotId?: number; numero?: string; client?: string; autorisation?: string }
+  typeBudgetId?: number | null; ligneBudgetId?: number | null; compteDepotId?: number; numero?: string; client?: string; autorisation?: string;
+  autorisationBcc?: string }   // q27 : compte 251 au débit, référence de l'autorisation de la BCC (Instr. BCC 41, art. 5 et 62)
 /** Loi 22/068, art. 163 : ordre de virement suspendu au profit d'une personne gelée, ou reçu d'elle (registre T309) */
 export interface SuspensionGel { gelMotif?: string; gelInformeLe?: string; gelReferenceInformation?: string; gelDecisionJudiciaire?: string; gelBlocageId?: number | null;
   gelExecuteLe?: string; gelExecutePar?: number | null }
@@ -275,6 +276,7 @@ export interface OperationBanque extends SuspensionGel {
   visePar?: number; validePar?: number; dateValidation?: string;   // S57
   avertissement?: string;   // loi 22/068, art. 163 (registre T309)
   donneurOrdre?: DonneurOrdre | null; beneficiaire?: BeneficiaireVirement | null;   // A12 : loi 22/068, art. 57 et 61
+  autorisationBcc?: string;   // q27 : compte 251 au débit (Instr. BCC 41, art. 5 et 62)
   compteDepotId?: number | null;   // S53 : compte du client
   recuOperationId?: number | null;   // plan d'allègement, point 7.5 : banque vers caisse, reçu par le caissier
   ordreClient?: string;   // plan d'allègement, point 7.3 : référence de l'ordre du client pour un prélèvement (Code civil, livre III, art. 185, 2°)
@@ -684,6 +686,7 @@ export interface CreditPret {
   echeancier: { rang: number; date: string; capital: number; interet: number }[];
   degreComptable?: number; provision?: number; degreProvision?: number | null; provisionneLe?: string; radieLe?: string;   // S99
   interetsHorsBilan?: number;   // CR-19 : intérêts non réglés d'un crédit litigieux, suivis en 0630
+  decisionBcc?: string; provisionImposee?: number;   // Instr. BCC 003, art. 13, al. 2 : décision de la BCC, provision imposée (q11)
   criseEstLe?: string; criseEstPar?: number;   // client touché par la crise sécuritaire à l'Est (Instr. BCC 44, art. 3 à 5 ; registre T373)
 }
 

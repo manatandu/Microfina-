@@ -5,6 +5,10 @@ de microcrédit (art. 11), arrêtés au premier semestre et en fin d'exercice (a
   flux d'une colonne N-k : son trimestre.
 - Écritures définitives (journées fermées), comme les états financiers et les normes (Instr. BCC 55, art. 8, al. 2 ; registre T336).
 - Montants en millions de CDF ; ratios en %. Mention de l'unité propre à chaque tableau, recopiée de l'annexe. Ce que les textes ne définissent pas sort vide.
+- Choix du porteur (04/12/2026, q13 à q17) : la ligne (8) « Crédits litigieux nets », qui recopie la formule de (7), vaut les bruts (7) moins les
+  provisions, au sens du PCCI ; (9), (14) et (15) en découlent, la ligne des provisions, numérotée (5) dans l'annexe, tenant lieu de (6) ; PAR30 : les
+  crédits en retard de plus de 30 jours (lignes (2) à (5) du tableau VII) sur le total des crédits bruts (11) ; coefficient d'exploitation et taux de
+  capitalisation, sans formule dans les textes, restent vides avec leur norme ; la seconde colonne « VALEUR DE LA PERIODE CONCERNEE » reste vide.
 Le modèle (titres, libellés, normes, recopiés de l'annexe) est dans replica/etats-pcci.json, clé « pilier3 », lu aussi par le navigateur. Registre T337."""
 import calendar
 import math
@@ -16,6 +20,8 @@ from .services import cours
 
 P3 = MODELE["pilier3"]
 RATTACHEES = ("308", "318", "328", "398")                  # créances rattachées des comptes de crédits (PCCI, liste des comptes)
+LITIGIEUX = ("3900", "3901", "3902", "3903", "3904")       # tableau VII, lignes (1) à (5)
+PROVISIONS = ("3800", "3801", "3802", "3803", "3804")      # tableau VII, provisions pour crédits litigieux
 
 
 def fins(au: date) -> list[date]:
@@ -61,8 +67,10 @@ def colonne(u, d: date, du: date) -> dict:
     # courus portés aux créances rattachées (308, 318, 328, 398 ; PCCI, classe 3) n'en sont pas. « Encours net de crédit » : le brut moins les
     # provisions sur ce principal, sans les provisions sur créances rattachées (388)
     bruts = normes.d(s, *normes.CREDITS, sauf=RATTACHEES)
+    litigieux, provisions = normes.d(s, *LITIGIEUX), normes.c(s, *PROVISIONS)
     return {"s": s, "fp": n["fondsPropres"] if n else None, "normes": {x["code"]: x for x in n["normes"]} if n else {}, "ind": ind,
-            "bruts": bruts, "nets": bruts - normes.c(s, "38", sauf=("388",)), "proroges": vol}
+            "bruts": bruts, "nets": bruts - normes.c(s, "38", sauf=("388",)), "proroges": vol,
+            "litigieux": litigieux, "provisions": provisions, "litigieuxNets": litigieux - provisions, "plus30": normes.d(s, *LITIGIEUX[1:])}
 
 
 def valeur(l: dict, k: dict):
@@ -74,10 +82,18 @@ def valeur(l: dict, k: dict):
         return millions(d(k["s"], *l["debiteur"]))
     if "crediteur" in l:
         return millions(c(k["s"], *l["crediteur"]))
-    if l.get("calcul") in ("bruts", "nets", "proroges"):
+    if l.get("calcul") in ("bruts", "nets", "proroges", "litigieuxNets"):
         return millions(k[l["calcul"]])
     if l.get("calcul") == "part":                          # (13) = (7) / (11)
-        return pct(d(k["s"], "3900", "3901", "3902", "3903", "3904"), k["bruts"])
+        return pct(k["litigieux"], k["bruts"])
+    if l.get("calcul") == "provisionnement":               # (9) = (6) / (7)
+        return pct(k["provisions"], k["litigieux"])
+    if l.get("calcul") == "partNets":                      # (14) = (8) / (10)
+        return pct(k["litigieuxNets"], k["nets"])
+    if l.get("calcul") == "partFondsPropres":              # (15) = (8) / (12)
+        return pct(k["litigieuxNets"], k["fp"]["base"]) if k["fp"] else None
+    if l.get("calcul") == "par30":                         # (2) à (5) / (11)
+        return pct(k["plus30"], k["bruts"])
     if "code" in l:
         x = k["normes"].get(l["code"])
         return x["ratio"] if x else None

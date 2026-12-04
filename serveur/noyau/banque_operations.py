@@ -137,7 +137,7 @@ def enregistrer(u, d, client: bool = False) -> dict:
     if not montant or montant <= 0:
         raise ErreurMetier("Montant : un montant supérieur à zéro.")
     origine = compte_bancaire(u, entier(d, "compteBancaireId"), "Compte Banque" if type_ != "banque_banque" else "Compte Banque d'origine")
-    compte = libelle = cheque = None
+    compte = libelle = cheque = autorisation = None
     guichet = dest = type_budget = ligne_budget = compte_client = ordre = None
     if type_ in ("encaissement", "decaissement"):
         compte = texte(d, "compte")
@@ -155,6 +155,8 @@ def enregistrer(u, d, client: bool = False) -> dict:
             raise ErreurMetier("Compte : un compte de banque (56) ou de caisse (57) passe par les onglets de virement.")
         libelle = texte(d, "libelle") or TYPES[type_]
         cheque = (texte(d, "cheque") or None) if type_ == "decaissement" else None
+        from .operations_compta import autorisation_participation
+        autorisation = autorisation_participation(d, [compte] if type_ == "decaissement" else [])     # q27 : Instr. BCC 41, art. 5 et 62
         if type_ == "encaissement" and texte(d, "cheque"):
             raise ErreurMetier("N° de chèque : seulement pour un décaissement.")
         type_budget, ligne_budget = entier(d, "typeBudgetId"), entier(d, "ligneBudgetId")
@@ -206,10 +208,11 @@ def enregistrer(u, d, client: bool = False) -> dict:
     donneur, beneficiaire = virements.controler(d, type_ == "virement_client", type_ == "prelevement_client")
     oid = valeur("""insert into operation_banque (institution_id, agence_id, type, date_operation, compte_bancaire_id, compte_bancaire_dest_id, guichet_id, compte,
                                                   libelle, montant, devise, cheque, budget_type_id, budget_ligne_id, cle_idempotence, saisi_par, compte_depot_id,
-                                                  donneur_ordre, beneficiaire, ordre_client)
-                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                                                  donneur_ordre, beneficiaire, ordre_client, autorisation_bcc_ref)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
                  (i, u["agence_id"], type_, date_op, origine["id"], dest, guichet, compte, libelle, montant, origine["devise"], cheque,
-                  type_budget, ligne_budget, cle, u["id"], compte_client, Jsonb(donneur) if donneur else None, Jsonb(beneficiaire) if beneficiaire else None, ordre))
+                  type_budget, ligne_budget, cle, u["id"], compte_client, Jsonb(donneur) if donneur else None, Jsonb(beneficiaire) if beneficiaire else None, ordre,
+                  autorisation))
     if cheque:                                                # registre S60-2 : un chèque d'un chéquier du compte, une seule fois
         chequiers.utiliser(origine["id"], cheque, oid)
     from .gel import controler_virement

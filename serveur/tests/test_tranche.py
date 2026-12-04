@@ -5680,6 +5680,43 @@ def test_irrecuperable_date_a_date():
     assert degre_de(366) == (7, "Irrécupérables")                        # sans date : la table des degrés (S21-1)
 
 
+def test_decision_bcc_credit(clients, journee):
+    """Choix du porteur (04/12/2026, q11) : la BCC peut imposer toute provision ou passation en perte additionnelle (Instr. BCC 003, art. 13, al. 2).
+    Sur l'écran Balance âgée et provisions : référence de la décision et provision imposée ; la provision ne descend plus sous ce montant (389 pour un
+    crédit sain, puis le 380 de la tranche) ; avec la référence, le passage en perte accepte le crédit à toute date et quelle que soit sa classe"""
+    from django.db import connection
+    agent = clients["agent"]
+    solde = lambda n: ident("select coalesce(sum(case when l.sens = 'D' then l.montant_devise else -l.montant_devise end), 0) from ligne_ecriture l join compte c on c.id = l.compte_id where c.numero like %s", (n + '%',))
+    cid = credit_debloque(clients, journee, {**PRODUIT, "epargneValeur": 0})
+    cap = ident("select montant from credit where id = %s", (cid,))
+    agent.post("/api/credit/balance-agee", {"date": "2026-11-05"}, **H)
+    assert "31 décembre" in agent.post("/api/credit/provisions/radiation", {"date": "2026-11-05", "credits": [cid]}, **H).json()["message"]
+    route = "/api/credit/provisions/decision-bcc"
+    assert agent.post(route, {"date": "2026-11-05", "credit": cid, "provision": 1}, **H).json()["message"] == "À remplir : Référence de la décision."
+    assert agent.post(route, {"date": "2026-11-05", "credit": cid, "reference": "BCC/2026/12", "provision": cap + 1}, **H).json()["message"] == (
+        "Provision imposée : au plus le capital restant dû.")
+    assert clients["caisse"].post(route, {"date": "2026-11-05", "credit": cid, "reference": "BCC/2026/12", "provision": 1}, **H).status_code == 403
+    imp = cap // 10
+    r = agent.post(route, {"date": "2026-11-05", "credit": cid, "reference": " BCC/2026/12 ", "provision": imp}, **H)
+    assert r.status_code == 200, r.content
+    x = r.json()["lignes"][0]
+    assert (x["decisionBcc"], x["provisionImposee"], x["taux"], x["provisionRequise"]) == ("BCC/2026/12", imp, 0, imp)
+    assert agent.post("/api/credit/provisions/tout", {"date": "2026-11-05"}, **H).status_code == 200
+    assert (solde("389"), solde("6902")) == (-imp, imp)                            # crédit sain : PCCI 389, Autres provisions
+    with connection.cursor() as cur:                                               # 10 jours de retard : impayé, 5 % < provision imposée
+        cur.execute("update echeance set date_due = (date_due - interval '40 days')::date where credit_id = %s", (cid,))
+    agent.post("/api/credit/balance-agee", {"date": "2026-11-05"}, **H)
+    assert agent.post("/api/credit/provisions/tout", {"date": "2026-11-05"}, **H).status_code == 200
+    assert (solde("389"), solde("3800"), solde("6902"), ident("select provision from credit where id = %s", (cid,))) == (0, -imp, imp, imp)
+    # Passage en perte hors du 31 décembre et hors des irrécupérables : la décision de la BCC le permet ; sa référence est gardée
+    r = agent.post("/api/credit/provisions/radiation", {"date": "2026-11-05", "credits": [cid]}, **H)
+    assert r.status_code == 200, r.content
+    assert ident("select statut from credit where id = %s", (cid,)) == "passe_en_perte"
+    assert ident("select autorisation_bcc_ref from provision_credit where credit_id = %s and nature = 'radiation'", (cid,)) == "BCC/2026/12"
+    assert (solde("6910"), solde("6911"), solde("3800"), solde("0612")) == (imp, cap - imp, 0, cap)
+    assert balance_equilibree(agent)
+
+
 def test_provisions(clients, journee):
     """S99 (p. 121) : Charger crédits (balance âgée de la date, S98) ; Provisionner : capital déclassé en 390 et provision au taux de la tranche en 380
     (Instr. BCC 003, art. 12 ; PCCI 38, 39, 6902, 7902) ; remboursement porté au compte déclassé ; Radier par anticipation seulement pour un
@@ -7389,6 +7426,41 @@ def test_autres_operations(clients, journee):
     assert balance_equilibree(compta)
 
 
+def test_participation_autorisation_bcc(clients, journee):
+    """Choix du porteur (04/12/2026, q27) : un compte 251 « Titres de participation » (PCCI, compte 25) au débit demande la référence de l'autorisation
+    préalable de la BCC (Instr. BCC 41, art. 5, 9e tiret, et art. 62 ; Instr. BCC 53, art. 38 et 41), en saisie d'écriture (S109), en opération diverse
+    (S116) et en décaissement bancaire (S52). Au crédit (cession), rien n'est demandé."""
+    chef, compta = clients["chef"], clients["compta"]
+    msg = "Autorisation de la BCC"
+    def refus(chemin, corps):
+        r = compta.post(chemin, corps, **H); assert r.status_code == 422, r.content; return r.json()["message"]
+    od = next(j["id"] for j in compta.get(f"{OC}/contexte", **H).json()["journaux"] if j["code"] == "OD")
+    base = {"journalId": od, "periode": "11/2026", "jour": 5, "libelle": "Prise de participation"}
+    assert msg in refus("/api/comptabilite/ecritures/lignes", {**base, "compte": "25100000", "debit": 1000000})
+    assert msg in refus("/api/comptabilite/ecritures/lignes", {**base, "compte": "25100000", "debit": 1000000, "autorisationBcc": "  "})
+    e = compta.post("/api/comptabilite/ecritures/lignes", {**base, "compte": "25100000", "debit": 1000000, "autorisationBcc": " BCC/2026/07 "}, **H).json()
+    assert [(x["compte"], x.get("autorisationBcc")) for x in e["lignes"]] == [("25100000", "BCC/2026/07")]
+    e = compta.post("/api/comptabilite/ecritures/lignes", {**base, "id": e["id"], "compte": "46100000", "credit": 1000000}, **H).json()
+    assert e["statut"] == "saisie" and "autorisationBcc" not in next(x for x in e["lignes"] if x["compte"] == "46100000")
+    c = compta.post("/api/comptabilite/ecritures/lignes", {**base, "libelle": "Cession", "compte": "25100000", "credit": 400000}, **H).json()
+    assert c["lignes"][0]["sens"] == "C" and "autorisationBcc" not in c["lignes"][0]
+    d = {"cle": cle(), "sens": "DECAISSEMENT", "date": "2026-11-05", "lignes": [{"compte": "25100000", "libelle": "Souscription de parts", "montant": 500000}]}
+    assert msg in refus(f"{OC}/diverse", d)
+    o = compta.post(f"{OC}/diverse", {**d, "autorisationBcc": "BCC/2026/08"}, **H).json()
+    assert o["statut"] == "saisie" and o["lignes"][0]["autorisationBcc"] == "BCC/2026/08"
+    assert compta.post(f"{OC}/diverse", {**d, "cle": cle(), "sens": "ENCAISSEMENT"}, **H).json()["statut"] == "saisie"
+    bid = chef.post("/api/banques", {"code": "RAW", "libelle": "Rawbank", "compteLiaison": "56010000", "adresse": ""}, **H).json()["banques"][0]["id"]
+    j = chef.get("/api/banques").json()["journaux"][0]["id"]
+    chef.post("/api/banques/comptes", {"banqueId": bid, "compte": "56010003", "numeroBancaire": "R-CDF-1", "devise": "CDF", "journalId": j, "contactNom": "Mutombo"}, **H)
+    cb = next(x["id"] for x in compta.get("/api/banque/operations").json()["comptes"] if x["numero"] == "R-CDF-1")
+    dec = {"cle": cle(), "date": "2026-11-05", "type": "decaissement", "compteBancaireId": cb, "compte": "25100000", "libelle": "Prise de participation", "montant": 700000}
+    assert msg in refus("/api/banque/operations", dec)
+    b = compta.post("/api/banque/operations", {**dec, "autorisationBcc": "BCC/2026/09"}, **H).json()
+    assert ident("select autorisation_bcc_ref from operation_banque where id = %s", (b["id"],)) == "BCC/2026/09"
+    enc = {**dec, "cle": cle(), "type": "encaissement"}
+    assert compta.post("/api/banque/operations", enc, **H).json()["statut"] == "saisie"
+
+
 def test_operations_diverses_et_deplacees(clients, journee):
     """S116 (p. 134 et 135), S113 (visa), S82 (p. 93 et 94) : l'opération diverse et l'opération déplacée sont saisies en comptabilité, visées, puis payées
     en caisse avec leur billetage ; l'opération déplacée passe par le compte de liaison 451 et son reflet dans l'agence du client (PCCI, compte 45)."""
@@ -8528,6 +8600,19 @@ def test_normes_prudentielles_calcul():
     assert af(encours_hors={})["division_depots"]["numerateur"] == 0
 
 
+def test_normes_participations_2510():
+    """Choix du porteur (04/12/2026, q10) : seul le sous-compte 2510, participations dans des établissements de crédit ou institutions financières,
+    se retranche des fonds propres de base, des actifs pondérés et des immobilisations retenues ; une autre participation (2511) reste aux immobilisations
+    et aux actifs pondérés (Instr. BCC 002, art. 8, B, et 34 ; Instr. BCC 005, art. 2 ; PCCI, compte 25)"""
+    from noyau.normes import calculer, fonds_propres
+    s = {"1030": -100_000_000, "2410": 10_000_000, "2510": 6_000_000, "2511": 4_000_000, "3300": -50_000_000, "5700": 30_000_000}
+    assert fonds_propres(s, 0)["base"] == 100_000_000 - 6_000_000
+    x = {n["code"]: n for n in calculer("coopec", s, 0, 0, 0, {}, {}, 0, 2800.0, False)["normes"]}
+    assert x["immobilisations"]["numerateur"] == 10_000_000 + 4_000_000
+    assert x["solvabilite"]["denominateur"] == 10_000_000 + 4_000_000 + round(30_000_000 * 0.2)
+    assert x["participations"]["numerateur"] == 10_000_000                                 # art. 30 : toutes les participations
+
+
 def test_normes_plafonds_sur_les_montants():
     """Reprise C1 (V035-1, V035-2 ; T394) : les plafonds sur les fonds propres prudentiels se jugent sur les montants, comme les immobilisations (T323) :
     apparentés (Instr. BCC 002, art. 25), plus gros risque (art. 28 et 29), plus gros avoir chez un correspondant (art. 28, al. 4 ; art. 29, al. 2),
@@ -9086,10 +9171,13 @@ def test_pilier3(clients, journee):
     assert vii["Part des crédits litigieux bruts/Total crédits bruts (13)=(7)/(11) en %"][0] == round(sum(tranches) * 10000 / bruts) / 100
     cap = ident("select montant from credit where id = %s", (pr,))
     assert vii["Volume des crédits prorogés"][0] == M(cap) and vii["Total crédits sortis du bilan"][0] == M(cdf("0612")) > 0
-    # Lignes que les textes ne définissent pas, et seconde colonne « VALEUR DE LA PERIODE CONCERNEE » : vides
-    for l in ("Crédits litigieux nets (8) = (1)+(2)+(3)+(4)+(5)", "Taux de provisionnement des crédits litigieux (9)=(6)/(7) en %",
-              "Part des crédits litigieux nets/Total crédits nets (14)=(8)/(10) en %", "Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %"):
-        assert vii[l] == [None] * 5
+    # Choix du porteur (04/12/2026, q16) : (8) = (7) moins les provisions, au sens du PCCI ; (9), (14) et (15) en découlent ; q17 : seconde colonne
+    # « VALEUR DE LA PERIODE CONCERNEE » vide
+    prov, nets = -cdf("380"), bruts + cdf("38") - cdf("388")
+    assert vii["Crédits litigieux nets (8) = (1)+(2)+(3)+(4)+(5)"][0] == M(sum(tranches) - prov)
+    assert vii["Taux de provisionnement des crédits litigieux (9)=(6)/(7) en %"][0] == round(prov * 10000 / sum(tranches)) / 100
+    assert vii["Part des crédits litigieux nets/Total crédits nets (14)=(8)/(10) en %"][0] == round((sum(tranches) - prov) * 10000 / nets) / 100
+    assert vii["Part des crédits litigieux nets/Fonds propres de base (15)=(8)/(12) en %"][0] == round((sum(tranches) - prov) * 10000 / fp["base"]) / 100
     assert all(v[1] is None for v in vii.values())
     # Tableau VIII : ratios prudentiels des normes (Instr. BCC 002) ; indicateurs de performance (Instr. BCC 004) sous les libellés de l'annexe
     code = {x["code"]: x["ratio"] for x in n["normes"]}
@@ -9098,7 +9186,10 @@ def test_pilier3(clients, journee):
     i = {x["v"][1]: x["v"][4] for x in agent.get("/api/credit/rapports/indicateurs", {"du": "2026-01-01", "au": "2026-12-31"}, **H).json()["lignes"]}
     assert ind["Rendement sur actif"][0] == i["Rendement sur actif"] and ind["Ratio d'abondon des créances"][0] == i["Ratio d'abandon des créances"] > 0
     assert ind["Taux des immoblisations"][0] == i["Taux des immobilisations"] and ind["Taux d'encaisses oisives"][4] == "< 20 %"
-    assert all(ind[l][:4] == [None] * 4 for l in ("PAR30", "Taux de capitalisation", "Coefficient d'exploitation"))
+    # Choix du porteur (04/12/2026) : q15, PAR30 = lignes (2) à (5) du tableau VII sur les crédits bruts (11) ; q13 et q14, sans formule, vides avec leur norme
+    assert ind["PAR30"][0] == round(sum(tranches[1:]) * 10000 / bruts) / 100 and ind["PAR30"][4] == "< 5 %"
+    assert all(ind[l][:4] == [None] * 4 for l in ("Taux de capitalisation", "Coefficient d'exploitation"))
+    assert (ind["Taux de capitalisation"][4], ind["Coefficient d'exploitation"][4]) == ("> 15 %", "<60 %")
     # Colonnes N-1 à N-3 : fins des trois trimestres précédents
     assert fins(date(2026, 12, 31))[1:] == [date(2026, 9, 30), date(2026, 6, 30), date(2026, 3, 31)]
     assert fins(date(2026, 6, 30))[1:] == [date(2026, 3, 31), date(2025, 12, 31), date(2025, 9, 30)]

@@ -1,15 +1,16 @@
 // S109 : Comptabilité > Saisie d'écriture comptable (manuel Microfina++, p. 128 et 129). Plan d'allègement 7.14 : la fenêtre « Choix du journal » disparaît,
 // journal et date en tête du formulaire (la date donne la période et le jour) ; N° Transaction, Réf. Pièce, Libellé *, Compte auxiliaire ; cadre Ecriture
 // (Compte *, Intitulé, Sens, Montant *) ; cadre Budget ; Ajouter, Supprimer, Effacer ; l'équilibre de la pièce sous la grille. Registre S109-1 à S109-7.
+// Compte 251 au débit : référence de l'autorisation de la BCC (Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 ; choix du porteur du 04/12/2026, q27).
 import { useState } from "react";
 import { blocBudget } from "../lib/budget";
-import { api } from "../donnees/api";
+import { api, PARTICIPATIONS } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { lireMontant, montant } from "@design/montant.js";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, Lecture, Textes, type Boite } from "../composants";
 
 type Ecr = Awaited<ReturnType<typeof api.operationsCompta.ecritureOuvrir>>;
-const VIDE = { reference: "", libelle: "", auxiliaire: "", compte: "", sens: "D", montant: "", typeBudget: "", ligneBudget: "" };
+const VIDE = { reference: "", libelle: "", auxiliaire: "", compte: "", sens: "D", montant: "", typeBudget: "", ligneBudget: "", autorisationBcc: "" };
 const periodeDe = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
 
 export default function SaisieEcriture() {
@@ -50,9 +51,9 @@ export default function SaisieEcriture() {
       // une pièce équilibrée est partie au visa : la ligne suivante commence une autre transaction (registre S109-2)
       const e = await api.operationsCompta.ecritureAjouter({ journalId: ecr.journalId, periode: ecr.periode, id: ecr.statut === "saisie" ? null : ecr.id, jour: tete.date ? Number(tete.date.slice(8, 10)) : null, reference: f.reference,
         libelle: f.libelle, compte: f.compte.trim(), debit: f.sens === "D" ? m : null, credit: f.sens === "C" ? m : null,
-        auxiliaireId: f.auxiliaire ? Number(f.auxiliaire) : null, typeBudgetId: f.typeBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.typeBudget) : null, ligneBudgetId: f.ligneBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.ligneBudget) : null });
+        autorisationBcc: f.autorisationBcc, auxiliaireId: f.auxiliaire ? Number(f.auxiliaire) : null, typeBudgetId: f.typeBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.typeBudget) : null, ligneBudgetId: f.ligneBudget && blocBudget(ctx?.lignesBudget ?? [], [f.compte]) ? Number(f.ligneBudget) : null });
       const partie = e.statut === "saisie" && ecr.statut !== "saisie";
-      poser(e); maj({ compte: "", montant: "", auxiliaire: "" });
+      poser(e); maj({ compte: "", montant: "", auxiliaire: "", autorisationBcc: "" });
       if (partie) setBoite({ type: "succes", message: "Enregistré avec succès !" });
     } catch (x) { erreur(x); }
   }
@@ -84,6 +85,8 @@ export default function SaisieEcriture() {
             <Champ libelle="Intitulé:">{(p) => <Lecture {...p} value={intitule} />}</Champ>
             <Champ libelle="Sens:">{(p) => <select {...p} className="saisie court" value={f.sens} onChange={(e) => maj({ sens: e.target.value })}><option value="D">Débit</option><option value="C">Crédit</option></select>}</Champ>
             <Champ libelle="Montant: *">{(p) => <input {...p} className="saisie montant" inputMode="decimal" autoComplete="off" value={f.montant} onChange={(e) => maj({ montant: e.target.value })} />}</Champ>
+            {f.sens === "D" && f.compte.trim().startsWith(PARTICIPATIONS) && <Champ libelle="Autorisation de la BCC: *">{(p) => <input {...p} className="saisie" autoComplete="off" value={f.autorisationBcc}
+              onChange={(e) => maj({ autorisationBcc: e.target.value })} />}</Champ>}
           </div>
           <datalist id="comptes-saisie">{ctx.comptes.map((c) => <option key={c.numero} value={c.numero}>{c.libelle}</option>)}</datalist>
         </fieldset>
@@ -115,7 +118,8 @@ export default function SaisieEcriture() {
           "Plan d'allègement 7.14 : journal et date en tête du formulaire ; un montant et un sens par ligne ; l'équilibre de la pièce sous la grille",
           "PCCI § 3.2 : partie double, comptabilité tenue en monnaie nationale ; § 3.3 et 3.4 : pas de suppression après validation, correction par écriture inverse",
           "Registre S109-1 à S109-7 : l'écriture équilibrée part au visa (S113), puis à la validation (S114) et à la comptabilisation (S111) ; comptes tenus par la gestion refusés (S109-4) ; compte ouvert et saisissable (S102-10)",
-          "Instr. BCC 008, art. 66 : séparation des tâches entre saisie, visa et validation"]} />
+          "Instr. BCC 008, art. 66 : séparation des tâches entre saisie, visa et validation",
+          "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (choix du porteur du 04/12/2026)"]} />
       </section>
       <Fiche titre="Compte auxiliaire" ouverte={fenetreAux} fermer={() => setFenetreAux(false)}>
         <div className="pile"><div className="defile-x"><table className="grille">
