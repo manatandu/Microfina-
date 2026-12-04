@@ -57,7 +57,6 @@ def test_q20_lecture_du_contrat(clients, journee):
     R = f"/api/credit/deblocage/{cid}/contrat-remis"
     assert refus(caisse, R) == "À remplir : Contrat remis le."
     assert refus(caisse, R, {"remisLe": "2026-11-06"}) == "La date de remise ne peut pas dépasser la journée ouverte."
-    assert refus(caisse, R, {"remisLe": "2026-11-04"}) == "Le contrat ne peut pas être remis avant la décision du crédit."
     assert clients["agent"].post(R, {"remisLe": "2026-11-05"}, **H).status_code == 403
     assert caisse.post(R, {"remisLe": "2026-11-05"}, **H).json()["contratRemisLe"] == "2026-11-05"
     assert refus(caisse, G, {"cle": cle(), "coupures": cp}) == \

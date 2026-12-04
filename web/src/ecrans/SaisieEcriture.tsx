@@ -121,7 +121,7 @@ export default function SaisieEcriture() {
           "PCCI § 3.2 : partie double, comptabilité tenue en monnaie nationale ; § 3.3 et 3.4 : pas de suppression après validation, correction par écriture inverse",
           "Registre S109-1 à S109-7 : l'écriture équilibrée part au visa (S113), puis à la validation (S114) et à la comptabilisation (S111) ; comptes tenus par la gestion refusés (S109-4) ; compte ouvert et saisissable (S102-10)",
           "Instr. BCC 008, art. 66 : séparation des tâches entre saisie, visa et validation",
-          "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (choix du porteur du 04/12/2026)"]} />
+          "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (registre T422)"]} />
       </section>
       <Fiche titre="Compte auxiliaire" ouverte={fenetreAux} fermer={() => setFenetreAux(false)}>
         <div className="pile"><div className="defile-x"><table className="grille">

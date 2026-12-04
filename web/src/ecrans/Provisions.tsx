@@ -85,7 +85,7 @@ export default function Provisions() {
         <Textes sources={["Manuel Microfina++, p. 120 (génération de balance âgée) et p. 121 (déclassement et provisionnement) ; plan d'allègement, point 6.13 : un écran",
           "Registre CR-21b, CR-19 : avant de provisionner un crédit en retard, son dépôt nanti paie l'échu par compensation (loi 11/020, art. 48) ; intérêts non réglés d'un crédit litigieux en hors bilan, 0630 contre 096 (Instr. BCC 003, art. 11)",
           "Registre S99-1 à S99-6 : capital déclassé au compte 390 de la tranche ; provision au compte 380, dotation 6902, reprise 7902 ; passage en perte d'un irrécupérable au 31 décembre seulement, perte 6910 (6911 au-delà de la provision), hors bilan 0612 contre 096",
-          "Instr. BCC 003, art. 13, al. 2 : provision ou passage en perte imposé par la BCC sur un crédit, avec la référence de sa décision (choix du porteur du 04/12/2026)",
+          "Instr. BCC 003, art. 13, al. 2 : provision ou passage en perte imposé par la BCC sur un crédit, avec la référence de sa décision (registre T406)",
           "Instr. BCC 003, art. 2 à 10, 12 et 14 : classement des crédits ; irrécupérable au-delà de 12 mois, passé en perte à la clôture du bilan au 31 décembre ; provisions mensuelles 5, 25, 50, 75 et 100 % du capital restant dû",
           "Instr. BCC 003, art. 7, al. 2 ; PCCI, fiche du compte 33 : le compte courant débiteur sans versement depuis plus de 30 jours est un crédit douteux (registre T84, T86)"]} />
       </section>

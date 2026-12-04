@@ -850,7 +850,10 @@ const OUT = process.argv[2];
   // Déblocage du crédit visé (S75, p. 86 et 87) : retenues, billetage, Débloquer (plan 4.7) ; contrat de prêt (CR-12). Produit sans frais ni épargne obligatoire : 1 000 000 CDF remis
   await aller('/caisse/s75'); await p.getByRole('button', { name: 'Rechercher un crédit' }).click();
   await p.getByRole('dialog', { name: 'Crédits à débloquer' }).getByRole('row').filter({ hasText: '0412/L001/00001' }).click();
-  await p.getByRole('group', { name: 'Retenues' }).getByText('Montant remis').waitFor(); await etape('11d-deblocage-credit'); await sansDefiler('Débloquer');
+  await p.getByRole('group', { name: 'Retenues' }).getByText('Montant remis').waitFor();
+  // Instr. BCC 40, art. 14, al. 1 (registre T415) : quatre jours calendaires pour lire le contrat ; remis le 01/11, déblocage permis le 05/11
+  await p.getByLabel('Contrat remis le : *').fill('01112026'); await p.getByRole('button', { name: 'Noter', exact: true }).click(); await succes();
+  await p.getByLabel('Contrat remis le', { exact: true }).waitFor(); await etape('11d-deblocage-credit'); await sansDefiler('Débloquer');
   await p.getByRole('group', { name: 'Billetage' }).getByLabel('Nombre de coupures de 20 000 CDF').fill('50');
   await p.getByRole('button', { name: 'Débloquer' }).click(); await p.getByRole('dialog', { name: 'Confirmation' }).getByText(/Montant remis/).waitFor(); await etape('11d2-deblocage-recapitulatif');
   await p.getByRole('button', { name: 'Oui', exact: true }).click(); await p.getByRole('dialog', { name: 'Reçu' }).getByText('Déblocage de crédit.', { exact: true }).waitFor(); await p.getByRole('dialog', { name: 'Reçu' }).press('Escape');

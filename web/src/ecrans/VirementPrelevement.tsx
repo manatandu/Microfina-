@@ -111,7 +111,7 @@ export function VirementPrelevement() {
         <Textes sources={["Manuel Microfina++, p. 61 (Virement prélèvement, contrepartie bancaire) et p. 134 (onglet Virement/Prélèvement, autre compte) ; plan d'allègement, point 7.3",
           "Prélèvement : sur le solde disponible du compte, sur l'ordre du client (Code civil, livre III, art. 185, 2° ; loi 11/020, art. 48)",
           "Donneur d'ordre et bénéficiaire d'un virement entre institutions : loi 22/068, art. 57 et 61",
-          "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (choix du porteur du 04/12/2026)",
+          "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (registre T422)",
           "Instr. BCC 40, art. 13 : un bordereau à tout client qui a bénéficié d'un service financier (bouton Imprimer)"]} />
       </Formulaire>
       <Recherche ouverte={recherche} fermer={() => setRecherche(false)} choisir={k.choisir} />

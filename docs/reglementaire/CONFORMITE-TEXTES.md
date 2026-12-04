@@ -2,9 +2,9 @@
 
 Chaque article lu des Instructions de la BCC, des lois des institutions (11/020, 002/2002, 22/069), du PCCI, de la loi 22/068 modifiée par la loi 25/048 et des titres utiles du Code civil, avec ce que le logiciel en fait. Confrontation de décembre 2026, version courte choisie par le porteur le 02/12/2026. Cette page est écrite par `replica/conformite.py` à partir de `replica/conformite-textes.csv`.
 
-**4625 lignes.** 3228 sans objet, 954 conforme, 201 conforme (vérifié), 166 corrigé, 43 question au porteur, 18 hors périmètre, 15 doublon.
+**4625 lignes.** 3228 sans objet, 954 conforme, 201 conforme (vérifié), 182 corrigé, 26 décision du porteur, 18 hors périmètre, 15 doublon, 1 question au porteur.
 
-Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme (vérifié) » = un écart relevé puis réfuté par un second lecteur ; « corrigé » = écart confirmé puis corrigé (le registre des décisions donne le numéro) ; « question au porteur » = le texte laisse un choix ; « sans objet » = l'article ne demande rien au logiciel.
+Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme (vérifié) » = un écart relevé puis réfuté par un second lecteur ; « corrigé » = écart confirmé puis corrigé (le registre des décisions donne le numéro) ; « décision du porteur » = le texte laissait un choix, tranché par le porteur (le registre donne le numéro) ; « question au porteur » = le texte laisse un choix encore ouvert ; « sans objet » = l'article ne demande rien au logiciel.
 
 ## Par texte
 
@@ -15,13 +15,13 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Décret n° 009/2002 du 05 février 2002 portant création et statuts d'un établissement public dénommé « Fonds So | 28 | 0 | 0 | 0 | 0 | 0 |
 | Loi n°18/019 du 09 juillet 2018 relative aux systèmes de paiement et de règlement-titres | 141 | 34 | 28 | 6 | 0 | 0 |
 | Instruction n° 4 (aux banques), modification n° 76, « Concerne | 28 | 0 | 0 | 0 | 0 | 0 |
-| Instruction n°5 (modification n°3) aux établissements de crédit relative à la centrale des risques, avec son a | 31 | 13 | 4 | 8 | 1 | 0 |
+| Instruction n°5 (modification n°3) aux établissements de crédit relative à la centrale des risques, avec son a | 31 | 13 | 4 | 9 | 0 | 0 |
 | Instruction n° 6 (Aux Etablissements de Crédit), modification n° 5 | 18 | 0 | 0 | 0 | 0 | 0 |
 | Instruction n°10 (modification n°47) aux banques agréées relative à la constitution de la réserve obligatoire | 12 | 0 | 0 | 0 | 0 | 0 |
-| Instruction n° 13 (modification n° 5) aux établissements de crédit relative à la mise à l'index | 22 | 14 | 8 | 5 | 1 | 0 |
+| Instruction n° 13 (modification n° 5) aux établissements de crédit relative à la mise à l'index | 22 | 14 | 8 | 6 | 0 | 0 |
 | Instruction n° 14 (modification n° 7) aux banques relative aux normes prudentielles de gestion | 66 | 0 | 0 | 0 | 0 | 0 |
-| Annexes de l'Instruction BCC n°15 (modification n°3 du 01/09/2023) aux établissements de crédit et aux société | 33 | 22 | 12 | 7 | 3 | 0 |
-| Instruction n°15 (modification n°3) aux établissements de crédit et aux sociétés financières portant normes re | 111 | 73 | 56 | 14 | 3 | 0 |
+| Annexes de l'Instruction BCC n°15 (modification n°3 du 01/09/2023) aux établissements de crédit et aux société | 33 | 22 | 12 | 7 | 0 | 0 |
+| Instruction n°15 (modification n°3) aux établissements de crédit et aux sociétés financières portant normes re | 111 | 73 | 56 | 14 | 0 | 0 |
 | Instruction n° 15 bis (modification n° 4) aux établissements de crédit et aux sociétés financières relative à  | 13 | 6 | 3 | 3 | 0 | 0 |
 | Instruction n°16 (modification n°3) aux établissements de crédit concernant les règles prudentielles relatives | 39 | 0 | 0 | 0 | 0 | 0 |
 | Instruction n°17 (modification n°3) aux établissements de crédit et sociétés financières relative aux règles p | 90 | 0 | 0 | 0 | 0 | 0 |
@@ -36,8 +36,8 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n° 25 relative à la normalisation du chèque | 36 | 4 | 4 | 0 | 0 | 0 |
 | Instruction n° 26 de la Banque Centrale du Congo relative à la normalisation de la lettre de change | 43 | 0 | 0 | 0 | 0 | 0 |
 | Instruction n°27 relative à la normalisation du billet à ordre | 44 | 0 | 0 | 0 | 0 | 0 |
-| Instruction n°28 relative à la normalisation des coordonnées bancaires | 15 | 8 | 1 | 6 | 1 | 0 |
-| Instruction n° 29 aux établissements de crédit et institutions de micro finance sur l'activité des agents banc | 35 | 10 | 6 | 0 | 4 | 0 |
+| Instruction n°28 relative à la normalisation des coordonnées bancaires | 15 | 8 | 1 | 7 | 0 | 0 |
+| Instruction n° 29 aux établissements de crédit et institutions de micro finance sur l'activité des agents banc | 35 | 10 | 6 | 0 | 0 | 0 |
 | Instruction n°33 relative au fonctionnement du système de transfert automatisé (ATS) | 75 | 6 | 6 | 0 | 0 | 0 |
 | Instruction n°35 (modification n°1) relative à l'activité de crédit-bail | 47 | 5 | 5 | 0 | 0 | 0 |
 | Instruction n° 36 aux établissements de crédit et institutions de micro finance relative à la continuité d'act | 70 | 5 | 5 | 0 | 0 | 0 |
@@ -46,16 +46,16 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n° 38 aux établissements de crédit et aux institutions de micro finance relative à la fixation du  | 21 | 14 | 10 | 4 | 0 | 0 |
 | Instruction n° 38 bis portant règlement général du marché des valeurs du Trésor | 51 | 0 | 0 | 0 | 0 | 0 |
 | Instruction n° 39 aux établissements de crédit et aux institutions de micro finance relative à la gestion des  | 24 | 8 | 6 | 2 | 0 | 0 |
-| Instruction n° 40 aux établissements de crédit et aux institutions de micro finance relative à la publication  | 31 | 18 | 8 | 9 | 1 | 0 |
+| Instruction n° 40 aux établissements de crédit et aux institutions de micro finance relative à la publication  | 31 | 18 | 8 | 10 | 0 | 0 |
 | Instruction n°42 relative aux règles applicables à la monétique en République Démocratique du Congo | 50 | 10 | 10 | 0 | 0 | 0 |
 | Instruction n°43 aux établissements de crédit et institutions de micro finance relative à la promotion de la m | 15 | 0 | 0 | 0 | 0 | 0 |
 | Instruction n°44 (modification n°2) portant mesures spéciales applicables aux établissements de crédit et soci | 21 | 8 | 3 | 5 | 0 | 0 |
 | Instruction n° 45 relative aux mesures de vigilance applicables lors de l'ouverture d'un compte spécial | 31 | 6 | 6 | 0 | 0 | 0 |
-| Instruction n°51 fixant les règles relatives aux transactions des établissements de crédit et sociétés financi | 21 | 13 | 7 | 4 | 1 | 0 |
-| Instruction n°52 aux établissements de crédit et sociétés financières relative à la prévention, à la centralis | 40 | 21 | 11 | 8 | 2 | 0 |
-| Instruction n°53 relative aux conditions d'agrément des sociétés financières, de leurs dirigeants et de modifi | 76 | 12 | 9 | 0 | 3 | 0 |
+| Instruction n°51 fixant les règles relatives aux transactions des établissements de crédit et sociétés financi | 21 | 13 | 7 | 4 | 0 | 0 |
+| Instruction n°52 aux établissements de crédit et sociétés financières relative à la prévention, à la centralis | 40 | 21 | 11 | 9 | 0 | 0 |
+| Instruction n°53 relative aux conditions d'agrément des sociétés financières, de leurs dirigeants et de modifi | 76 | 12 | 9 | 3 | 0 | 0 |
 | Addendum à l'Instruction n°54 du 14 août 2023 relative au gouvernement d'entreprise des sociétés financières | 5 | 0 | 0 | 0 | 0 | 0 |
-| Instruction n°55 aux établissements de crédit et sociétés financières relative à la discipline de marché | 50 | 14 | 7 | 5 | 2 | 0 |
+| Instruction n°55 aux établissements de crédit et sociétés financières relative à la discipline de marché | 50 | 14 | 7 | 5 | 0 | 0 |
 | Instruction n°57 aux banques, aux bureaux de change agréés et aux changeurs manuels concernant les modalités d | 22 | 0 | 0 | 0 | 0 | 0 |
 | Instruction n°58 relative à l'interopérabilité des systèmes de paiement monétique et à la participation au Swi | 33 | 7 | 7 | 0 | 0 | 0 |
 | Instruction n°60 relative à l'homologation et à la publication de la grille tarifaire des services offerts par | 11 | 0 | 0 | 0 | 0 | 0 |
@@ -65,16 +65,16 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction (sans numéro) aux banques et bureaux de change agréés (tous), « Concerne | 28 | 0 | 0 | 0 | 0 | 0 |
 | Instruction n° 0010 de la Banque Centrale du Congo relative à la fixation du capital minimum des institutions  | 9 | 3 | 2 | 1 | 0 | 0 |
 | Instruction n° 0011 relative au fonctionnement d'une faîtière | 49 | 8 | 5 | 3 | 0 | 0 |
-| Instruction n° 002 relative aux normes prudentielles des coopératives d'épargne et de crédit ainsi que des ins | 55 | 47 | 35 | 11 | 1 | 0 |
-| Instruction n°003 aux coopératives d'épargne et de crédit ainsi qu'aux institutions de micro finance relative  | 27 | 21 | 14 | 6 | 1 | 0 |
+| Instruction n° 002 relative aux normes prudentielles des coopératives d'épargne et de crédit ainsi que des ins | 55 | 47 | 35 | 12 | 0 | 0 |
+| Instruction n°003 aux coopératives d'épargne et de crédit ainsi qu'aux institutions de micro finance relative  | 27 | 21 | 14 | 7 | 0 | 0 |
 | Instruction n°004 aux coopératives d'épargne et de crédit et aux institutions de micro finance relative aux in | 23 | 18 | 8 | 10 | 0 | 0 |
 | Instruction n°005 aux coopératives d'épargne et de crédit et aux institutions de micro finance relative au fin | 11 | 5 | 2 | 3 | 0 | 0 |
 | Instruction n° 006 aux coopératives d'épargne et de crédit et aux institutions de micro finance relative à l'u | 6 | 2 | 2 | 0 | 0 | 0 |
-| Instruction n°007 (modification n°1) au gouvernement d'entreprise des institutions de microfinance | 49 | 6 | 4 | 1 | 1 | 0 |
-| Instruction n°008 (modification n°1) aux institutions de microfinance relative aux règles prudentielles en mat | 77 | 20 | 16 | 2 | 2 | 0 |
+| Instruction n°007 (modification n°1) au gouvernement d'entreprise des institutions de microfinance | 49 | 6 | 4 | 2 | 0 | 0 |
+| Instruction n°008 (modification n°1) aux institutions de microfinance relative aux règles prudentielles en mat | 77 | 20 | 16 | 3 | 0 | 0 |
 | Instruction n° 009 aux coopératives d'épargne et de crédit et aux institutions de micro finance relative à la  | 29 | 18 | 18 | 0 | 0 | 0 |
 | Instruction n° 34 aux coopératives d'épargne et de crédit ainsi qu'aux institutions de micro finance relative  | 60 | 18 | 18 | 0 | 0 | 0 |
-| Instruction n°41 (modification n°1) aux institutions de microfinance relative aux conditions d'agrément, de mo | 79 | 19 | 14 | 2 | 3 | 0 |
+| Instruction n°41 (modification n°1) aux institutions de microfinance relative aux conditions d'agrément, de mo | 79 | 19 | 14 | 5 | 0 | 0 |
 | Ordonnance-loi n° 67-272 du 23 juin 1967 relative aux pouvoirs réglementaires de la Banque nationale du Congo  | 23 | 4 | 4 | 0 | 0 | 0 |
 | Ordonnance n° 88-173 du 29 octobre 1988 portant fixation du taux et des modalités de perception de la prime de | 4 | 0 | 0 | 0 | 0 | 0 |
 | Décret-loi n° 080 du 17 juin 1998 instituant une nouvelle unité monétaire en République démocratique du Congo | 8 | 3 | 3 | 0 | 0 | 0 |
@@ -88,7 +88,7 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Loi n° 002/2002 du 02 février 2002 portant dispositions applicables aux coopératives d'épargne et de crédit | 109 | 27 | 25 | 1 | 1 | 0 |
 | PCCI (BCC, juillet 2009), introduction dispositions generales | 15 | 9 | 8 | 1 | 0 | 0 |
 | PCCI (BCC, juillet 2009), organisation comptable principes fondamentaux | 49 | 32 | 30 | 2 | 0 | 0 |
-| PCCI (BCC, juillet 2009), definitions evaluation comptabilisation | 39 | 23 | 19 | 2 | 2 | 0 |
+| PCCI (BCC, juillet 2009), definitions evaluation comptabilisation | 39 | 23 | 19 | 2 | 0 | 0 |
 | PCCI (BCC, juillet 2009), cadre comptes attributs controle gouvernance | 29 | 26 | 24 | 2 | 0 | 0 |
 | PCCI (BCC, juillet 2009), classe 1 fonds propres emprunts | 33 | 30 | 30 | 0 | 0 | 0 |
 | PCCI (BCC, juillet 2009), classe 2 valeurs immobilisees | 91 | 90 | 90 | 0 | 0 | 0 |
@@ -99,19 +99,19 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | PCCI (BCC, juillet 2009), classe 6 charges | 45 | 44 | 43 | 1 | 0 | 0 |
 | PCCI (BCC, juillet 2009), classe 7 produits | 101 | 99 | 98 | 1 | 0 | 0 |
 | PCCI (BCC, juillet 2009), classe 8 solde gestion | 13 | 13 | 13 | 0 | 0 | 0 |
-| PCCI (BCC, juillet 2009), liste des comptes | 26 | 21 | 18 | 2 | 1 | 0 |
-| Loi n° 22/069 du 27 décembre 2022 (activité et contrôle des établissements de crédit) | 201 | 30 | 27 | 2 | 1 | 0 |
-| Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | 215 | 48 | 39 | 6 | 3 | 0 |
-| Loi n° 25/048 du 1er juillet 2025 modifiant la loi n° 22/068 | 42 | 17 | 15 | 1 | 1 | 0 |
+| PCCI (BCC, juillet 2009), liste des comptes | 26 | 21 | 18 | 2 | 0 | 0 |
+| Loi n° 22/069 du 27 décembre 2022 (activité et contrôle des établissements de crédit) | 201 | 30 | 27 | 3 | 0 | 0 |
+| Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | 215 | 48 | 39 | 6 | 0 | 0 |
+| Loi n° 25/048 du 1er juillet 2025 modifiant la loi n° 22/068 | 42 | 17 | 15 | 1 | 0 | 0 |
 | Code civil, Livre III, Titre I « Des contrats ou des obligations conventionnelles en général » | 246 | 32 | 25 | 7 | 0 | 0 |
 | Code civil, Livre III, Titre VI « Du prêt » | 35 | 7 | 6 | 1 | 0 | 0 |
 | Code civil, Livre III, Titre VII « Du dépôt et du séquestre » | 44 | 7 | 7 | 0 | 0 | 0 |
-| Code civil, Livre III, Titre VIII « Du mandat » | 26 | 11 | 10 | 0 | 1 | 0 |
+| Code civil, Livre III, Titre VIII « Du mandat » | 26 | 11 | 10 | 0 | 0 | 0 |
 | Code civil, Livre III, Titre IX « Du cautionnement » | 1 | 0 | 0 | 0 | 0 | 0 |
 | Code civil, Livre III, Titre XI « Du gage » | 15 | 0 | 0 | 0 | 0 | 0 |
 | Code civil, Livre III, Titre XII « De la prescription » | 48 | 1 | 1 | 0 | 0 | 0 |
 | Décret-loi du 1er décembre 1960 relatif aux prescriptions, délais, clauses de la déchéance et termes de grâce  | 5 | 0 | 0 | 0 | 0 | 0 |
-| Ordonnance-loi 35-115 du 7 mars 1960, ventes et prêts à tempérament (M.C., 1960, p. 1074), et ordonnance 35-12 | 41 | 14 | 11 | 0 | 3 | 0 |
+| Ordonnance-loi 35-115 du 7 mars 1960, ventes et prêts à tempérament (M.C., 1960, p. 1074), et ordonnance 35-12 | 41 | 14 | 11 | 0 | 0 | 0 |
 | loi-003-2002-etablissements-credit-abroge/loi-003-2002-texte-integral.md | 2 | 0 | 0 | 0 | 0 | 0 |
 | loi-11-020-activite-microfinance/instruction-006-utilisation-pcci.md | 1 | 0 | 0 | 0 | 0 | 0 |
 | pcci-plan-comptable-coopec-imf/15-terminologie.md | 1 | 0 | 0 | 0 | 0 | 0 |
@@ -145,14 +145,14 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | instructions-bcc-etablissements-credit-imf/instruction-40-publication-conditions-banque.md | 1 | 0 | 0 | 0 | 0 | 0 |
 | instructions-bcc-etablissements-credit-imf/instruction-41-conditions-agrement.md | 1 | 0 | 0 | 0 | 0 | 0 |
 
-## Écarts confirmés (166)
+## Écarts confirmés (182)
 
 | Texte | Article | Ce que le texte impose | Suite |
 |---|---|---|---|
 | Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 5 | Contenu minimal transmis par les établissements de crédit : données signalétiques ; tout crédit par mise à disposition des fonds et par signature ; respect des échéances ; incidents de paiement et difficultés de rembours | corrigé (T386, T387) |
-| Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 8 | Transmission au moins mensuelle, dans les 15 jours après la fin du mois (établissements de crédit). Autres fournisseurs : délai fixé par convention, 30 jours au plus. | corrigé (T387), question au porteur |
+| Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 8 | Transmission au moins mensuelle, dans les 15 jours après la fin du mois (établissements de crédit). Autres fournisseurs : délai fixé par convention, 30 jours au plus. | corrigé (T387, T428) |
 | Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 10 | Anomalies signalées par le BIC : le fournisseur vérifie, corrige et retransmet, en 5 jours ouvrables (simples) ou 15 (complexes) au plus ; le contrat fixe la notification et le suivi. | corrigé (T387) |
-| Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 16 | Consentement préalable et libre du client au partage avec les BIC et à la consultation, pour chaque demande de crédit ; renseignements à lui donner (données consultées, confidentialité et conservation, conséquences d'un  | corrigé (T385), question au porteur |
+| Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 16 | Consentement préalable et libre du client au partage avec les BIC et à la consultation, pour chaque demande de crédit ; renseignements à lui donner (données consultées, confidentialité et conservation, conséquences d'un  | corrigé (T385, T426, T427) |
 | Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 18 | Le document du consentement est conservé dans chaque dossier de crédit, toute la durée de la relation de crédit. | corrigé (T385) |
 | Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 21 | Réclamation déposée au BIC ou chez le fournisseur, avec les preuves et une copie certifiée de la pièce d'identité ; accusé de réception à tout initiateur. | corrigé (T388) |
 | Instruction n° 65 relative à la collecte, au stockage, au tr | Art. 22 | Réclamation reçue par le fournisseur : transmise au BIC concerné dans les 5 jours ouvrables, par un moyen qui laisse une trace écrite. | corrigé (T388) |
@@ -170,8 +170,10 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n°5 (modification n°3) aux établissements de cré | Règlement, art. 7, al. 2 et 3 | Communiquer « tout évènement significatif survenu dans la vie du bénéficiaire de crédit pendant la période de remboursement de crédit », « notamment de changement de dirigeants ou associés, modification d'adresse ou de l | corrigé (T279) |
 | Instruction n°5 (modification n°3) aux établissements de cré | Règlement, art. 13, al. 1 | « Tout participant à l'obligation de consulter la Centrale avant d'accorder un crédit. » | corrigé (T275) |
 | Instruction n°5 (modification n°3) aux établissements de cré | Règlement, art. 13, al. 2 | « Le participant doit préalablement obtenir le consentement écrit de l'emprunteur » au partage avec la Centrale ; « une clause d'autorisation de partage d'informations personnelles doit être prévue lors de la demande de  | corrigé (T280) |
+| Instruction n°5 (modification n°3) aux établissements de cré | Règlement, art. 13, al. 3 | « Le participant doit informer l'emprunteur de ses droits et responsabilités » : niveau d'endettement au dossier ; droit de consulter son niveau d'endettement par le participant ; contestation « dans les 15 jours suivant | corrigé (T397) |
 | Instruction n° 13 (modification n° 5) aux établissements de  | Art. 2 a | « Tous les Etablissements de crédit sont tenus de déclarer à la Banque Centrale du Congo, tout crédit en souffrance dont le recouvrement total ou partiel est improbable ou incertain. » | corrigé (T281) |
 | Instruction n° 13 (modification n° 5) aux établissements de  | Art. 7 a (crédit, engagements, ouverture de compte) | « La mise à l'index implique à charge de la personne frappée la suspension ou l'interdiction au bénéfice des services et facilités auprès de tous les organismes de crédit. » | corrigé (T282) |
+| Instruction n° 13 (modification n° 5) aux établissements de  | Art. 7 a (comptes déjà ouverts) | Même phrase : « la suspension ou l'interdiction au bénéfice des services et facilités auprès de tous les organismes de crédit », lue avec l'exception du c (paiements internationaux courants) et l'art. 8 (crédits reçus da | corrigé (T396) |
 | Instruction n° 13 (modification n° 5) aux établissements de  | Art. 8 | « Tout organisme de crédit, autre que le requérant, qui reçoit dans ses livres un crédit en faveur d'une personne mise à l'index est tenu d'en informer concomitamment la personne concernée et l'organisme de crédit requér | corrigé (T283) |
 | Instruction n° 13 (modification n° 5) aux établissements de  | Art. 11, al. 1 et 2 (levée) | « La mesure de la mise à l'index est levée d'office par la Banque centrale du Congo ou à la demande de l'organisme de crédit requérant. » La demande est accompagnée de « la preuve du remboursement intégral ou partiel [.. | corrigé (T284) |
 | Instruction n° 13 (modification n° 5) aux établissements de  | Art. 11, al. 3 (gel de trois mois) | « En cas de conclusion entre parties d'un plan de remboursement ou d'un arrangement particulier, l'exécution de la mise à l'index est gelée pendant trois mois. » | corrigé (T285) |
@@ -203,6 +205,7 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n°28 relative à la normalisation des coordonnées | Art. 3 | Renvoi au modèle : « Les caractéristiques techniques et le modèle normalisé des coordonnés bancaires sont décrits dans l'annexe jointe à la présente Instruction ». | corrigé (T363) |
 | Instruction n°28 relative à la normalisation des coordonnées | Annexe, § 1 (Éléments constitutifs du RIB ou RIP) | « Le RIB ou le RIP, constitué de 23 caractères », contient : code établissement (5, numérique, « Compléter avec des 0 à gauche ») ; code agence (5, numérique) ; numéro de compte (11, numérique, « Compléter avec des 0 à g | corrigé (T363) |
 | Instruction n°28 relative à la normalisation des coordonnées | Annexe, § 2 (Calcul de la clé RIB modulo 97) | N = code banque (5) + code agence (5) + numéro de compte (11), soit 21 chiffres ; « Formule : Clé RIB = 97 - (reste de la division 100xN/97) » ; résultat « compris entre 01 et 97 », sur 2 positions. | corrigé (T363) |
+| Instruction n°28 relative à la normalisation des coordonnées | Annexe, § 4 (Vérification de la clé RIB) | Les 23 chiffres (code établissement, code agence, numéro de compte, clé) forment un nombre dont « le reste de la division de N par 97 est égal à 0 ». | corrigé (T416) |
 | Instruction n°28 relative à la normalisation des coordonnées | Annexe, § 5 (Code établissement) | « Le code établissement est attribué par la Banque Centrale à chaque assujetti. » | corrigé (T292) |
 | Instruction n°28 relative à la normalisation des coordonnées | Annexe, § 6 (Code agence) | « Le code agence est attribué par l'assujetti à chacune de ces agences », sur 5 caractères numériques (§ 1, ordre 2) ; « La Banque Centrale du Congo étant informée de ces numéros ». | corrigé (T362) |
 | Instruction n°28 relative à la normalisation des coordonnées | Annexe, § 7 (Numéro de compte) | « Le numéro de compte du client est attribué par l'assujetti qui a procédé à l'ouverture du compte », sur 11 caractères numériques complétés de 0 à gauche (§ 1, ordre 3). | corrigé (T363) |
@@ -220,6 +223,7 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n° 40 aux établissements de crédit et aux instit | Art. 10, al. 2 | « La constitution de l'épargne obligatoire ne peut en aucun cas être déduite du montant du crédit accordé ». | corrigé (T353) |
 | Instruction n° 40 aux établissements de crédit et aux instit | Art. 12, al. 1 | « Tout autre frais et/ou commission non repris dans la présente Instruction doit faire l'objet d'une autorisation préalable de la Banque Centrale du Congo ». | corrigé (T356) |
 | Instruction n° 40 aux établissements de crédit et aux instit | Art. 13 | Les institutions sont tenues « de délivrer un bordereau ou tout autre document à tout client ayant bénéficié de sa part d'un produit ou service financier ». | corrigé (T361) |
+| Instruction n° 40 aux établissements de crédit et aux instit | Art. 14, al. 1 | Les institutions donnent « aux demandeurs de crédit au moins quatre (4) jours calendriers pour lire le contrat […], exception faite de renouvèlement du crédit consenti au même client dans les conditions similaires ». Ell | corrigé (T415) |
 | Instruction n° 40 aux établissements de crédit et aux instit | Art. 14, al. 2 | Le contrat « doit inclure essentiellement » : les frais et charges et le TEG ; « le coût total agrégé […] ainsi que l'échéancier » ; les principales caractéristiques ; les risques significatifs ; un résumé de la politiqu | corrigé (T355) |
 | Instruction n° 40 aux établissements de crédit et aux instit | Art. 19 | « Lorsqu'il existe une condition relative à l'épargne forcée ou obligatoire, les établissements assujettis doivent informer le client des modalités d'accès au compte susmentionné ». | corrigé (T353) |
 | Instruction n°44 (modification n°2) portant mesures spéciale | Art. 3, 1er tiret | Les assujettis sont tenus « d'annuler ou abandonner les pénalités de retard sur les créances en souffrance pendant la période de la crise sécuritaire », pour les seuls clients touchés (art. 5). | corrigé (T373) |
@@ -238,7 +242,11 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n°52 aux établissements de crédit et sociétés fi | Art. 15 | Déclarer à la CIP/SRCC « dans les 48 heures suivant leur matérialisation » : ouverture ou clôture de compte ; création d'un client ou d'un mandataire ; modification de l'identification ou de la situation juridique ou adm | corrigé (T291) |
 | Instruction n°52 aux établissements de crédit et sociétés fi | Art. 18 | Déclarer à la CIP/SRIP les incidents pour : absence ou insuffisance de provision sur chèque ou effet de commerce ; « la violation d'une interdiction bancaire ou judiciaire » ; « l'utilisation frauduleuse ou abusive d'un  | corrigé (T289) |
 | Instruction n°52 aux établissements de crédit et sociétés fi | Art. 20 | « Avant toute déclaration d'un incident de paiement, l'établissement assujetti doit s'assurer que le compte du client sur lequel porte l'incident a été préalablement enregistré dans le sous-registre clients-comptes (SRCC | corrigé (T289) |
+| Instruction n°52 aux établissements de crédit et sociétés fi | Art. 25 | Déclarer à la CIP/SRLBC-FTP « les informations sur les clients, comptes et tous les instruments de paiement concernés par l'infraction en matière de blanchiment de capitaux et de financement du terrorisme et de la prolif | corrigé (T399) |
 | Instruction n°52 aux établissements de crédit et sociétés fi | Art. 26 | Déclarer à la CIP/SRBC-FTP « la liste des clients considérés comme Personnes Politiquement Exposées au sens de la Loi n°22/068 ». | corrigé (T293) |
+| Instruction n°53 relative aux conditions d'agrément des soci | Art. 5, tirets 4 et 5 | Autorisation préalable pour « l'acquisition, par une société financière, des participations dans une entreprise étrangère » et pour « les opérations de placement portant sur des titres émis ou garantis par un État étrang | corrigé (T422) |
+| Instruction n°53 relative aux conditions d'agrément des soci | Art. 38 | « Toute prise de participation d'une société financière dans une entité immatriculée à l'étranger est soumise à l'autorisation préalable », avec dossier complet. | corrigé (T422) |
+| Instruction n°53 relative aux conditions d'agrément des soci | Art. 41 | « Toute opération de placement portant sur des titres étrangers est soumise à l'autorisation préalable » ; autorisée seulement pour des titres d'un État étranger, d'un organisme international ou d'une entreprise « cotée  | corrigé (T422) |
 | Instruction n°55 aux établissements de crédit et sociétés fi | Art. 8, al. 2 | Les informations « doivent être exemptes d'erreur matérielle ou d'omission susceptible d'altérer l'analyse de la situation ». | corrigé (T336) |
 | Instruction n°55 aux établissements de crédit et sociétés fi | Art. 9, 2e tiret (ROA et ROE) | Indicateurs de rentabilité « tels que le retour sur les actifs (ROA) et le retour sur fonds propres (ROE) ». | corrigé (T336) |
 | Instruction n°55 aux établissements de crédit et sociétés fi | Art. 11 | « Les coopératives d'épargne et de crédit, les sociétés de microfinance et les entreprises de micro-crédit doivent également publier les informations sur les normes prudentielles, les indicateurs de performance et la qua | corrigé (T337) |
@@ -249,6 +257,7 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n° 0011 relative au fonctionnement d'une faîtièr | Art. 18 | « Une faîtière ne peut consentir du crédit qu'à ses assujettis. » | corrigé (T368) |
 | Instruction n° 0011 relative au fonctionnement d'une faîtièr | Art. 31 | « La dotation du fonds de sécurité ou de garantie est plafonnée à 10 % de l'actif total du réseau, au-delà duquel l'alimentation par les cotisations cesse d'être obligatoire » ; la BCC peut enjoindre un relèvement. | corrigé (T369) |
 | Instruction n° 002 relative aux normes prudentielles des coo | Art. 3 | Les IMF « doivent disposer à tout moment d'un capital social libéré au moins égal au capital minimum fixé par la Banque Centrale du Congo » | corrigé (T316) |
+| Instruction n° 002 relative aux normes prudentielles des coo | Art. 8, B | Déductions : capital souscrit non libéré (10), déficits (121), perte (131), valeurs incorporelles (20), parts dans les faîtières (252), « participations à plus d'un an détenues dans d'autres Etablissements de Crédit ou a | corrigé (T405) |
 | Instruction n° 002 relative aux normes prudentielles des coo | Art. 10, al. 1 | Titres ou emprunts subordonnés : autorisation préalable de la BCC ; « la durée initiale du contrat doit être au moins égale à cinq ans » ; « l'accord préalable de la Banque Centrale du Congo est formellement requis pour  | corrigé (T317) |
 | Instruction n° 002 relative aux normes prudentielles des coo | Art. 15 | Pondérations : « trésorerie couverte par une police d'assurance : 0 % » ; non couverte : 20 % ; « banques, institutions financières congolaises : 25 % » ; « crédits à la clientèle après déduction de dépôts de garantie su | corrigé (T318) |
 | Instruction n° 002 relative aux normes prudentielles des coo | Art. 17 | Numérateur : « disponibles en caisse (Compte 57) ; disponibles en banque (Compte 56) » | corrigé (T319) |
@@ -264,6 +273,7 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n°003 aux coopératives d'épargne et de crédit ai | Art. 9 | « Les crédits irrécupérables sont des créances irrécouvrables de plus de 12 mois. » | corrigé (T324) |
 | Instruction n°003 aux coopératives d'épargne et de crédit ai | Art. 10 | « Les crédits irrécupérables sont comptabilisés en perte lors de la clôture du bilan au 31 décembre et suivis en hors bilan. » | corrigé (T325) |
 | Instruction n°003 aux coopératives d'épargne et de crédit ai | Art. 11, al. 2 | Les intérêts non réglés sur les crédits litigieux « sont enregistrés dans le compte des produits que lorsqu'ils sont effectivement perçus ». | corrigé (T328) |
+| Instruction n°003 aux coopératives d'épargne et de crédit ai | Art. 13, al. 2 | « La Banque Centrale du Congo peut imposer toute provision ou passation en perte additionnelle lorsqu'elle l'estime nécessaire. » | corrigé (T406) |
 | Instruction n°003 aux coopératives d'épargne et de crédit ai | Art. 14, al. 1 | Les assujettis « qui ne respectent pas le niveau de provisionnement ainsi déterminé sont passibles d'une pénalité mensuelle égale à 1% de l'insuffisance entre le niveau requis et le niveau constaté à la fin de chaque moi | corrigé (T329) |
 | Instruction n°004 aux coopératives d'épargne et de crédit et | Art. 8 | « Le mode de calcul des indicateurs susvisés est repris en annexe qui fait partie intégrante de la présente Instruction ». | corrigé (T330) |
 | Instruction n°004 aux coopératives d'épargne et de crédit et | Annexe, ligne 2 : Ratio d'abandon des créances | « (Montant des crédits passés en perte durant la période) / (Montant brut moyen du portefeuille de crédits de la période) x 100 », norme « < 2 % ». | corrigé (T330) |
@@ -278,10 +288,15 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Instruction n°005 aux coopératives d'épargne et de crédit et | Art. 3 | « Les immobilisations retenues des Institutions de Micro Finance ne peuvent excéder cinquante pour cent (50 %) de leurs fonds propres prudentiels. » | corrigé (T323) |
 | Instruction n°005 aux coopératives d'épargne et de crédit et | Art. 4, al. 1 | « Les immobilisations retenues des Coopératives d'Epargne et de Crédit ne peuvent excéder cinquante pour cent (50 %) de leurs fonds propres prudentiels. » | corrigé (T323) |
 | Instruction n°005 aux coopératives d'épargne et de crédit et | Art. 4, al. 3 | « Pour les réseaux, ce ratio est calculé de manière non consolidée. » | corrigé (T322) |
+| Instruction n°007 (modification n°1) au gouvernement d'entre | Art. 17 | Missions du Conseil d'administration, dont : « décider de l'acquisition, de la construction et de la vente des actifs immobilisés au-delà de seuils fixés par le manuel des procédures », « autoriser les placements et les  | corrigé (T417, T418) |
 | Instruction n°007 (modification n°1) au gouvernement d'entre | Art. 18 | Le Conseil doit notamment « statuer en appel sur les décisions de la Commission de Crédit à l'endroit d'un membre », favoriser le travail des inspecteurs, assurer le respect des prescriptions, rendre compte annuellement  | corrigé (T370) |
+| Instruction n°008 (modification n°1) aux institutions de mic | Art. 22 | Deuxième niveau organisé en trois fonctions (activité opérationnelle, conformité, gestion des risques) ; les établissements « peuvent solliciter l'autorisation préalable de la Banque Centrale du Congo en vue de fusionner | corrigé (T419) |
 | Instruction n°008 (modification n°1) aux institutions de mic | Art. 49 | « Les limites d'exposition aux risques doivent être surveillées de manière automatisée » ; les dépassements « doivent donner lieu à des alertes automatisées » aux responsables hiérarchiques, au responsable de la gestion  | corrigé (T371) |
 | Instruction n°008 (modification n°1) aux institutions de mic | Art. 56 | Moyens de l'audit interne pour ses contrôles périodiques (méthodologie, plan pluriannuel, ressources) et accès aux informations : elle « accède, pour les besoins de sa mission, aux archives, dossiers et données ». | corrigé (T372) |
+| Instruction n°41 (modification n°1) aux institutions de micr | Art. 5, tiret 9 (prises de participation) | Autorisation préalable pour « l'acquisition, par un établissement assujetti, des participations dans une entreprise au niveau national ». | corrigé (T422) |
+| Instruction n°41 (modification n°1) aux institutions de micr | Art. 21, 2e tiret | COOPEC en activité : le membre d'un organe délibérant ou exécutif doit « détenir un compte épargne suffisamment alimenté au sein de la coopérative d'épargne et de crédit ». | corrigé (T423) |
 | Instruction n°41 (modification n°1) aux institutions de micr | Art. 61 | La BCC autorise la poursuite de la dissolution ; pendant la liquidation l'établissement reste sous son contrôle et « ne peut faire état de sa qualité d'établissement de crédit qu'en précisant qu'il est en phase de dissol | corrigé (T376) |
+| Instruction n°41 (modification n°1) aux institutions de micr | Art. 62 | Pas de participation dans les entreprises dont l'objet « ne concourt pas directement à la réalisation de son objet social », sauf titres reçus en recouvrement ; titres d'investissement « après autorisation préalable de l | corrigé (T422) |
 | Instruction n°41 (modification n°1) aux institutions de micr | Art. 66 | « Il est interdit à toute coopérative d'épargne et de crédit d'ouvrir des agences, guichets et bureaux au-delà de sa zone géographique d'intervention », c'est-à-dire « les limites territoriales de la Province dans laquel | corrigé (T375) |
 | Loi n° 002/2002 du 02 février 2002 portant dispositions appl | Art. 60 | Pour les 5° et 6° de l'art. 59, le risque comprend « tous prêts octroyés et tous engagements par signature ». « Les risques portés par les bailleurs de fonds, sur les ressources affectées, ne sont pas visés ». | corrigé (T377) |
 | PCCI (BCC, juillet 2009), introduction dispositions generale | § 2.2, al. 1, tiret 2 (liquidation) | « En cas de cessation d'activité, pour quelque cause que ce soit, la durée des opérations de liquidation est comptée pour un seul exercice, sous réserve de l'élaboration de situations annuelles provisoires. » | corrigé (T349) |
@@ -300,6 +315,7 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | PCCI (BCC, juillet 2009), liste des comptes | § 14.4.2, point 8 | Parties liées : politique de prêts, montants ou pourcentages dans les prêts, dépôts, produits, pertes, provisions et engagements. | corrigé (T342) |
 | Loi n° 22/069 du 27 décembre 2022 (activité et contrôle des  | Art. 48 (l. 792-811) | Crédits aux initiés. L'établissement ne peut pas financer l'achat de ses actions ou de ses titres. Les crédits aux personnes de l'art. 9, aux dirigeants et administrateurs, aux entreprises liées et aux apparentés sont li | corrigé (T378) |
 | Loi n° 22/069 du 27 décembre 2022 (activité et contrôle des  | Art. 54 (l. 863-866) | Avant toute décision d'affectation par l'assemblée générale, les établissements doivent « inscrire chaque année à un compte de réserve légale une somme au moins égale à 10 % de ce résultat » (le résultat net positif). L' | corrigé (T379) |
+| Loi n° 22/069 du 27 décembre 2022 (activité et contrôle des  | Art. 70 (T. III, ch. IV, sect. 1) | Mise à l'index par la BCC, étendue aux associés et dirigeants d'une personne morale : « implique la suspension ou l'interdiction du bénéfice des services et des facilités bancaires auprès de tous les établissements de cr | corrigé (T396) |
 | Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | Art. 24 | Les rémunérations et indemnités dues au personnel et aux prestataires, ainsi que les impôts et taxes dus à l'État, se paient « quel qu'en soit le montant » par virement, par voie bancaire ou postale, ou par chèque | corrigé (T305) |
 | Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | Art. 52 | Mesure de vigilance complémentaire dans quatre cas : client non présent, personne politiquement exposée, produit qui favorise l'anonymat, opération avec un État dont la législation « fait obstacle » à la lutte | corrigé (T306) |
 | Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | Art. 163 | L'institution financière qui reçoit un ordre de virement « au profit d'une personne […] faisant l'objet d'une mesure de gel » en « suspend l'exécution » et informe le CONASAFIC. Pour un virement reçu de l'étranger d'une  | corrigé (T309) |
@@ -316,53 +332,11 @@ Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme 
 | Code civil, Livre III, Titre I « Des contrats ou des obligat | Art. 182 | Compensation de plein droit : les deux dettes s'éteignent « à l'instant où elles se trouvent exister à la fois, jusqu'à concurrence de leurs quotités ». | corrigé (T383) |
 | Code civil, Livre III, Titre VI « Du prêt » | Art. 481 | « La quittance du capital, donnée sans réserve des intérêts, en fait présumer le payement, et en opère la libération. » | corrigé (T384) |
 
-## Questions au porteur (43)
+## Questions au porteur (1)
 
 | Texte | Article | Ce que le texte impose | Suite |
 |---|---|---|---|
-| Instruction n°5 (modification n°3) aux établissements de cré | Règlement, art. 13, al. 3 | « Le participant doit informer l'emprunteur de ses droits et responsabilités » : niveau d'endettement au dossier ; droit de consulter son niveau d'endettement par le participant ; contestation « dans les 15 jours suivant | question au porteur |
-| Instruction n° 13 (modification n° 5) aux établissements de  | Art. 7 a (comptes déjà ouverts) | Même phrase : « la suspension ou l'interdiction au bénéfice des services et facilités auprès de tous les organismes de crédit », lue avec l'exception du c (paiements internationaux courants) et l'art. 8 (crédits reçus da | question au porteur |
-| Annexes de l'Instruction BCC n°15 (modification n°3 du 01/09 | DSSP, Dispositif de lutte contre le BC/FT, rubriques 1 à 8 (l. 433 à 500) | Art. 96 : « déclarer mensuellement à la Banque Centrale du Congo, Direction ayant en charge la surveillance des systèmes de paiement » : vigilance constante, déclarations de soupçon (nombre, valeur, type d'instruments),  | question au porteur |
-| Annexes de l'Instruction BCC n°15 (modification n°3 du 01/09 | DSSP, Connaissance de la clientèle, rubriques 1 à 6 (l. 540 à 595) | Refus LBC-FT, PPE, non-résidents, instruments de paiement par statut juridique, ventilation par risque, comptes et PPE bénéficiaires effectifs nationaux ou étrangers, comptes « full KYC » ou « Minimum KYC », personnes ag | question au porteur |
-| Annexes de l'Instruction BCC n°15 (modification n°3 du 01/09 | DSSP, Surveillance mensuelle des instruments de paiement et des canaux d'acquisition, I.1 à I.4 et II (l. 597 à 667) | Virements (informations insuffisantes ou inexactes, « virement occasionnel superieur à USD 10.000 », en faveur des bureaux de change), monnaie électronique, cartes prépayées, transferts entrants et sortants, canaux de di | question au porteur |
-| Instruction n°15 (modification n°3) aux établissements de cr | Art. 22 | Constructions juridiques : identité du constituant du trust, des trustees, du protecteur, des bénéficiaires ou de leur catégorie, et de toute personne exerçant le contrôle ; positions équivalentes pour les autres constru | question au porteur |
-| Instruction n°15 (modification n°3) aux établissements de cr | Art. 30, ii | Recueillir et mettre à jour les éléments d'information « parmi ceux figurant sur une liste dressée, à cet effet, par la Banque Centrale du Congo ». | question au porteur |
-| Instruction n°15 (modification n°3) aux établissements de cr | Art. 96 | Déclarer mensuellement à la BCC (DSSP) les informations « suivant le modèle qui sera communiqué par voie électronique ». | question au porteur |
-| Instruction n°28 relative à la normalisation des coordonnées | Annexe, § 4 (Vérification de la clé RIB) | Les 23 chiffres (code établissement, code agence, numéro de compte, clé) forment un nombre dont « le reste de la division de N par 97 est égal à 0 ». | question au porteur |
-| Instruction n° 29 aux établissements de crédit et institutio | Art. 25 | « L'assujetti est tenu de veiller au nombre et au volume des transactions effectuées pour chaque type de service offert par l'agent bancaire ». | question au porteur |
-| Instruction n° 29 aux établissements de crédit et institutio | Art. 27 | Publier la liste à jour des agents sur le site et dans les points d'exploitation ; « communiquer à la fin de chaque trimestre à la Banque Centrale du Congo/Direction de la Surveillance des Intermédiaires Financiers la li | question au porteur |
-| Instruction n° 29 aux établissements de crédit et institutio | Annexe 1 | « Liste actualisée des agents bancaires » : institution financière, période de transmission, N°, nom de l'agent, adresse physique, date d'ouverture, activité commerciale, services offerts par l'agent. | question au porteur |
-| Instruction n° 29 aux établissements de crédit et institutio | Annexe 2 | « Canevas du rapport annuel à transmettre à la BCC » : 1. agents opérant (mêmes rubriques que l'annexe 1) ; 2. nature, nombre et valeur des transactions, « Pourcentage des transactions via les agents bancaires sur le tot | question au porteur |
-| Instruction n° 40 aux établissements de crédit et aux instit | Art. 14, al. 1 | Les institutions donnent « aux demandeurs de crédit au moins quatre (4) jours calendriers pour lire le contrat […], exception faite de renouvèlement du crédit consenti au même client dans les conditions similaires ». Ell | question au porteur |
-| Instruction n°51 fixant les règles relatives aux transaction | Art. 15 | Déclarer « mensuellement à la Banque Centrale du Congo [...] les crédits accordés aux personnes apparentées conformément au modèle de reporting défini dans l'applicatif BSA ». | question au porteur |
-| Instruction n°52 aux établissements de crédit et sociétés fi | Art. 16 | « Les établissements assujettis doivent solliciter l'autorisation préalable de la Banque Centrale du Congo avant toute modification des données relatives aux clients et à leurs comptes ». | question au porteur |
-| Instruction n°52 aux établissements de crédit et sociétés fi | Art. 25 | Déclarer à la CIP/SRLBC-FTP « les informations sur les clients, comptes et tous les instruments de paiement concernés par l'infraction en matière de blanchiment de capitaux et de financement du terrorisme et de la prolif | question au porteur |
-| Instruction n°53 relative aux conditions d'agrément des soci | Art. 5, tirets 4 et 5 | Autorisation préalable pour « l'acquisition, par une société financière, des participations dans une entreprise étrangère » et pour « les opérations de placement portant sur des titres émis ou garantis par un État étrang | question au porteur |
-| Instruction n°53 relative aux conditions d'agrément des soci | Art. 38 | « Toute prise de participation d'une société financière dans une entité immatriculée à l'étranger est soumise à l'autorisation préalable », avec dossier complet. | question au porteur |
-| Instruction n°53 relative aux conditions d'agrément des soci | Art. 41 | « Toute opération de placement portant sur des titres étrangers est soumise à l'autorisation préalable » ; autorisée seulement pour des titres d'un État étranger, d'un organisme international ou d'une entreprise « cotée  | question au porteur |
-| Instruction n°55 aux établissements de crédit et sociétés fi | Art. 9, 2e tiret (coefficient d'exploitation) | La structure de la rentabilité comprend « le coefficient d'exploitation ». Le tableau VIII lui fixe une norme « <60 % ». | question au porteur |
-| Instruction n°55 aux établissements de crédit et sociétés fi | Tableau VIII (annexe), taux de capitalisation | Ligne « Taux de capitalisation », norme « > 15 % ». | question au porteur |
-| Instruction n° 002 relative aux normes prudentielles des coo | Art. 8, B | Déductions : capital souscrit non libéré (10), déficits (121), perte (131), valeurs incorporelles (20), parts dans les faîtières (252), « participations à plus d'un an détenues dans d'autres Etablissements de Crédit ou a | question au porteur |
-| Instruction n°003 aux coopératives d'épargne et de crédit ai | Art. 13, al. 2 | « La Banque Centrale du Congo peut imposer toute provision ou passation en perte additionnelle lorsqu'elle l'estime nécessaire. » | question au porteur |
-| Instruction n°007 (modification n°1) au gouvernement d'entre | Art. 17 | Missions du Conseil d'administration, dont : « décider de l'acquisition, de la construction et de la vente des actifs immobilisés au-delà de seuils fixés par le manuel des procédures », « autoriser les placements et les  | question au porteur |
-| Instruction n°008 (modification n°1) aux institutions de mic | Art. 22 | Deuxième niveau organisé en trois fonctions (activité opérationnelle, conformité, gestion des risques) ; les établissements « peuvent solliciter l'autorisation préalable de la Banque Centrale du Congo en vue de fusionner | question au porteur |
-| Instruction n°008 (modification n°1) aux institutions de mic | Art. 48 | Les organes « sont tenus de maintenir dans les limites globales fixées par la réglementation en vigueur » les expositions aux risques ; l'organe exécutif « peut assigner aux entités opérationnelles des limites spécifique | question au porteur |
-| Instruction n°41 (modification n°1) aux institutions de micr | Art. 5, tiret 9 (prises de participation) | Autorisation préalable pour « l'acquisition, par un établissement assujetti, des participations dans une entreprise au niveau national ». | question au porteur |
-| Instruction n°41 (modification n°1) aux institutions de micr | Art. 21, 2e tiret | COOPEC en activité : le membre d'un organe délibérant ou exécutif doit « détenir un compte épargne suffisamment alimenté au sein de la coopérative d'épargne et de crédit ». | question au porteur |
-| Instruction n°41 (modification n°1) aux institutions de micr | Art. 62 | Pas de participation dans les entreprises dont l'objet « ne concourt pas directement à la réalisation de son objet social », sauf titres reçus en recouvrement ; titres d'investissement « après autorisation préalable de l | question au porteur |
 | Loi n° 002/2002 du 02 février 2002 portant dispositions appl | Art. 62 | La coopérative « est exonérée de tous impôts et taxes afférents à ses opérations de collecte de l'épargne et de distribution du crédit ». Le membre « est également exonéré de tous impôts et taxes sur les parts sociales e | question au porteur |
-| PCCI (BCC, juillet 2009), definitions evaluation comptabilis | § 7.2 (chapeau) | Les institutions « sont tenues de comptabiliser les opérations de cession d'actifs financiers de la manière décrite ci-dessous ». | question au porteur |
-| PCCI (BCC, juillet 2009), definitions evaluation comptabilis | § 7.2.2.1 | Cession parfaite : les actifs « cessent de figurer au bilan » du cédant ; gain ou perte aux comptes de plus-values ou moins-values sur cession d'actifs financiers. | question au porteur |
-| PCCI (BCC, juillet 2009), liste des comptes | § 14.4.1 Tableaux du T.E.F.F. | 22 sous-tableaux du Tableau Économique, Fiscal et Financier (n° 16 à 39 et 47) du Plan Comptable Général Congolais. | question au porteur |
-| Loi n° 22/069 du 27 décembre 2022 (activité et contrôle des  | Art. 70 (T. III, ch. IV, sect. 1) | Mise à l'index par la BCC, étendue aux associés et dirigeants d'une personne morale : « implique la suspension ou l'interdiction du bénéfice des services et des facilités bancaires auprès de tous les établissements de cr | question au porteur |
-| Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | Art. 34 ter (loi 25/048) | Bénéficiaire effectif d'une construction juridique : constituant, trustees, protecteur, bénéficiaires | question au porteur |
-| Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | Art. 57 | Virement électronique : l'institution « obtient et vérifie, concernant le donneur d'ordre, son nom complet, son numéro de compte, son adresse ou [...] son numéro d'identification nationale ou le lieu et la date de sa nai | question au porteur |
-| Loi n° 22/068 du 27 décembre 2022 (LBC/FT/FP) | Art. 207 | Les assujettis, entre autres, « tiennent, chacun en ce qui le concerne, des statistiques complètes » sur les déclarations de soupçon, les enquêtes, les biens gelés, saisis ou confisqués et l'entraide. Les modalités sont  | question au porteur |
-| Loi n° 25/048 du 1er juillet 2025 modifiant la loi n° 22/068 | Art. 34 ter | Bénéficiaire effectif d'une construction juridique : « pour les trusts, l'identité du constituant […], du ou des trustees, du protecteur, du bénéficiaire ou de la catégorie de bénéficiaires » | question au porteur |
-| Code civil, Livre III, Titre VIII « Du mandat » | Art. 530 | « Le mandat conçu en termes généraux n'embrasse que les actes d'administration. » Pour aliéner, hypothéquer ou faire un autre acte de propriété, « le mandat doit être exprès ». | question au porteur |
-| Ordonnance-loi 35-115 du 7 mars 1960, ventes et prêts à temp | O.-L. 35-115, art. 3 | Interdit la vente et le prêt à tempérament de biens et services hors des catégories fixées, et « le financement de toutes ventes par bons d'achat ou titres semblables ». | question au porteur |
-| Ordonnance-loi 35-115 du 7 mars 1960, ventes et prêts à temp | O.-L. 35-115, art. 17 | Mentions obligatoires du contrat de prêt à tempérament : identité de l'emprunteur et du prêteur avec « son numéro d'agréation », montant nominal, montant à rembourser, « le taux de chargement », échéances, date du premie | question au porteur |
-| Ordonnance-loi 35-115 du 7 mars 1960, ventes et prêts à temp | O.-L. 35-115, art. 18 | Le prêt ne peut dépasser « la différence entre le prix d'acquisition et le montant de l'acompte minimum ». Il ne s'accorde que « sur production de la preuve du paiement dudit acompte ». | question au porteur |
 
 ## Textes hors périmètre
 

@@ -12,14 +12,14 @@ PORTEE = {"logiciel": "porté par le logiciel", "hors_logiciel": "organisation d
 textes = OrderedDict()
 for x in L:
     textes.setdefault(x["texte"], []).append(x)
-s = Counter("corrigé" if x["suite"].startswith("corrigé") else x["suite"] for x in L)
+s = Counter("corrigé" if x["suite"].startswith("corrigé") else "décision du porteur" if x["suite"].startswith("décision du porteur") else x["suite"] for x in L)
 t = ["# Conformité du logiciel aux textes", "",
      "Chaque article lu des Instructions de la BCC, des lois des institutions (11/020, 002/2002, 22/069), du PCCI, de la loi 22/068 modifiée par la loi 25/048 "
      "et des titres utiles du Code civil, avec ce que le logiciel en fait. Confrontation de décembre 2026, version courte choisie par le porteur le 02/12/2026. "
      "Cette page est écrite par `replica/conformite.py` à partir de `replica/conformite-textes.csv`.", "",
      f"**{len(L)} lignes.** " + ", ".join(f"{v} {k}" for k, v in s.most_common()) + ".", "",
      "Lecture : « conforme » = le code qui porte l'article a été lu ; « conforme (vérifié) » = un écart relevé puis réfuté par un second lecteur ; "
-     "« corrigé » = écart confirmé puis corrigé (le registre des décisions donne le numéro) ; « question au porteur » = le texte laisse un choix ; "
+     "« corrigé » = écart confirmé puis corrigé (le registre des décisions donne le numéro) ; « décision du porteur » = le texte laissait un choix, tranché par le porteur (le registre donne le numéro) ; « question au porteur » = le texte laisse un choix encore ouvert ; "
      "« sans objet » = l'article ne demande rien au logiciel.", ""]
 t += ["## Par texte", "", "| Texte | Articles | Portés par le logiciel | Conformes | Corrigés | Questions | Reste |", "|---|---|---|---|---|---|---|"]
 for nom, l in textes.items():

@@ -4874,14 +4874,13 @@ const deblocage = {
     return { ...vueCredit(c), compteClient: compte ?? "", comptePositionnement: comptePositionnement(c)?.numero ?? "", fraisEncaisses: !!c.fraisEncaissesLe, retenues: retenuesCredit(c),
       contratRemisLe: c.contratRemisLe ?? "", renouvellement: renouvellementCredit(c), echeancierDeblocage: echeancierRecale(c, jourDeblocage().date) };
   },
-  /** La date à laquelle le contrat est remis au client (Instr. BCC 40, art. 14, al. 1 ; q20) : pas avant la décision, pas après la journée. Comme deblocage.remettre_contrat */
+  /** La date à laquelle le contrat est remis au client (Instr. BCC 40, art. 14, al. 1 ; q20) : pas après la journée. Comme deblocage.remettre_contrat */
   remettreContrat(id: number, p: { remisLe?: string }) {
     const u = exiger();
     const c = creditVise(id);
     const le = String(p?.remisLe ?? "").trim();
     if (!DATE_ISO.test(le)) throw new ErreurMetier("À remplir : Contrat remis le.");
     if (le > jourDeblocage().date) throw new ErreurMetier("La date de remise ne peut pas dépasser la journée ouverte.");
-    if (c.misEnPlaceLe && le < c.misEnPlaceLe) throw new ErreurMetier("Le contrat ne peut pas être remis avant la décision du crédit.");
     c.contratRemisLe = le; c.contratRemisPar = u.id; enregistrer(); return deblocage.detail(id);
   },
   /** « Encaisser frais » (p. 86) : frais et retenues arrêtés, retenus sur le prêt au déblocage (CR-6) */

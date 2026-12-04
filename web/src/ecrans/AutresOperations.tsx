@@ -23,7 +23,7 @@ const SOURCES = ["Manuel Microfina++, p. 133 à 135 : Autres opérations, quatre
   "Instr. BCC 37, art. 2 et 3, annexe, point 2 : le virement de compte à compte dans le même établissement est gratuit",
   "PCCI, compte 451 : comptes de liaison inter agences ; § 3.4 : toute donnée entrée est validée avant d'être définitive",
   "Instr. BCC 008, art. 66 : séparation des tâches ; registre S116-1 à S116-7, T21 (une somme engagée ne se dépense pas deux fois)",
-  "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (choix du porteur du 04/12/2026)"];
+  "Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 : compte 251 au débit, référence de l'autorisation préalable de la BCC (registre T422)"];
 
 /** Client choisi et ses comptes : cadres « Identifiant » et « Compte » des onglets (p. 134) */
 export function useClient() {

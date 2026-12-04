@@ -97,7 +97,7 @@ def controler_lecture(c: dict, d: date) -> None:
 
 
 def remettre_contrat(u, cid: int, p) -> dict:
-    """La date à laquelle le contrat est remis au client (Instr. BCC 40, art. 14, al. 1 ; choix du porteur q20) : pas avant la décision, pas après la journée"""
+    """La date à laquelle le contrat est remis au client (Instr. BCC 40, art. 14, al. 1 ; choix du porteur q20) : pas après la journée"""
     exiger(u)
     c = credit_vise(u, cid)
     le = (p or {}).get("remisLe")
@@ -109,8 +109,6 @@ def remettre_contrat(u, cid: int, p) -> dict:
         raise ErreurMetier("À remplir : Contrat remis le.")
     if le > jour(u):
         raise ErreurMetier("La date de remise ne peut pas dépasser la journée ouverte.")
-    if c["mis_en_place_le"] and le < c["mis_en_place_le"]:
-        raise ErreurMetier("Le contrat ne peut pas être remis avant la décision du crédit.")
     executer("update credit set contrat_remis_le = %s, contrat_remis_par = %s where id = %s", (le, u["id"], c["id"]))
     return detail(u, cid)
 
