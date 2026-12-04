@@ -87,7 +87,7 @@ async function demandeVerifiee(produit: Record<string, unknown> = PRODUIT_CREDIT
   const ctx = await api.dossiers.contexte();
   const pr = ctx.provinces.find((x) => x.nom === "Kinshasa")!.id, vi = ctx.villes.find((x) => x.provinceId === pr)!.id;
   const e = { nbHommes: 0, nbFemmes: 1, montantHommes: 0, montantFemmes: 100000000, nbGroupes: 0 };
-  const x = await api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1", ...(await infosCredit(objet)), ...infos });
+  const x = await api.dossiers.demander({ produitId: pid, tiersId: 1, duree: 12, provinceId: pr, villeId: vi, ...e, ressaisie: e, consentementLe: "2026-11-01", consentementRef: "CR-1", consentementBic: true, ...(await infosCredit(objet)), ...infos });
   await connecter("stshibanda");   // la responsable crédit vérifie, le chef décide (Instr. BCC 008, art. 66 ; registre CR-28)
   await api.dossiers.controler(x.id, VERIF);
   return x.id;
@@ -3195,7 +3195,7 @@ describe("journée de guichet", () => {
     expect((await api.analyses.historique(1)).analyses[0]!.numero).toBe("AF000001");
   });
 
-  it("consentement aux bureaux d'information sur le crédit : lié à la demande, vérifié à la décision, reçu à la décision d'une demande ancienne (Instr. BCC 65, art. 16 à 18)", async () => {
+  it("consentement à la Centrale des risques lié à la demande, vérifié à la décision ; celui aux bureaux d'information sur le crédit, case à part (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 à 18 ; q32)", async () => {
     const did = await demandeVerifiee();
     expect(_etat().consentements.filter((c) => c.demandeId === did).map((c) => [c.bic, c.commentaire])).toEqual([[true, "Demande de crédit DC000001"]]);
     expect((await api.dossiers.lister("controlee"))[0]).toMatchObject({ consentementLe: "2026-11-01", consentementRef: "CR-1", consentementBic: true });
@@ -3204,13 +3204,12 @@ describe("journée de guichet", () => {
     // le consentement d'une autre demande, ou celui de l'ancienne route (posé par demandeVerifiee), ne vaut pas pour celle-ci
     const c = _etat().consentements.find((y) => y.demandeId === did)!;
     delete c.demandeId;
-    await expect(api.dossiers.approuver(did, a)).rejects.toThrow("Pas de consentement écrit à la Centrale des risques et aux bureaux d'information sur le crédit pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 18).");
-    // demande saisie avant : sa clause ancienne ne vise que la Centrale des risques ; la décision reçoit la nouvelle
+    await expect(api.dossiers.approuver(did, a)).rejects.toThrow("Pas de consentement écrit à la Centrale des risques pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 18).");
+    // q32 : la Centrale des risques seule suffit au crédit ; le refus des bureaux ne l'empêche pas
     Object.assign(c, { demandeId: did, bic: false });
     expect((await api.dossiers.lister("controlee"))[0]!.consentementBic).toBe(false);
-    await expect(api.dossiers.approuver(did, { ...a, consentementLe: "2026-11-04" })).rejects.toThrow("pièce signée");
-    expect((await api.dossiers.approuver(did, { ...a, consentementLe: "2026-11-04", consentementRef: "CB-7" })).creditId).toBeTruthy();
-    expect(_etat().consentements.filter((y) => y.demandeId === did).map((y) => [y.bic, y.code])).toEqual([[false, "CR-1"], [true, "CB-7"]]);
+    expect((await api.dossiers.approuver(did, a)).creditId).toBeTruthy();
+    expect(_etat().consentements.filter((y) => y.demandeId === did).map((y) => [y.bic, y.code])).toEqual([[false, "CR-1"]]);
   });
 
   it("dossier de crédit (S86 à S88) : double saisie, contrôle par un autre, approbation avec Centrale des risques, fonds propres, plafond, apparenté", async () => {
@@ -3407,6 +3406,7 @@ describe("journée de guichet", () => {
     const cid = await creditMisEnPlace(produit, infos);
     await connecter("lkabeya");   // le service financier autorise, comme la décision ; le comptable, qui débloque, ne vise pas (Instr. BCC 008, art. 66)
     await api.visasCredit.viser(cid, "service_financier", { avis: "accepte" });
+    _etat().credits.find((c) => c.id === cid)!.contratRemisLe = "2026-01-01";   // contrat remis quatre jours avant au moins (Instr. BCC 40, art. 14 ; q20)
     return cid;
   }
 
@@ -3568,6 +3568,7 @@ describe("journée de guichet", () => {
     const cid = await creditVise(produit);
     await connecter("engalula");
     await api.deblocage.encaisserFrais(cid);
+    _etat().credits.find((c) => c.id === cid)!.contratRemisLe = "2026-01-01";   // Instr. BCC 40, art. 14 (q20)
     const net = (await api.deblocage.detail(cid)).retenues.net, s = (await api.caisses.duCaissier())!;
     await api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: billets(await api.caisses.theorique(s.id, "CDF"), net) });
     return cid;
@@ -3609,6 +3610,7 @@ describe("journée de guichet", () => {
     const pr = (await api.dossiers.approuver(dm.id, { montantApprouve: 100000000, ...DECISION })).creditId!;
     await connecter("lkabeya"); await api.visasCredit.viser(pr, "service_financier", { avis: "accepte" });
     await connecter("engalula"); await api.deblocage.encaisserFrais(pr);
+    _etat().credits.find((c) => c.id === pr)!.contratRemisLe = "2026-01-01";   // Instr. BCC 40, art. 14 (q20)
     const net = (await api.deblocage.detail(pr)).retenues.net, ss = (await api.caisses.duCaissier())!;
     await api.deblocage.debloquerCaisse(pr, { cle: cle(), coupures: billets(await api.caisses.theorique(ss.id, "CDF"), net) });
     await connecter("bkasongo");
@@ -4089,6 +4091,7 @@ describe("journée de guichet", () => {
     expect((await api.centraleRisques.evenements("2026-11-05", "2026-11-05", "declare")).map((x) => x.referenceDeclaration)).toEqual(["CR-AUT-1"]);
     await connecter("engalula");
     await api.deblocage.encaisserFrais(cid);
+    _etat().credits.find((c) => c.id === cid)!.contratRemisLe = "2026-01-01";   // Instr. BCC 40, art. 14 (q20)
     const net = (await api.deblocage.detail(cid)).retenues.net, s = (await api.caisses.duCaissier())!;
     await api.deblocage.debloquerCaisse(cid, { cle: cle(), coupures: billets(await api.caisses.theorique(s.id, "CDF"), net) });
     expect(await cr("blocage_garantie")).toEqual([["Épargne bloquée en garantie", "2026-11-05", 10000000]]);
@@ -4520,14 +4523,14 @@ describe("journée de guichet", () => {
     const b = await api.engagements.beneficiaire(1);
     const ce = b.comptes.find((x) => x.devise === "CDF")!;
     const base = { tiersId: 1, reference: "ES-001", type: "caution", description: "Caution de marché", montant: 50000000, duree: 6, pourcentage: "1,5", forfait: 100000, garantie: 200000,
-      compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04", consultationCrRef: "CR-2026-0101", consentementLe: "2026-11-03", consentementRef: "CS-2026-0101" };
+      compteEpargneId: ce.id, compteGarantiId: ce.id, consultationCrLe: "2026-11-04", consultationCrRef: "CR-2026-0101", consentementLe: "2026-11-03", consentementRef: "CS-2026-0101", consentementBic: true };
     await expect(api.engagements.enregistrer({ ...base, reference: " ", type: "x" })).rejects.toThrow("Référence, Type engagement");
     // Consultation préalable de la Centrale des risques (Instr. BCC 05, annexe I, art. 4 et 13 ; registre T275), comme le serveur
     await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "" })).rejects.toThrow("À remplir : Date de consultation de la Centrale des risques (Instr. BCC 05, annexe I, art. 4).");
     await expect(api.engagements.enregistrer({ ...base, consultationCrLe: "2026-11-06" })).rejects.toThrow("date (pas après la journée)");
     await expect(api.engagements.enregistrer({ ...base, consultationCrRef: " " })).rejects.toThrow("référence du rapport");
     // Consentement écrit de l'emprunteur (Instr. BCC 05, annexe I, art. 13, al. 2 ; registre T280), comme le serveur
-    await expect(api.engagements.enregistrer({ ...base, consentementLe: "" })).rejects.toThrow("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, signé le (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).");
+    await expect(api.engagements.enregistrer({ ...base, consentementLe: "" })).rejects.toThrow("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).");
     await expect(api.engagements.enregistrer({ ...base, consentementRef: "" })).rejects.toThrow("référence de la pièce signée");
     await expect(api.engagements.enregistrer({ ...base, consentementLe: "2026-11-06" })).rejects.toThrow("ne peut pas être après la journée");
     await connecter("jpmukendi");

@@ -189,21 +189,20 @@ def effectifs(d) -> dict:
             "nbGroupes": entier(d, "nbGroupes", "Nombre de groupes solidaires")}
 
 
-def consentement_lu(d, j: date) -> tuple[date, str]:
-    """Clause signée par le client : Centrale des risques (Instr. BCC 05, annexe I, art. 13) et bureaux d'information sur le crédit (Instr. BCC 65,
-    art. 16 et 17), avec la date de signature et la référence de la pièce. Demande de crédit, décision et engagement par signature."""
+def consentement_lu(d, j: date) -> tuple[date, str, bool]:
+    """Clause signée par le client : Centrale des risques (Instr. BCC 05, annexe I, art. 13), avec la date de signature et la référence de la pièce ;
+    le consentement aux bureaux d'information sur le crédit, case à part (Instr. BCC 65, art. 16 et 17 : « consentement préalable et libre » ; choix
+    du porteur q32) : le client qui le refuse peut avoir un crédit, qui n'est pas transmis aux bureaux. Demande de crédit, décision et engagement par signature."""
     try:
         le = date.fromisoformat((d or {}).get("consentementLe") or "")
     except (TypeError, ValueError):
-        raise ErreurMetier("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, signé le "
-                           "(Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).")
+        raise ErreurMetier("À remplir : Consentement à la Centrale des risques, signé le (Instr. BCC 05, art. 13).")
     ref = texte(d, "consentementRef")
     if not ref:
-        raise ErreurMetier("À remplir : Consentement à la Centrale des risques et aux bureaux d'information sur le crédit, référence de la pièce signée "
-                           "(Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 17).")
+        raise ErreurMetier("À remplir : Consentement à la Centrale des risques, référence de la pièce signée (Instr. BCC 05, art. 13).")
     if le > j:
-        raise ErreurMetier("Consentement à la Centrale des risques et aux bureaux d'information sur le crédit : la date de signature ne peut pas être après la journée.")
-    return le, ref
+        raise ErreurMetier("Consentement à la Centrale des risques : la date de signature ne peut pas être après la journée.")
+    return le, ref, (d or {}).get("consentementBic") is True
 
 
 def demander(u, d) -> dict:
@@ -283,9 +282,9 @@ def demander(u, d) -> dict:
         parts = [{"membre": m, "montant": entier(x, "montant", f"Part de {m}", 0), "representantId": r["id"]} for m, x, r in zip(membres, brut, rs)]
         if sum(x["montant"] for x in parts) != montant:
             raise ErreurMetier("Groupe : la somme des parts des membres doit égaler le montant demandé.")
-    # Consentement écrit de l'emprunteur, recueilli par une clause de la demande de crédit (Instr. BCC 05, art. 13 ; plan d'allègement, point 3.14),
-    # aussi aux bureaux d'information sur le crédit, pour chaque demande (Instr. BCC 65, art. 16 à 18)
-    cons_le, cons_ref = consentement_lu(d, jour(u))
+    # Consentement écrit de l'emprunteur, recueilli par une clause de la demande de crédit (Instr. BCC 05, art. 13 ; plan d'allègement, point 3.14) ;
+    # aux bureaux d'information sur le crédit s'il le donne, pour chaque demande (Instr. BCC 65, art. 16 à 18 ; q32)
+    cons_le, cons_ref, cons_bic = consentement_lu(d, jour(u))
     ic = infos_credit(u, d, t, p, montant, duree)
     verrou_numero("demande_credit", u["institution_id"])
     n = int(valeur("select count(*) from demande_credit where institution_id = %s", (u["institution_id"],))) + 1
@@ -297,7 +296,7 @@ def demander(u, d) -> dict:
                   e["nbGroupes"], f"DC{n:06d}", aid, cid, pr["id"], vi["id"], p["devise"], Jsonb(parts), u["id"], co["id"] if co else None, u["id"],
                   ic["differe"], ic["objet"], ic["usage"], ic["epargne"], ic["solidarite"], ic["assureur"], ic["ligne"]))
     executer("""insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par, bic, demande_credit_id)
-                values (%s, %s, %s, null, %s, %s, true, %s)""", (t["id"], cons_ref, cons_le.isoformat(), f"Demande de crédit DC{n:06d}", u["id"], did))
+                values (%s, %s, %s, null, %s, %s, %s, %s)""", (t["id"], cons_ref, cons_le.isoformat(), f"Demande de crédit DC{n:06d}", u["id"], cons_bic, did))
     return vue(une("select * from demande_credit where id = %s", (did,)))
 
 
@@ -526,14 +525,14 @@ def approuver(u, did: int, d) -> dict:
     from .liste_rouge import controler as liste_rouge
     liste_rouge(u, x["tiers_id"])                                      # registre CR-9
     controler_retard(u, x["tiers_id"])                                 # registre CR-15
-    # Le consentement de cette demande, aussi aux bureaux d'information sur le crédit (Instr. BCC 65, art. 16 et 18) ; une demande saisie avant le reçoit ici
-    if not une("select 1 from consentement where demande_credit_id = %s and bic", (x["id"],)):
+    # Le consentement de cette demande à la Centrale des risques (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 18) ; celui aux bureaux d'information sur le
+    # crédit reste libre (q32) ; une demande saisie sans clause la reçoit ici
+    if not une("select 1 from consentement where demande_credit_id = %s", (x["id"],)):
         if not (d or {}).get("consentementLe") and not texte(d, "consentementRef"):
-            raise ErreurMetier("Pas de consentement écrit à la Centrale des risques et aux bureaux d'information sur le crédit pour cette demande "
-                               "(Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 16 et 18).")
-        cons_le, cons_ref = consentement_lu(d, j)
+            raise ErreurMetier("Pas de consentement écrit à la Centrale des risques pour cette demande (Instr. BCC 05, art. 13 ; Instr. BCC 65, art. 18).")
+        cons_le, cons_ref, cons_bic = consentement_lu(d, j)
         executer("""insert into consentement (tiers_id, code, date_debut, date_fin, commentaire, saisi_par, bic, demande_credit_id)
-                    values (%s, %s, %s, null, %s, %s, true, %s)""", (x["tiers_id"], cons_ref, cons_le.isoformat(), f"Demande de crédit {x['numero']}", u["id"], x["id"]))
+                    values (%s, %s, %s, null, %s, %s, %s, %s)""", (x["tiers_id"], cons_ref, cons_le.isoformat(), f"Demande de crédit {x['numero']}", u["id"], cons_bic, x["id"]))
     t = une("select type, apparente from tiers where id = %s", (x["tiers_id"],))
     conseil, bcc, fref = texte(d, "accordConseilRef"), texte(d, "accordBccRef"), texte(d, "accordFaitiereRef")
     if t["apparente"] and not conseil:

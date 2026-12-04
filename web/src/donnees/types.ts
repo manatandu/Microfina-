@@ -181,9 +181,13 @@ export interface Tiers {
   membresSolidaires?: number[];   // plan 3.12 : membres d'un groupement solidaire, fiches existantes (saisie seulement, lus par groupes.duTiers)
   icu?: string;   // écart E06 : identifiant client unique de la BCC (Instr. BCC 52, art. 13)   // écart E05 : décision d'admission (loi 002/2002, art. 22, 6°)
   interdiction?: { id: number; prononceeLe: string; dureeAns: number; reference: string; mainleveeLe: string; mainleveeReference: string; enCours: boolean } | null;   // lecture de la fiche (loi 18/019, art. 91)
+  infraction?: { id: number; decisionLe: string; nature: "poursuite" | "condamnation"; reference: string } | null;   // lecture de la fiche (Instr. BCC 52, art. 24 et 25 ; q04)
 }
 
 /** Interdiction judiciaire d'émettre ou de se faire délivrer un instrument de paiement (loi 18/019, art. 89 à 92 ; Instr. BCC 52, art. 10) */
+/** Choix du porteur q04 : décision judiciaire notifiée d'une infraction de blanchiment (Instr. BCC 52, art. 24 et 25) */
+export interface InfractionBlanchiment { id: number; tiersId: number; decisionLe: string; nature: "poursuite" | "condamnation"; reference: string; noteeLe: string; noteePar: number }
+
 export interface InterdictionJudiciaire {
   id: number; tiersId: number; prononceeLe: string; dureeAns: number; reference: string; noteeLe: string; noteePar: number;
   mainleveeLe?: string; mainleveeReference?: string; mainleveePar?: number; mainleveeNoteeLe?: string;
@@ -516,6 +520,7 @@ export interface Etat {
   impressions?: { document: string; objet: number; exemplaire: number; par: number; le: string }[];   // point bloquant B12 : original puis duplicatas (registre T215)
   declarationsCip: { type: string; objetId: number; dateEvenement: string; declareLe: string; reference: string; declarePar: number }[];
   interdictionsJudiciaires?: InterdictionJudiciaire[];   // loi 18/019, art. 91
+  infractionsBlanchiment?: InfractionBlanchiment[];   // Instr. BCC 52, art. 24 et 25 (choix du porteur q04)
   remettants?: (Omit<Representant, "photo" | "specimen" | "copiePiece" | "copiePouvoir"> & { operationId: number; copiePiece: string; saisiPar: number })[];   // Instr. BCC 15, art. 9 et 61 ; loi 22/068, art. 32
   consultationsSrcc?: { compteId: number; consulteLe: string; reponse: string; par: number }[];   // registre E06-2 (Instr. BCC 52, art. 13)   // écart E06   // S46, S42, S43
   banques: { id: number; code: string; libelle: string; compteLiaison: string; adresse: string; congolaise?: boolean }[];   // S58 ; Instr. BCC 002, art. 15 (T318)
@@ -545,7 +550,7 @@ export interface Etat {
   comptesInstitution: CompteInstitution[];
   comptesUtilisation?: { pcci: string; objet: string; categorie: string; numero: string }[];   // lot 10 : comptes d'utilisation ouverts par le logiciel (T167 à T170)   // S102 : comptes divisionnaires ouverts par l'institution (PCCI § 9)
   comptesBancaires: { id: number; banqueId: number; compte: string; libelle: string; numeroBancaire: string; devise: Devise; journalId: number; contactNom: string; contactNomComplet: string; contactTelephone: string; comptePenalite?: string; contactAdresse?: string }[];
-  consentements: { id: number; tiersId: number; code: string; dateDebut: string; dateFin: string; commentaire: string; bic?: boolean; demandeId?: number; engagementId?: number }[];   // S50 ; Instr. BCC 65, art. 16 à 18
+  consentements: { id: number; tiersId: number; code: string; dateDebut: string; dateFin: string; commentaire: string; bic?: boolean; demandeId?: number; engagementId?: number; compteId?: number }[];   // S50 ; Instr. BCC 65, art. 16 à 18
   operationsBanque: OperationBanque[];   // S52
   operationsCompta: OperationCompta[];   // S109, S116, S117
   rapprochements: Rapprochement[]; lettrages: Lettrage[]; remboursementsAnnules: RemboursementAnnule[];   // S110, S119, S142
@@ -687,6 +692,7 @@ export interface CreditPret {
   fraisDetail?: { libelle: string; compte: string; montant: number }[];   // V019-1 : lignes de frais figées à la mise en place (Instr. BCC 38, art. 3, al. 2 ; registre T351)
   statut: "mis_en_place" | "vise" | "refuse" | "debloque" | "solde" | "passe_en_perte"; misEnPlacePar: number; misEnPlaceLe: string; debloqueLe: string;
   interetsCourus?: number;   // B8 : intérêts courus non échus déjà passés aux créances rattachées (PCCI § 6.4)
+  contratRemisLe?: string; contratRemisPar?: number;   // Instr. BCC 40, art. 14, al. 1 (q20)
   fraisEncaissesLe?: string; fraisEncaissesPar?: number; ecritureDeblocageId?: number; modeDeblocage?: "caisse" | "banque" | "epargne"; chequeDeblocage?: string;
   echeancier: { rang: number; date: string; capital: number; interet: number }[];
   degreComptable?: number; provision?: number; degreProvision?: number | null; provisionneLe?: string; radieLe?: string;   // S99

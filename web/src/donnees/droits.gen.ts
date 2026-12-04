@@ -80,6 +80,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "S124",
 "S125"
 ],
+"bureauxCredit.consentir": [
+"SC02"
+],
 "bureauxCredit.transmettre": [
 "SC02"
 ],
@@ -220,6 +223,9 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "conformite.noterIcu": [
 "S46"
 ],
+"conformite.noterInfraction": [
+"S46"
+],
 "conformite.noterInterdiction": [
 "S46"
 ],
@@ -276,6 +282,11 @@ export const DROITS_METHODES: Record<string, string[]> = {
 "S105"
 ],
 "deblocage.encaisserFrais": [
+"S105",
+"S54",
+"S75"
+],
+"deblocage.remettreContrat": [
 "S105",
 "S54",
 "S75"
