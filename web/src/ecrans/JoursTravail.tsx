@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type JourFerie } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type JourFerie } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { Champ, ChampDate, Chargement, Dialogue, Textes, type Boite, Paginee, Formulaire } from "../composants";

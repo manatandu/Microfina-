@@ -25,6 +25,9 @@
     "allowJs": true,
     "checkJs": true,
     "paths": {
+      "@donnees-locales": [
+        "./src/donnees/api.ts"
+      ],
       "@design/*": [
         "../replica/design/*"
       ],

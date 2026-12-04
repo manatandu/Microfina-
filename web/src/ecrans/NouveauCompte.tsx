@@ -1,7 +1,7 @@
 // S63 : Épargne > Nouveau compte (manuel Microfina++, p. 72 texte, p. 73 capture « Création d'un compte Epargne »).
 // Un compte de plus pour un membre : produit, client, N° du compte proposé selon la numérotation (S17), date de création. Ouverture gratuite, sans écriture.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

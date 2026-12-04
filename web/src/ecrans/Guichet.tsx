@@ -1,7 +1,8 @@
 import { vers } from "./registre";
 import { useEffect, useMemo, useRef, useState, useId } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, type RepresentantSaisi } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type RepresentantSaisi } from "../donnees/api";
 import { boiteOperation } from "../lib/examen";
 import type { Operation, Tiers } from "../donnees/types";
 import { useDonnees } from "../lib/useDonnees";

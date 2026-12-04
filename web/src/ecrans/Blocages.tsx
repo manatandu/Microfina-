@@ -2,7 +2,7 @@
 // Bloquer le compte ou un montant, avec motif ; les blocages en cours sur l'écran, chacun avec Débloquer (plan d'allègement, point 5.9). Registre S71-1 à S71-5.
 // Saisie-arrêt : la somme saisie passe au compte 361, la mainlevée la rend (PCCI, compte 36 ; registre T245).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";

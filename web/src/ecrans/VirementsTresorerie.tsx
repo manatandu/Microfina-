@@ -5,7 +5,8 @@
 // Vers une autre agence (registre T233) : les espèces passent par le compte de liaison (PCCI, compte 45) ; l'agence qui reçoit les compte dans
 // « Fonds à recevoir » ; tant qu'elle ne l'a pas fait, l'agence qui a envoyé peut les reprendre.
 import { useState } from "react";
-import { api, TYPES_CHEQUE } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { TYPES_CHEQUE } from "../donnees/api";
 import type { Operation } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

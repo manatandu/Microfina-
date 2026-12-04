@@ -2,7 +2,7 @@
 // Instr. BCC 15, art. 30 et 31 (surveillance de tous les comptes, adaptée au niveau de risque), art. 34 (critères écrits), art. 35 et 36 (analyse, rapports écrits,
 // déclaration de soupçon à la CENAREF).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";

@@ -5,7 +5,8 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { vers } from "./registre";
-import { api, type LigneOperationCompta, type LigneReglementF } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type LigneOperationCompta, type LigneReglementF } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";
 import { fr } from "../lib/dates";

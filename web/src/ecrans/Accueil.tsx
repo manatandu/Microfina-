@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees } from "../lib/useDonnees";
 import { ICONES } from "../mise-en-page/icones";
 import { LOGO_SYMBOLE, SYMBOLE_CADRE } from "../marque/exofina-traces";

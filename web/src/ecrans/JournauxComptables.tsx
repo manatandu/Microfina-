@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { texteEdition } from "../lib/dates";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { decimal, lireMontant } from "@design/montant.js";

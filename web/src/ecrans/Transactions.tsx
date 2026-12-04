@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { ChampDate, Dialogue, Textes, type Boite, Paginee, Recherche } from "../composants";

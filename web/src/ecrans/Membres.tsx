@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { enClair } from "../lib/enclair";
-import { api, enrolementVide, IMAGE_MAX, NATURES_EFFECTIF, personnaliteJuridique, type Images, type NouveauTiers, type RepresentantSaisi } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { enrolementVide, IMAGE_MAX, NATURES_EFFECTIF, personnaliteJuridique, type Images, type NouveauTiers, type RepresentantSaisi } from "../donnees/api";
 import type { Beneficiaire, ControleEffectif, Tiers } from "../donnees/types";
 import { BlocAdresse } from "../composants/Adresse";
 import { useDonnees, message } from "../lib/useDonnees";

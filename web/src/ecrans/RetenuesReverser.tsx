@@ -1,7 +1,7 @@
 // Écart E16 (docs/reglementaire/ECARTS-2026-11-15.md) : Comptabilité > Retenues à reverser. État imposé par l'arrêté 008/2025, absent de Microfina++.
 // Arrêté ministériel 008/CAB/MIN/FINANCES/2025, art. 2 : reversement au plus tard le 15 du mois qui suit le versement ; loi 23/053, art. 120 : 20 %. Registre E16-1 à E16-3.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";

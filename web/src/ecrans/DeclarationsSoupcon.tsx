@@ -2,7 +2,7 @@
 // Loi 22/068, art. 92 (déclarer sans délai tout soupçon, tentatives comprises), art. 93 (confidentiel), art. 94 (quatre rubriques, confirmation
 // écrite d'une déclaration faite par téléphone, accusé de réception de la CENAREF). Confrontation du 21/11/2026, E6.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, type Boite, Formulaire } from "../composants";

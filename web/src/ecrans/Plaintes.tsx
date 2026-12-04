@@ -3,7 +3,7 @@
 // 10 (canaux), 15 (réparation ; al. 2 : 45 jours ouvrables pour une opération avec l'extérieur, registre T365), 17 (dossier gardé dix ans), 19 (rapport trimestriel) ; loi 11/020, art. 61.
 // Instr. BCC 65, art. 21 et 22 : réclamation sur un rapport de bureau d'information sur le crédit, accusé de réception, transmission au bureau en cinq jours ouvrables (registre T388).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

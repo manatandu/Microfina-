@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type InfoSociete } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type InfoSociete } from "../donnees/api";
 import { BlocAdresse, composerAdresse } from "../composants/Adresse";
 import type { Adresse } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";

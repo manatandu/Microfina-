@@ -2,7 +2,8 @@
 // Consultation et Cotisations deviennent « Échéancier » ; la Simulation disparaît, le montant à terme s'affiche pendant la saisie. Registre S69-1 à S69-12.
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ajouterMois, api, montantATermePlan } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { ajouterMois, montantATermePlan } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

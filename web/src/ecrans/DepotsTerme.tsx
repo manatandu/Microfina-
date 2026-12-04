@@ -2,7 +2,8 @@
 // Reprend S65 mise en place (manuel Microfina++, p. 75 et 76), S66 validation et contrat (p. 76), S67 rupture (p. 76 et 77), S68 recherche (p. 77).
 // Le DAT attend sa validation par une autre personne, qui passe l'écriture (PCCI 340). Registre S65-1 à S65-13, S67-1 à S67-6.
 import { useEffect, useState } from "react";
-import { ajouterMois, api, interetDat } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { ajouterMois, interetDat } from "../donnees/api";
 import type { Beneficiaire, Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

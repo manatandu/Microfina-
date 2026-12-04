@@ -4,7 +4,7 @@
 // Registre T246 (demande du porteur, 27/11/2026) : ni l'un ni l'autre ne s'affiche à l'écran ; ils sortent en Excel, avec les filtres.
 import { enClair } from "../lib/enclair";
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui, heureDe } from "../lib/dates";
 import { balanceClasseur, grandLivreClasseur, telecharger, type CompteGrandLivre } from "../lib/liasse";

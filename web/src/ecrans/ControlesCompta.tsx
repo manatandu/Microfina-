@@ -1,7 +1,7 @@
 // S110 : Comptabilité > Rapprochement bancaire (manuel Microfina++, p. 129 ; procédure p. 154 et 155) ; S112 : Historique rapprochement (p. 130) ;
 // S119 : Lettrage (p. 138 et 160) ; S118 : Rapport des annulations (p. 137) ; S143 : Trésorerie (p. 136, 162 et 163) ; plan d'allègement 7.11 ; S142 : Annulation de règlement de crédit (p. 158). Registre S110, S112, S118, S119, S142, S143.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";
 import { fr } from "../lib/dates";

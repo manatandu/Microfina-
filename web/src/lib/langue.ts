@@ -45,7 +45,13 @@ function chercher(t: string, profondeur = 0): string | null {
   let r: string | null = exact.get(t) ?? null;
   if (r === null) {
     const m = /^(.*?)(\s*:)?(\s*\*)?$/.exec(t);
-    if (m && (m[2] || m[3]) && m[1]) { const base = exact.get(m[1]!) ?? exact.get(`${m[1]} :`)?.replace(/:$/, ""); if (base !== undefined) r = base.replace(/\s*:$/, "") + (m[2] ? ":" : "") + (m[3] ? " *" : ""); }
+    // L'astérisque s'affiche à part (composant Libelle) : « Durée (sessions) » se trouve aussi sous « Durée (sessions) * » ou « … : * »
+    if (m && m[1]) {
+      const b = m[1], formes = [b, `${b} :`, `${b}:`, `${b} *`, `${b} : *`, `${b}: *`];
+      let base: string | undefined;
+      for (const f of (m[2] || m[3]) ? formes : formes.slice(1)) if ((base = exact.get(f)) !== undefined) break;
+      if (base !== undefined) r = base.replace(/\s*\*$/, "").replace(/\s*:$/, "") + (m[2] ? ":" : "") + (m[3] ? " *" : "");
+    }
   }
   if (r === null && profondeur < 3) {
     // Plusieurs gabarits peuvent convenir (« Choisir : {0} » et « Choisir : {0} {1} ») : on garde celui dont les valeurs glissées se traduisent le mieux

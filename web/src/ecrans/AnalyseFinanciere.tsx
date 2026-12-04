@@ -3,7 +3,8 @@
 // nous (registre CR-11, S85-1 à S85-7). Indicative.
 import { enClair } from "../lib/enclair";
 import { useState } from "react";
-import { api, calculerAnalyse } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { calculerAnalyse } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";

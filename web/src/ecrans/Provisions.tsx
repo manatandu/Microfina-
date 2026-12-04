@@ -2,7 +2,7 @@
 // Instr. BCC 003, art. 6, 9, 10, 12 et 13 ; PCCI, comptes 38, 39, 690, 691, 790 et hors bilan 06. Décision de la BCC sur un crédit (art. 13, al. 2 ;
 // choix du porteur du 04/12/2026, q11).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { lireMontant, montant, type Devise } from "@design/montant.js";

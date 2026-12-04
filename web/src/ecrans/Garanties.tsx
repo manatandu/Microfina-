@@ -4,7 +4,7 @@
 // loi 11/020, art. 43 et 49 à 51 (nantissement du matériel professionnel, registre T72) ; hypothèque (PCCI § 10.8 ; Instr. BCC 34, tableau, V.7 ; registre T347).
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { debutExercice, fr, jourOuvert } from "../lib/dates";

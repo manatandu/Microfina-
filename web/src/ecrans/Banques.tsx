@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { enClair } from "../lib/enclair";
-import { api, type SaisieBanque, type SaisieCompteBancaire } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type SaisieBanque, type SaisieCompteBancaire } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, Chargement, Dialogue, Fiche, Textes, type Boite, Lecture, Formulaire } from "../composants";
 import { TableFiltree } from "./Groupes";

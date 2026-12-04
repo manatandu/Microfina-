@@ -2,7 +2,7 @@
 // à quelle date et à quelle heure : connexions, déconnexions, enregistrements, modifications, suppressions. Le gérant qui supervise toutes les agences
 // les voit toutes ; le chef d'agence, celles de son agence. Instr. BCC 008, art. 16 : détection des actions anormales.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { ChampDate, Chargement, Paginee, Textes } from "../composants";

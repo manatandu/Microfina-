@@ -3,7 +3,7 @@
 // Forme : DESIGN § 2.8 (« le papier est un écran comme un autre ») ; contenu : décision T11.
 import { useEffect, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { fr, jourDe } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";
 import { message } from "../lib/useDonnees";

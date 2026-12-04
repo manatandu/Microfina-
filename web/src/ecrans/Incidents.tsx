@@ -2,7 +2,7 @@
 // Instr. BCC 008, art. 43 (incidents conservés dans une base de données) et art. 49 (alerte sur les dépassements de limites, traitement tracé) ; Instr. BCC 007, art. 39.
 // Incident de paiement : loi 18/019, art. 79, 1° et 2° ; Instr. BCC 52, art. 11 (donneur d'ordre informé dans les deux jours ouvrables), 18 (motifs) et 20.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";

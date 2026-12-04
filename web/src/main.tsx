@@ -4,7 +4,7 @@ import "@design/tokens.css";
 import "@design/composants.css";
 import "./app.css";
 import App from "./App";
-import { preparerDemo, SUR_SERVEUR } from "./donnees/api";
+import { preparerDemo, SUR_SERVEUR } from "./donnees/acces";
 import { demarrerLangue } from "./lib/langue";
 import { activerOnglets } from "./lib/onglets";
 

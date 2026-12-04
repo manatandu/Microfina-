@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import NumeroPiece from "./NumeroPiece";
-import { api, composerNumero, composerNumeroCompte } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { composerNumero, composerNumeroCompte } from "../donnees/api";
 import type { RegleNumerotation } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Secret } from "../composants/Secret";
 import { useLocation, useNavigate } from "react-router-dom";
-import { api, LIBELLES_ROLES } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { LIBELLES_ROLES } from "../donnees/roles";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui } from "../lib/dates";
 import { Bloquant } from "../composants";

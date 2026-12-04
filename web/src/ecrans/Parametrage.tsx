@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { enClair } from "../lib/enclair";
-import { api, type ValeursFrais } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type ValeursFrais } from "../donnees/api";
 import type { Frais, ParamAdhesion, ParamOperation } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, Chargement, Dialogue, Fiche, Textes, type Boite, Paginee, Formulaire } from "../composants";

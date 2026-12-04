@@ -1,7 +1,7 @@
 import { vers } from "./registre";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { coupuresDe, DEVISES, libelleCoupure, montant, totalComptage, type Comptage, type Devise } from "@design/montant.js";
 import { Attention, Champ, Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";

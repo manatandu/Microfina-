@@ -3,7 +3,7 @@
 // (serveur, base de données, journée ouverte, utilisateur), menus complémentaires langue, aide, déconnexion.
 import { createContext, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { api, SUR_SERVEUR } from "../donnees/api";
+import { api, SUR_SERVEUR } from "../donnees/acces";
 import { useDonnees } from "../lib/useDonnees";
 import { definirFuseau, definirJourOuvert, fr } from "../lib/dates";
 import { menus, applicationDe, APPLICATIONS, ECRANS, permisPour, type Menu } from "../ecrans/registre";

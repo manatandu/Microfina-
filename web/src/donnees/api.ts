@@ -3,6 +3,7 @@
 // les remplacera sans toucher aux écrans. Les règles qui valent pour l'argent sont appliquées ici
 // comme elles le seront par PostgreSQL : équilibre, écritures figées, clé d'idempotence.
 
+import { notifier } from "./abonnes";
 import { FORMES_ASSUJETTIES, feriesLegaux, graine } from "./graine";
 import { creerApiHttp } from "./http";
 import {
@@ -31,7 +32,6 @@ const CLE = "likelemba-demo-v106";
 let neuf = false;   // vrai quand la démonstration part de la graine (rien d'enregistré dans ce navigateur)
 // Plan d'allègement, point 11.5 : sur le serveur, l'état local n'est pas construit ; la graine de démonstration quitte le paquet de départ
 let E: Etat = import.meta.env.VITE_DONNEES === "serveur" ? ({} as Etat) : /* @__PURE__ */ charger();
-const abonnes = new Set<() => void>();
 
 function charger(): Etat {
   try {
@@ -44,10 +44,10 @@ function charger(): Etat {
 function sauver() {
   try { localStorage.setItem(CLE, JSON.stringify(E)); } catch { /* sans stockage, la démonstration reste en mémoire */ }
 }
-function enregistrer() { sauver(); abonnes.forEach((f) => f()); }
+function enregistrer() { sauver(); notifier(); }
 /** Registre T02 (manuel p. 12) : « Les suppressions sont généralement logiques » ; la ligne quitte les listes mais reste dans les données, datée et signée */
 function archiver(table: string, ligne: unknown) { E.supprimes.push({ table, ligne, le: new Date().toISOString(), par: E.session }); }
-export function abonner(f: () => void) { abonnes.add(f); return () => { abonnes.delete(f); }; }
+export { abonner } from "./abonnes";
 export function reinitialiser() { E = miseEnService(graine()); enregistrer(); }
 /** Pour les tests */
 export function _etat(): Etat { return E; }
@@ -138,9 +138,8 @@ function noterSecurite(evenement: string, login: string, utilisateurId: number |
   // Un accès refusé ne change aucune donnée affichée : il s'écrit sans réveiller les écrans, sinon l'écran refusé se relirait sans fin
   if (evenement === "acces_refuse") sauver(); else enregistrer();
 }
-export const LIBELLES_ROLES: Record<Role, string> = { caissier: "caissier", chef_agence: "chef d'agence", agent_credit: "agent de crédit", comptable: "comptable", administrateur: "administrateur sécurité", chef_comptable: "chef comptable",
-  raf: "responsable administratif et financier", responsable_operations: "responsable des opérations", agent_recouvrement: "agent de recouvrement", auditeur: "auditeur",
-  controle_permanent: "contrôle permanent", conformite: "conformité", gestion_risques: "gestion des risques" };
+export { LIBELLES_ROLES } from "./roles";
+import { LIBELLES_ROLES } from "./roles";
 
 const session = {
   /** La démonstration dans le navigateur n'a pas de mot de passe ; le serveur l'exige sur le site en ligne (registre S01-2) */
@@ -13849,4 +13848,7 @@ export type ApiDonnees = ReturnType<typeof construireLocale>;
 
 /** Les écrans appellent `api`. VITE_DONNEES=serveur : le serveur Django ; sinon la couche locale de démonstration. */
 export const SUR_SERVEUR = import.meta.env.VITE_DONNEES === "serveur";
-export const api: ApiDonnees = SUR_SERVEUR ? creerApiHttp(() => abonnes.forEach((f) => f())) : /* @__PURE__ */ construireLocale();
+let locale: ApiDonnees | undefined;
+/** Une seule couche locale, partagée par acces.ts et par les essais */
+export function apiLocale(): ApiDonnees { return (locale ??= construireLocale()); }
+export const api: ApiDonnees = SUR_SERVEUR ? creerApiHttp(notifier) : /* @__PURE__ */ apiLocale();

@@ -1,7 +1,7 @@
 // S61 : Banque > Emprunts bancaires (manuel Microfina++, p. 70) : « Mise en place d'emprunt » et « Remboursement emprunt », deux captures sans texte.
 // PCCI : capital au compte 533, intérêts 6020 ou 6021 selon la durée, commissions 60702 ; écritures et N° de pièce à la comptabilisation (S111).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";
 import { lireMontant, montant, type Devise } from "@design/montant.js";

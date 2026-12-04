@@ -2,7 +2,7 @@
 // avant toute autre action (Instr. BCC 008, art. 16 ; Instr. BCC 05, annexe : le préposé gère son mot de passe ; registre T207).
 import { Secret } from "../composants/Secret";
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { message } from "../lib/useDonnees";
 import { Attention, Champ, Formulaire } from "../composants";
 

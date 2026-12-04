@@ -3,7 +3,8 @@
 // chèque, les remboursements reçus en banque, les chèques encaissés et les emprunts.
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, type LigneVisaBanque } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type LigneVisaBanque } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";

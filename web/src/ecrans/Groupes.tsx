@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { BarrePages, Champ, Chargement, Dialogue, Fiche, PAR_PAGE, Textes, type Boite, Lecture, Formulaire, RechercheListe, contientRecherche } from "../composants";

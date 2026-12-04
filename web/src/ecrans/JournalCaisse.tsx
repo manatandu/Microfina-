@@ -1,6 +1,6 @@
 // S83 : Caisse > Rapport > Journal des opérations de caisse (manuel Microfina++, p. 95 ; doublon p. 109). Registre S83-1 à S83-5.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";

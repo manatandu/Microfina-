@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, CATALOGUE_CREDIT, type ChampBudget, type LigneBudgetVue } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { CATALOGUE_CREDIT, type ChampBudget, type LigneBudgetVue } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Paginee, Formulaire } from "../composants";

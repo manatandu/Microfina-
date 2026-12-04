@@ -1,7 +1,7 @@
 // Registre CR-3 : onglet « Personnes apparentées » de Client > Conformité > Examen renforcé. Le crédit d'un apparenté exige l'accord préalable du
 // Conseil d'administration et reste sous le plafond de 20 % des fonds propres prudentiels (Instr. BCC 002, art. 25 à 27 ; Instr. BCC 51).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, Lecture, Paginee, Textes, type Boite, Formulaire } from "../composants";

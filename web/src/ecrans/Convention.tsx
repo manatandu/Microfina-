@@ -1,6 +1,6 @@
 // Écart E04 (docs/reglementaire/ECARTS-2026-11-15.md) : convention de compte remise au client à l'ouverture (loi 22/069, titre III, chap. Ier).
 // Document de l'institution cliente (registre S64-3), police 12 (Instr. BCC 40, art. 5). Registre E04-1 et E04-2.
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { MentionExemplaire, PiedDocument, TeteA4, type Exemplaire } from "../composants/Documents";
 import { fr } from "../lib/dates";
 import { montant, type Devise } from "@design/montant.js";

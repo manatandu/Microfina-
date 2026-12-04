@@ -1,7 +1,7 @@
 // Écart E06 (docs/reglementaire/ECARTS-2026-11-15.md) : Conformité > Centrales de la BCC, onglet Centrale des incidents de paiement (plan 3.16). L'ICU se note dans la fiche du membre. Écran imposé par les textes, absent de Microfina++.
 // Instr. BCC 52, art. 10 et 15 (déclarations dans les deux jours ouvrables), 13 (identifiant client unique), 14 (contenu de la déclaration d'un compte).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";

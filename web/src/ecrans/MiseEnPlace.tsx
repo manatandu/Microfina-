@@ -2,7 +2,7 @@
 // Demande, puis Informations sur le montant et la durée, Epargne de capitalisation, Autres informations, Recapitulatif (échéancier, agent, Enregistrer).
 // Registre S89-1 à S89-9, CR-6, CR-8, CR-24.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";

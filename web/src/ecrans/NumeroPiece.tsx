@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, composerPiece, type ReglePiece } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { composerPiece, type ReglePiece } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";
 

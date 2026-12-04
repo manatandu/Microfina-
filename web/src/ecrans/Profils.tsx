@@ -1,7 +1,7 @@
 // Administration > Sécurité > Profils et droits (plan d'allègement, point 8.2) : S03 (création et modification, p. 15) et S04 (assigner et modifier les droits, p. 15
 // et 16) sur une page. Les profils à gauche, le profil choisi et ses droits à droite, un seul Enregistrer. Chaque partie garde son droit (S03, S04).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Attention, Champ, Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";
 import { APPLICATIONS, menus, ECRANS, type IdApplication } from "./registre";

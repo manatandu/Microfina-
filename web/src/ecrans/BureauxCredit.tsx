@@ -3,7 +3,7 @@
 // fois par mois, dans les quinze jours après la fin du mois), art. 10 (données corrigées transmises à nouveau). Registre T387. Même forme que la Centrale des risques.
 // Art. 16 : consentement préalable et libre ; seul le concours consenti s'exporte (q32) ; un concours en cours reçoit ici un nouveau consentement (q33).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";

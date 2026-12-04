@@ -2,7 +2,7 @@
 // Loi 22/068, art. 23 ; loi 25/048, art. 92 bis ; Instr. BCC 15, art. 61, 62 et 48 ; Instr. BCC 15 bis, art. 5 à 7 ; Instr. BCC 008, art. 66.
 import { enClair } from "../lib/enclair";
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";

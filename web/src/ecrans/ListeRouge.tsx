@@ -1,7 +1,7 @@
 // S97 : Crédit > Liste rouge (manuel Microfina++, p. 119 et 120, captures « Gestion de la liste rouge ») : Infos client (N° Client, Intitulé, Motif),
 // Ajouter, Retirer, chacun après confirmation ; grille des inscrits. Registre S97-1 à S97-4, CR-9 ; Instr. BCC 13, art. 7.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";

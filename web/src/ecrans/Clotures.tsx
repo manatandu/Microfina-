@@ -1,7 +1,7 @@
 // S70 : Épargne > Clôturer un Compte (manuel Microfina++, p. 80 : « l'onglet ne marche pas » ; écran complété, registre S70-1 à S70-6).
 // Clôture à la demande du client, gratuite (Instr. BCC 37, annexe). Les avoirs des comptes en voie de prescription et leur versement à la BCC : SE01 (plan d'allègement, point 5.7).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { montant, type Devise } from "@design/montant.js";

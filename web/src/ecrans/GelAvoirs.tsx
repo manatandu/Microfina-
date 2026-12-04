@@ -1,7 +1,7 @@
 // Écart E10 (docs/reglementaire/ECARTS-2026-11-15.md) : onglet « Gel des avoirs » de Client > Conformité > Examen renforcé.
 // Loi 22/068 modifiée par la loi 25/048, art. 121, 158, 158 bis, 162, 163, 169 et 170 ; loi 22/069, art. 71 à 77 ; Instr. BCC 15, art. 42.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { lireMontant, montant } from "@design/montant.js";

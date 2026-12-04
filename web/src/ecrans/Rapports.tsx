@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { enClair } from "../lib/enclair";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees } from "../lib/useDonnees";
 import { debutExercice, jusquAujourdhui } from "../lib/dates";

@@ -1,6 +1,6 @@
 // Écart E01 : au guichet, une opération en espèces de 10 000 USD ou plus attend l'examen renforcé (loi 22/068, art. 23 ; Instr. BCC 15, art. 61).
 // Le caissier la transmet à la conformité ; après l'autorisation, il enregistre de nouveau la même opération.
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Boite } from "../composants";
 import { message } from "./useDonnees";
 import { nouvelleCle } from "./cle";

@@ -2,7 +2,7 @@
 // « Types de lignes de financement », « Bailleurs »). Les trois listes sont décrites dans replica/referentiels.json (famille financement). Registre S126-1 à S126-5.
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, Chargement, Dialogue, Fiche, Textes, type Boite, Paginee, Formulaire } from "../composants";
 import { Referentiels, type FacadeReferentiel } from "./Referentiels";

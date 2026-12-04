@@ -3,7 +3,7 @@
 // Instr. BCC 002, art. 23, 25 à 29. Mise en jeu : la part non couverte devient une créance au compte 3900, remboursée sur un compte du client (PCCI, compte 39 ; T348).
 import { enClair } from "../lib/enclair";
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";

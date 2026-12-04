@@ -3,7 +3,7 @@
 // Loi 22/069, titre III, chap. Ier : comptes sans opération ni réclamation depuis dix ans clôturés, fonds versés à la BCC ; lettre avec accusé de réception
 // six mois avant. La loi s'applique aux COOPEC et aux sociétés de microfinance (titre Ier). Registre E11-1 à E11-3.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { MentionExemplaire, PiedDocument, TeteA4, useImpression, type Exemplaire } from "../composants/Documents";

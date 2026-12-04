@@ -2,7 +2,7 @@
 // S125 : Budget > Consultation budget, Suivi budgétaire, Consommation par centre de cout (p. 143, captures « Budget - Consultation/Modification »,
 // « Recherche » du suivi, « Consommation par centre de coût »). Le « Budget » est le plan budgétaire de S19. Registre S124-1 à S124-5, S125-1 à S125-9.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";

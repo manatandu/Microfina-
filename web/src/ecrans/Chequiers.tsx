@@ -2,7 +2,8 @@
 // Le chéquier remis par la banque pour un compte de l'institution ; ses chèques alimentent la liste « N° de chèque » des décaissements et virements de banque (registre S60-1 à S60-4).
 // « Chèque pour crédit » : l'onglet ne marche pas dans le manuel (p. 70) ; il viendra avec le déblocage de crédit par banque (S54).
 import { useState } from "react";
-import { api, FEUILLETS, TYPES_CHEQUE } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { FEUILLETS, TYPES_CHEQUE } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";
 import { Champ, Chargement, Dialogue, Lecture, Textes, type Boite } from "../composants";

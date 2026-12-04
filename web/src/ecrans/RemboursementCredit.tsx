@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { vers } from "./registre";
 import { TableauGaranties } from "./Garanties";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Operation, Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { boiteOperation } from "../lib/examen";

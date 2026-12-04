@@ -2,7 +2,7 @@
 // Instr. BCC 05, annexe I : art. 1 et 5 (concours par décaissement ou par signature), art. 4, 2° (octroi et tout remboursement), art. 6 (encours nul : trois ans,
 // puis radiation), art. 7 (modifications), art. 10 (déclaration en temps réel). Registre CR-10, E26-1 à E26-3. Même forme que la Centrale des incidents (SC02).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { exporterExcel } from "../lib/excel";

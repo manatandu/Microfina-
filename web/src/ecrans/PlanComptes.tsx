@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { enClair } from "../lib/enclair";
-import { api, type LigneCompte, type SaisieCompte } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type LigneCompte, type SaisieCompte } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { Champ, Chargement, Dialogue, Textes, type Boite } from "../composants";

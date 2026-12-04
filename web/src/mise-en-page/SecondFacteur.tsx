@@ -2,7 +2,7 @@
 // autre action. Un code à six chiffres, donné par l'application d'authentification de son téléphone (RFC 6238), sans réseau ni SMS.
 // Champ du code : guide « forms/sms-otp-form » (une seule case, texte, clavier numérique, autocomplete one-time-code).
 import { useEffect, useRef, useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { message } from "../lib/useDonnees";
 import { Attention, Champ, Formulaire } from "../composants";
 

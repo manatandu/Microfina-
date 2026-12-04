@@ -1,6 +1,6 @@
 // Contrat de prêt et reconnaissance de dette (boutons « Contrat de prêt », p. 62, et « Reconnaissance de dette », p. 87 ; documents non montrés).
 // Rédigés par nous à partir du dossier, avec les mentions des textes (décision du porteur, registre CR-12) : Instr. BCC 38, art. 3, 5 et 14 ; CR-7.
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { MentionExemplaire, PiedDocument, TeteA4, useImpression } from "../composants/Documents";

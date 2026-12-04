@@ -2,7 +2,8 @@
 // type, origine, date, pièce, montant, saisi par, visé par, étape ; Viser, Valider, Refuser avec motif. Chaque liste suit le droit de son écran d'origine
 // (S57, S113, S114). Trois personnes distinctes : celui qui saisit ne vise ni ne valide ; celui qui a visé ne valide pas (Instr. BCC 008, art. 66 ; registre T138).
 import { useState } from "react";
-import { api, type LigneFactureF, type LigneOperationCompta, type LigneReglementF } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type LigneFactureF, type LigneOperationCompta, type LigneReglementF } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui } from "../lib/dates";
 import { montant, type Devise } from "@design/montant.js";

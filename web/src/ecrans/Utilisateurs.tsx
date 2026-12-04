@@ -3,7 +3,7 @@
 // chaque action garde son droit (Instr. BCC 008, art. 16 ; registre T29). La fiche sépare Nom et Prénoms (registre S05-2) ; adresse, BP et téléphone fixe disparaissent.
 import { Secret } from "../composants/Secret";
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, jourDe } from "../lib/dates";
 import { Champ, Chargement, Dialogue, Fiche, Textes, type Boite } from "../composants";

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { api, type FraisProduit, type ProduitCreditVue } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type FraisProduit, type ProduitCreditVue } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Paginee, Formulaire } from "../composants";
 

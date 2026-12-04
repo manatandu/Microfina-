@@ -1,7 +1,7 @@
 // S64 : Épargne > Relevé de compte (manuel Microfina++, p. 73 et 74, trois captures) : critères et fiche du client, puis le relevé du compte sur la période
 // et la situation du client, documents de l'institution cliente (en-tête Information société, S32). Registre S64-1 à S64-6.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui } from "../lib/dates";

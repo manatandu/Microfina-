@@ -1,6 +1,6 @@
 // Choix d'un compte bancaire de l'institution : Banque puis Compte Banque. Les onglets de S52 sont répartis par le plan d'allègement : Encaissement / Décaissement
 // dans Comptabilité > Autres opérations (point 7.4), les virements de banque dans Virements internes de trésorerie (point 7.5).
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { Champ } from "../composants";
 
 type Lu = Awaited<ReturnType<typeof api.banqueOperations.lire>>;

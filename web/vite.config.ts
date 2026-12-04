@@ -22,6 +22,8 @@ const demonstration = fileURLToPath(new URL("../replica/demonstration.json", imp
 const reportingLcb = fileURLToPath(new URL("../replica/reporting-lcb.json", import.meta.url));
 // Catégories et qualités de la personne politiquement exposée (Instr. BCC 15, art. 5) : lues aussi par le serveur (noyau/conformite.py)
 const ppeQualites = fileURLToPath(new URL("../replica/ppe-qualites.json", import.meta.url));
+// La couche locale de démonstration : absente de la version publiée, qui lit le serveur (src/donnees/acces.ts ; plan d'allègement, point 11.5)
+const donneesLocales = fileURLToPath(new URL(process.env.VITE_DONNEES === "serveur" ? "./src/donnees/sans-locale.ts" : "./src/donnees/api.ts", import.meta.url));
 
 // Plan d'allègement, point 11.6 : Trusted Types imposés pendant le développement et les essais de bout en bout (toute affectation d'une chaîne
 // à innerHTML, document.write ou script.src y est une erreur) ; en production, l'en-tête de firebase.json les impose depuis le 26/11/2026,
@@ -53,7 +55,7 @@ const budgetDepart = {
 
 export default defineConfig({
   plugins: [react(), trustedTypesEnEssai, budgetDepart],
-  resolve: { alias: { "@design": design, "@pcci": pcci, "@referentiels": referentiels, "@etats": etats, "@liasse": liasse, "@localisation": localisation, "@demonstration": demonstration, "@reportingLcb": reportingLcb, "@ppeQualites": ppeQualites } },
+  resolve: { alias: { "@design": design, "@pcci": pcci, "@referentiels": referentiels, "@etats": etats, "@liasse": liasse, "@localisation": localisation, "@demonstration": demonstration, "@reportingLcb": reportingLcb, "@ppeQualites": ppeQualites, "@donnees-locales": donneesLocales } },
   // VITE_DONNEES=serveur : les appels /api vont au serveur Django (python manage.py runserver 8000)
   server: { fs: { allow: [".", design, pcci, referentiels, etats, localisation, demonstration, reportingLcb, ppeQualites] }, proxy: { "/api": "http://127.0.0.1:8000" } },
   test: { environment: "node" },

@@ -3,7 +3,7 @@
 // validé dans « Opérations en attente ». Sens : virement = le compte du client est crédité ; prélèvement = il est débité, sur l'ordre du client.
 // Après Enregistrer, Imprimer donne le bordereau du client (Instr. BCC 40, art. 13 ; registre T361).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";
 import { Champ, ChampDate, Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";

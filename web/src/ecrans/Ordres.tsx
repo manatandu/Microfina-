@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, ELEMENTS_ORDRE } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { ELEMENTS_ORDRE } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Chargement, Dialogue, Textes, type Boite } from "../composants";
 

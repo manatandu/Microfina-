@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { enClair } from "../lib/enclair";
-import { api, MOTIFS_FIN_PROCURATION, type RepresentantSaisi, type SaisieProcuration } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { MOTIFS_FIN_PROCURATION, type RepresentantSaisi, type SaisieProcuration } from "../donnees/api";
 import type { Procuration, Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, Textes, type Boite, Lecture, Paginee, Formulaire } from "../composants";

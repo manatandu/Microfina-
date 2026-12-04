@@ -2,7 +2,7 @@
 // Institution, Ajout de nouveau compte, Liste des Client). Prélèvement automatique : en panne dans le manuel, même écran en sens inverse.
 // Aucune commission : Instr. BCC 37, annexe. Registre S117-1 à S117-6.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

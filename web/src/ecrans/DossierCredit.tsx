@@ -3,7 +3,7 @@
 // et le crédit naît à la décision. Registre S86-1 à S86-6, S87-1 à S87-3, S88-1 à S88-6, CR-3, CR-4, CR-8, CR-14, CR-25.
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr } from "../lib/dates";

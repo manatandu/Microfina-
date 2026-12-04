@@ -4,7 +4,7 @@
 // Plan d'allègement, point 6.17 : liste des crédits en retard avec la dernière démarche, démarches de recouvrement notées sur le crédit (Instr. BCC 007, art. 33).
 // Instr. BCC 44, art. 3 à 5 et 14 : crédit en souffrance d'un client touché par la crise sécuritaire à l'Est, pénalités annulées, prorogations non limitées (registre T373).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { message, useDonnees } from "../lib/useDonnees";
 import { fr } from "../lib/dates";

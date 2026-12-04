@@ -1,7 +1,7 @@
 // Écart E12 (docs/reglementaire/ECARTS-2026-11-15.md) : Client > Registre des membres. Registre imposé par la loi, absent de Microfina++.
 // Loi 002/2002, art. 67 et 68 : registres tenus au siège, consultables par les membres, contenu fixé par le règlement intérieur. Registre E12-1 à E12-3.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";

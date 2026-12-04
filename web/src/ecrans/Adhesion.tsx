@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { vers } from "./registre";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { boiteOperation } from "../lib/examen";
 import { aDesParts } from "../lib/vocabulaire";
 import type { Operation, Tiers } from "../donnees/types";

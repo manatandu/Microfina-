@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { enClair } from "../lib/enclair";
-import { api, type OperationDiverse } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type OperationDiverse } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";
 

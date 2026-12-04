@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { ProduitEpargne } from "../donnees/types";
 import { lireMontant } from "@design/montant.js";
 import { useDonnees, message } from "../lib/useDonnees";

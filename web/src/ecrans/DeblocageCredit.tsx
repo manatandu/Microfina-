@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { vers } from "./registre";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Operation } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { boiteOperation } from "../lib/examen";

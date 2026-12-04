@@ -2,7 +2,7 @@
 // Art. 2 (contenu), art. 3 (affichage trimestriel et à chaque changement, transmission à la BCC), art. 4 (libellés, tarifs, dates de valeur), art. 5 (police 12).
 // Registre E15-1, E15-2, T357 et T358.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees } from "../lib/useDonnees";
 import { fr } from "../lib/dates";
 import { imprimer } from "../lib/imprimer";

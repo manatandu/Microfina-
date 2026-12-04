@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { abonner } from "../donnees/api";
+import { abonner } from "../donnees/acces";
 import { SessionFermee } from "../donnees/types";
 
 /** Lit une donnée de l'API et la relit à chaque changement. */

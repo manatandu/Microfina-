@@ -1,6 +1,6 @@
 // S104 : Comptabilité > Plan des comptes > Taxes (manuel Microfina++, p. 123 et 124, capture « Création et mise à jour de taxes »).
 // S103 : Comptabilité > Plan des comptes > Plan des tiers (p. 123, capture « Plan Tiers » ; texte repris p. 156). Registre S104-1, S103-1 à S103-3.
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { Referentiels, type FacadeReferentiel } from "./Referentiels";
 
 export function Taxes() {

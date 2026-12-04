@@ -1,7 +1,7 @@
 // Confrontation du 21/11/2026, A11 : onglet « Reporting mensuel BCC » de Client > Conformité > Examen renforcé.
 // Instr. BCC 15, art. 95, b ; annexe DSIF « Reporting LCB-FT mensuel » (codes LAB) ; loi 22/068, art. 207 (statistiques).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Formulaire } from "../composants";

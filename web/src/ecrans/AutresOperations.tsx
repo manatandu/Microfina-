@@ -3,7 +3,8 @@
 // le virement compte à compte est sous Épargne > Virement entre comptes (SE03, point 5.12), le virement et prélèvement sous Banque (S53, point 7.3). Saisies ici, visées (S113), puis validées (S114) et comptabilisées (S111), ou payées en caisse (S82). Registre S116-1 à S116-7.
 import { useState } from "react";
 import { blocBudget } from "../lib/budget";
-import { api, estPlacement, PARTICIPATIONS, TYPES_CHEQUE, type LigneOperationCompta } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { estPlacement, PARTICIPATIONS, TYPES_CHEQUE, type LigneOperationCompta } from "../donnees/api";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

@@ -1,7 +1,7 @@
 import { SchemasComptables } from "./JournauxComptables";
 import { aujourdhui } from "../lib/dates";
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Paginee, Formulaire } from "../composants";

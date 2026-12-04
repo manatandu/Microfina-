@@ -2,7 +2,7 @@
 // Le dépôt est enregistré en attente ; l'encaissement ou le retour se fait sur le compte bancaire choisi ; la comptabilisation vient en S111 (registre S59-4).
 // Après Enregistrer et après Encaisser, Imprimer donne le bordereau du client (manuel p. 68 et 69 ; Instr. BCC 40, art. 13 ; registre T361).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import type { Tiers } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { nouvelleCle } from "../lib/cle";

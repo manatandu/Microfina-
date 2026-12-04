@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Secret } from "../composants/Secret";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { message, useDonnees } from "../lib/useDonnees";
 import { Bloquant } from "../composants";
 import { Marque } from "./Marque";

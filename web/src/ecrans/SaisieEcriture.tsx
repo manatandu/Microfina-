@@ -4,7 +4,8 @@
 // Compte 251 au débit : référence de l'autorisation de la BCC (Instr. BCC 41, art. 5 et 62 ; Instr. BCC 53, art. 38 et 41 ; choix du porteur du 04/12/2026, q27).
 import { useState } from "react";
 import { blocBudget } from "../lib/budget";
-import { api, estPlacement, PARTICIPATIONS } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { estPlacement, PARTICIPATIONS } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { lireMontant, montant } from "@design/montant.js";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, Lecture, Textes, type Boite } from "../composants";

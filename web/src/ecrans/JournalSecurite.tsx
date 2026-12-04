@@ -3,7 +3,7 @@
 // de détection des actions anormales sont en place et que la gestion des accès est maîtrisée. Registre E17-1 à E17-3. Onglet « Changements de paramètres » :
 // piste d'audit des paramètres et des droits, chaînée par empreinte (audit du 21/11/2026, point B10 ; registre T208).
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";
 import { Champ, ChampDate, Chargement, Textes, Paginee, LigneFiltres } from "../composants";

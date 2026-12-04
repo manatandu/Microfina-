@@ -3,7 +3,7 @@
 // opérations apparaissant liées », dont le montant atteint 10 000 USD (seuil de l'art. 23). Confrontation du 21/11/2026, E5 ; registre T38 :
 // cumul par client et par sens (entrées de fonds, sorties de fonds) sur le mois civil, espèces et banque.
 import { useState } from "react";
-import { api } from "../donnees/api";
+import { api } from "../donnees/acces";
 import { useDonnees, message } from "../lib/useDonnees";
 import { fr, aujourdhui } from "../lib/dates";
 import { Champ, ChampDate, Chargement, Dialogue, Fiche, type Boite } from "../composants";

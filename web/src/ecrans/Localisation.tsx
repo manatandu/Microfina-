@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { enClair } from "../lib/enclair";
-import { api, type LieuVue } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type LieuVue } from "../donnees/api";
 import type { NiveauLieu } from "../donnees/types";
 import { useDonnees, message } from "../lib/useDonnees";
 import { exporterExcel } from "../lib/excel";

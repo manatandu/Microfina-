@@ -4,7 +4,8 @@
 import { enClair } from "../lib/enclair";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type ChampBudget, type FicheBudget, type LigneBudgetVue, type OptionBudget, type LigneCompte } from "../donnees/api";
+import { api } from "../donnees/acces";
+import { type ChampBudget, type FicheBudget, type LigneBudgetVue, type OptionBudget, type LigneCompte } from "../donnees/api";
 import { useDonnees, message } from "../lib/useDonnees";
 import { Champ, Chargement, Dialogue, Textes, type Boite, Paginee, Formulaire } from "../composants";
 
