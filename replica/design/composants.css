@@ -43,21 +43,15 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .poste .lieu { color: var(--encre-2); min-width: 0; overflow-wrap: anywhere; }
 .poste .droite { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--espace-2) var(--espace-4); align-items: center; }
 
-/* ---------- Pastilles : état de journée, statut de crédit ---------- */
-.puce {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 2px 8px; border-radius: var(--rayon-champ);
-  font-size: var(--taille-dense); line-height: var(--interligne-dense); font-weight: 600;
-  white-space: nowrap; flex-shrink: 0;
-}
-.puce::before { content: ""; width: 7px; height: 7px; border-radius: var(--rayon-rond); background: currentColor; flex-shrink: 0; }
-.puce[data-etat="ouverte"]    { color: var(--sain-texte); background: var(--sain-pale); }
-.puce[data-etat="en_cloture"] { color: var(--tampon); background: var(--tampon-pale); }
-.puce[data-etat="fermee"]     { color: var(--encre-2); background: var(--ligne); }
-.puce[data-tranche="0"] { color: var(--sain-texte); background: var(--sain-pale); }
-.puce[data-tranche="1"] { color: var(--r1-texte); background: var(--r1-pale); }
-.puce[data-tranche="2"] { color: var(--r2-texte); background: var(--r2-pale); }
-.puce[data-tranche="3"] { color: var(--r3-texte); background: var(--r3-pale); }
+/* ---------- État de journée, statut de crédit : le mot seul, en couleur (ni pastille ni point) ---------- */
+.puce { font-weight: 600; white-space: nowrap; }
+.puce[data-etat="ouverte"]    { color: var(--sain-texte); }
+.puce[data-etat="en_cloture"] { color: var(--tampon); }
+.puce[data-etat="fermee"]     { color: var(--encre-2); }
+.puce[data-tranche="0"] { color: var(--sain-texte); }
+.puce[data-tranche="1"] { color: var(--r1-texte); }
+.puce[data-tranche="2"] { color: var(--r2-texte); }
+.puce[data-tranche="3"] { color: var(--r3-texte); }
 .puce[data-tranche="4"] { color: var(--r4-texte); background: var(--r4-pale); }
 .puce[data-tranche="5"] { color: var(--r5-texte); background: var(--r5-pale); }
 .puce[data-tranche="1"]::before { background: var(--r1); }
@@ -277,15 +271,15 @@ details.textes ul { margin: var(--espace-1) 0 0; padding-left: var(--espace-4); 
 
 /* ---------- Messages ---------- */
 .bloquant {
-  border: 1px solid color-mix(in srgb, var(--alerte) 30%, var(--alerte-pale)); border-left: 3px solid var(--alerte); background: var(--alerte-pale); color: var(--encre);
+  border: 1px solid var(--alerte); background: var(--alerte-pale); color: var(--encre);
   padding: var(--espace-2) var(--espace-3); border-radius: var(--rayon-champ); font-size: var(--taille-courant); margin: 0;
 }
 .bloquant strong { color: var(--alerte); }
 /* Message d'erreur d'un écran (role="alert") : la même boîte que « bloquant » (plan d'allègement, point 11.2) */
-.erreur-champ { border: 1px solid color-mix(in srgb, var(--alerte) 30%, var(--alerte-pale)); border-left: 3px solid var(--alerte); background: var(--alerte-pale); color: var(--encre);
+.erreur-champ { border: 1px solid var(--alerte); background: var(--alerte-pale); color: var(--encre);
   padding: var(--espace-2) var(--espace-3); border-radius: var(--rayon-champ); font-size: var(--taille-courant); margin: 0; }
 .attention {
-  border: 1px solid color-mix(in srgb, var(--tampon) 30%, var(--tampon-pale)); border-left: 3px solid var(--tampon); background: var(--tampon-pale); color: var(--encre);
+  border: 1px solid var(--tampon); background: var(--tampon-pale); color: var(--encre);
   padding: var(--espace-2) var(--espace-3); border-radius: var(--rayon-champ); font-size: var(--taille-courant); margin: 0;
 }
 
@@ -317,7 +311,6 @@ details.textes ul { margin: var(--espace-1) 0 0; padding-left: var(--espace-4); 
 @media (hover: hover) and (pointer: fine) { .grille tbody tr:hover td, .grille tbody tr:hover th { background: var(--tampon-pale); } }
 .grille tbody tr:focus-visible { outline: 2px solid var(--tampon); outline-offset: -2px; }
 .grille tbody tr[aria-selected="true"], .grille tbody tr[aria-selected="true"] td { background: var(--tampon-pale); box-shadow: inset 0 0 0 0 transparent; }
-.grille tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--tampon); }
 /* Ligne de total : un trait au-dessus, deux au-dessous, comme un total arrêté au registre */
 .grille tfoot th, .grille tfoot td { background: var(--tete-grille); font-weight: 700; border-top: 1px solid var(--encre); border-bottom: 3px double var(--encre); padding: 4px var(--espace-2); }   /* même retrait que les lignes : le total tombe sous sa colonne */
 /* État comptable à ruptures (grand livre, balance, bilan) : le compte ou le poste en bandeau, son total arrêté d'un trait (DESIGN § 3.6 ; registre T236) */
@@ -384,15 +377,13 @@ details.textes ul { margin: var(--espace-1) 0 0; padding-left: var(--espace-4); 
 .boite::backdrop { background: color-mix(in srgb, var(--nuit) 50%, transparent); }
 .boite > h1 { margin: 0 calc(-1 * var(--espace-4)) var(--espace-4); padding: 6px var(--espace-4); font-size: var(--taille-titre); line-height: var(--interligne-titre);
   background: var(--titre-cadre); color: var(--sur-titre-cadre); border-bottom: 1px solid transparent; letter-spacing: 0; }
-.boite[data-type="succes"] > h1 { box-shadow: inset 4px 0 0 var(--sain); }
-.boite[data-type="erreur"] > h1 { box-shadow: inset 4px 0 0 var(--alerte); }
 .boite > p { margin: 0; }
 .boite .boutons { display: flex; justify-content: flex-end; gap: var(--espace-2); margin-top: var(--espace-4); }
 .boite .boutons .bouton { min-width: 5.5rem; }
 /* Succès : un message bref, en bas de l'écran, qui disparaît seul (registre T121) */
 .message-succes { position: fixed; inset-inline-end: var(--espace-4); inset-block-end: calc(var(--espace-4) + 2rem); z-index: 60; margin: 0;
   max-width: min(var(--mise-carte-etroite), calc(100vw - 2 * var(--espace-4))); padding: var(--espace-2) var(--espace-3); background: var(--cadre); color: var(--encre);
-  border: 1px solid var(--trait-saisie); border-radius: var(--rayon-bloc); box-shadow: inset 4px 0 0 var(--sain), var(--ombre-flottant); pointer-events: none; }
+  border: 1px solid var(--sain); border-radius: var(--rayon-bloc); box-shadow: var(--ombre-flottant); pointer-events: none; }
 
 /* Fiche ouverte par-dessus l'écran (signataire, bénéficiaire) */
 .fiche { border: 1px solid var(--trait-saisie); border-radius: var(--rayon-bloc); padding: 0 var(--espace-4) var(--espace-4); width: min(48rem, calc(100vw - 2 * var(--espace-4)));

@@ -55,7 +55,7 @@ function Document({ e }: { e: Etat }) {
   return (
     <article className="releve-std contrat-dat a-imprimer" aria-label="Conditions de banque imprimées">
       <TeteA4 e={en} num={<>{trimestre(e.date)}<br />En vigueur au <span className="chiffres">{fr(e.date)}</span></>} titre="CONDITIONS DE BANQUE" />
-      <h3>1. Produits d'épargne</h3>
+      <h3>Produits d'épargne</h3>
       <table className="releve-detail">
         <thead><tr><th scope="col">Produit</th><th scope="col">Devise</th><th scope="col">Solde minimum</th><th scope="col">Retrait maximum par jour</th><th scope="col">Intérêt</th></tr></thead>
         <tbody>
@@ -66,7 +66,7 @@ function Document({ e }: { e: Etat }) {
         </tbody>
       </table>
       {/* Instr. BCC 40, art. 4 et 6 : tarifs exacts, avec leur unité, comme au paramétrage du produit (registre T273) */}
-      <h3>2. Produits de crédit</h3>
+      <h3>Produits de crédit</h3>
       <table className="releve-detail">
         <thead><tr><th scope="col">Produit</th><th scope="col">Devise</th><th scope="col">Taux d'intérêt</th><th scope="col">Taux différé</th><th scope="col">Périodicité</th><th scope="col">Type, mode de calcul</th>
           <th scope="col">Pénalité de retard</th><th scope="col">Remboursement anticipé</th><th scope="col">Frais et commissions</th></tr></thead>
@@ -88,7 +88,7 @@ function Document({ e }: { e: Etat }) {
           <thead><tr><th scope="col">Pour</th><th scope="col">Valeur de la part</th><th scope="col">Nature</th></tr></thead>
           <tbody>{parts.map((f, i) => <tr key={i}><td>{f.pour}</td><td className="chiffres">{valeur(f.nature, f.valeur)}</td><td>Part du capital social, remboursable au départ du membre</td></tr>)}</tbody>
         </table></>}
-      <h3>3. Frais et commissions sur opérations</h3>
+      <h3>Frais et commissions sur opérations</h3>
       <table className="releve-detail">
         <thead><tr><th scope="col">Frais</th><th scope="col">Opération</th><th scope="col">Pour</th><th scope="col">Tarif</th><th scope="col">Fondement</th></tr></thead>
         <tbody>
@@ -97,9 +97,9 @@ function Document({ e }: { e: Etat }) {
             <td>{f.fondement}{f.autorisationBcc ? ` : ${f.autorisationBcc}` : ""}</td></tr>)}
         </tbody>
       </table>
-      <h3>4. Prélèvements au profit de l'État</h3>
+      <h3>Prélèvements au profit de l'État</h3>
       <p>Retenue à la source de {e.retenueInterets} % sur les intérêts des dépôts des personnes physiques (loi n° 23/053, art. 120).</p>
-      <h3>5. Dates de valeur</h3>
+      <h3>Dates de valeur</h3>
       <p>Toute opération prend la date de valeur du jour où elle est passée.</p>
       <PiedDocument e={en}><span>Instruction BCC n° 40, art. 2 à 6</span></PiedDocument>
     </article>
@@ -145,7 +145,7 @@ function DocumentTeg({ e }: { e: Teg }) {
   return (
     <article className="releve-std contrat-dat a-imprimer" aria-label="Taux et TEG du mois imprimés">
       <TeteA4 e={e.entete} num={<>{MOIS[Number(m) - 1]} {a}</>} titre="TAUX ET TEG DU MOIS" />
-      <h3>1. Barème des taux d'intérêt créditeurs</h3>
+      <h3>Barème des taux d'intérêt créditeurs</h3>
       <table className="releve-detail">
         <thead><tr><th scope="col">Produit</th><th scope="col">Devise</th><th scope="col">Maturité</th><th scope="col">Taux annuel</th></tr></thead>
         <tbody>
@@ -153,12 +153,12 @@ function DocumentTeg({ e }: { e: Teg }) {
           {e.bareme.map((b) => <tr key={b.code}><td>{b.libelle}</td><td>{b.devise}</td><td>{maturite(b)}</td><td className="chiffres">{tauxCrediteur(b)}</td></tr>)}
         </tbody>
       </table>
-      <h3>2. TEG moyen par catégorie de crédit</h3>
+      <h3>TEG moyen par catégorie de crédit</h3>
       <table className="releve-detail">
         <thead><tr><th scope="col">Catégorie</th><th scope="col">Nombre de crédits</th><th scope="col">TEG moyen</th></tr></thead>
         <tbody>{e.tegCategories.map((c) => <tr key={c.categorie}><td>{c.categorie}</td><td className="chiffres">{c.nombre}</td><td className="chiffres">{teg(c.tegMoyen)}</td></tr>)}</tbody>
       </table>
-      <h3>3. TEG individuels des crédits mis en place</h3>
+      <h3>TEG individuels des crédits mis en place</h3>
       <table className="releve-detail">
         <thead><tr><th scope="col">Produit</th><th scope="col">Catégorie</th><th scope="col">Devise</th><th scope="col">Montant</th><th scope="col">Durée</th><th scope="col">Mise en place le</th><th scope="col">TEG</th></tr></thead>
         <tbody>

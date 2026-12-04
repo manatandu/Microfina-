@@ -101,10 +101,10 @@ Une page qui charge n'affiche « Chargement… » qu'au-delà de 400 ms.
 Demande du porteur, 21/11/2026 : « la page d'accueil avec animation, change-la, et présente-la autrement. L'animation est lente. » La scène 3D du 13/11/2026 est retirée.
 
 - **Présentation** : sur fond Bleu Nuit, un tableau de trois sur trois. Dwacfina est dans la case du centre ; chaque module garde la place qu'il a sur la capture p. 6 (Grh en haut, puis dans le sens des aiguilles d'une montre). Un trait part du centre vers chaque module.
-- **Module ouvert** : pastille en bleu d'action, nom en blanc ; un point court sur son trait, du module vers le centre (les modules alimentent la comptabilité). **Module fermé** : pastille en pointillé, nom atténué.
+- **Module ouvert** : pastille en bleu d'action, nom en blanc. **Module fermé** : pastille en pointillé, nom atténué.
 - **Entrée**, une fois par connexion, 0,7 seconde au plus : le centre, les traits qui partent, les modules décalés de 35 ms. Aux retours : fondu de 160 ms.
 - **Ouverture** d'un module : immédiate.
-- **Charge** : aucun calcul graphique ; l'entrée et le point qui court n'animent que `transform` et `opacity`.
+- **Charge** : aucun calcul graphique ; l'entrée n'anime que `transform` et `opacity`.
 - **Mouvement réduit** : image fixe.
 
 ### 2.8 Le papier est un écran comme un autre
@@ -162,14 +162,14 @@ Les valeurs font foi dans `replica/design/tokens.json` (clair) et `tokens-sombre
 - **Couleurs** : tout est teinté du Bleu Nuit (teinte 255, oklch). En clair : bureau à 92,5 %, cadre à 96,8 %, case blanche, filets à 82 % (cadres, colonnes d'en-tête) et 89,5 % (lignes), bandeau de titre à 44 %. Les textes sont en Bleu Nuit de la charte (#182232), jamais en noir ; les étiquettes des boîtes et les libellés secondaires en gris bleuté (registre T240). En sombre, les mêmes plans retournés. Bleu d'action `tampon` (#1D4F91) inchangé ; rouge de la marque pour le logo, le filet sous la barre du haut, la marque du titre d'écran et les erreurs ; rampe des statuts de crédit (§ 2.4) inchangée. Contraste : aucun échec en clair ni en sombre le 27/11/2026.
 - **Typographie** : police de l'appareil, chiffres de même largeur. Échelle en rem : 0,75 rem (libellés secondaires, en-têtes de tableau), 0,8125 rem soit 13 px (texte, cases, tableaux), 0,875 rem en gras (titre de cadre), 1,125 rem (titre d'écran), 2 rem (montant du guichet). Le texte suit le réglage de l'utilisateur.
 - **Densité** : cases et boutons de 28 px, lignes de tableau de 28 px, grille de 4 px. Sous le doigt (`pointer: coarse`) : 44 px et texte de 16 px dans les cases.
-- **Formes** : rayon de 2 px (petits éléments), 3 px (cases, boutons, onglets), 4 px (cadres) ; aucun relief ni creux ; ombre portée seulement sur ce qui flotte (fenêtres, menus).
+- **Formes** : rayon de 2 px (petits éléments), 3 px (cases, boutons, onglets), 4 px (cadres) ; aucun relief ni creux ; ombre portée seulement sur ce qui flotte (fenêtres, menus). Ni halo, ni trait de couleur sur le bord gauche, ni pastille d'état : l'état s'écrit en mot coloré (demande du porteur, 04/12/2026).
 - **Cascade** : deux couches, `base` (éléments nus) puis `interface` (composants partagés, puis l'application). Le guichet passe sur une colonne selon la largeur de la zone de travail (requête de conteneur), non celle de la fenêtre.
 
 ### 3.3 Cadre de l'application
 
 - **Barre du haut** : Bleu Nuit, 46 px, logo, menus (icône et libellé), filet rouge de la marque dessous.
 - **Accès rapide**, à gauche : un volet, un cadre par menu, son nom sur un bandeau clair, l'écran en cours sur fond bleu d'action. Il défile dans sa colonne.
-- **Zone de travail** : le bureau. Le titre de l'écran y est posé, marqué d'un trait rouge ; dessous, les cadres. Le titre de fenêtre de Microfina++, quand l'écran en a un, est la barre de titre du premier cadre.
+- **Zone de travail** : le bureau. Le titre de l'écran y est posé ; dessous, les cadres. Le titre de fenêtre de Microfina++, quand l'écran en a un, est la barre de titre du premier cadre.
 - **Barre d'état**, en bas, toujours visible : Bleu Nuit, serveur, base, journée, utilisateur, institution (manuel p. 13).
 
 ### 3.4 Cadres, onglets, cases

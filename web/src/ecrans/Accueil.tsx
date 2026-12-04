@@ -54,7 +54,7 @@ export function PageModules() {
         <div className="liaisons" aria-hidden="true">
           {AUTOUR.map((m, i) => {
             const ouvert = !!m.application && liees.has(m.application);
-            return <i key={m.libelle} className={`liaison${ouvert ? " ouverte" : ""}`} style={{ "--dx": m.colonne - 2, "--dy": m.rangee - 2, "--rang": i } as React.CSSProperties}>{ouvert && <b className="flux" />}</i>;
+            return <i key={m.libelle} className={`liaison${ouvert ? " ouverte" : ""}`} style={{ "--dx": m.colonne - 2, "--dy": m.rangee - 2, "--rang": i } as React.CSSProperties}/>;
           })}
         </div>
         {liees.has("principal")
